@@ -1127,3 +1127,8 @@ test("recommendation provenance reflects verified and overridden Git scans", asy
   const cli = await runCli(["find", "--category", "general", "react-perf", "--json"], { home, fakeBin });
   assert.deepEqual((JSON.parse(cli.stdout) as { results: unknown }).results, results);
 });
+
+test("hosted exports handleHostedMcp only, as the README promises", async () => {
+  // The upgrade note in the README names this one export. A second one would break that promise silently.
+  assert.deepEqual(Object.keys(await import("../src/hosted.ts")), ["handleHostedMcp"]);
+});

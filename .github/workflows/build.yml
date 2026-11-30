@@ -273,7 +273,7 @@ jobs:
             exit 1
           fi
 
-          MARGRAVE_HOME="$RUNNER_TEMP/home-vendored" "$BUNDLE/bin/margrave" serve --http --port 0 > "$RUNNER_TEMP/http-listen.txt" 2> "$RUNNER_TEMP/http-error.txt" &
+          MARGRAVE_HOME="$RUNNER_TEMP/home-vendored" "$BUNDLE/bin/margrave" serve --port 0 > "$RUNNER_TEMP/http-listen.txt" 2> "$RUNNER_TEMP/http-error.txt" &
           HTTP_PID=$!
           stop_http() {
             if ! kill -TERM "$HTTP_PID" 2>/dev/null; then

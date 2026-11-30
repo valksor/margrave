@@ -24,9 +24,9 @@ const usage = `usage: margrave <command>
   load <id> [--json] [--revision <hash>]      print one skill
   load <id> --file <path> [--revision <hash>] print one file inside a skill directory
   reindex                                     rescan all sources
-  migrate                                    upgrade the skill catalog
+  migrate                                     upgrade the skill catalog
   mcp                                         run the stdio MCP server
-  serve --http [--host IP] [--port N]         run the HTTP MCP server
+  serve [--host IP] [--port N]                run the HTTP MCP server
   wrap <claude|codex|bb|generic>              print setup text for an agent
   version                                     print the version
 `;
@@ -231,19 +231,22 @@ test("serve argument errors", async (t) => {
   const home = await tmp("mg-serve-cli-");
   t.after(() => rm(home, { recursive: true, force: true }));
   for (const [args, message] of [
-    [["serve"], "expected serve --http [--host IP] [--port N]"],
-    [["serve", "--http", "extra"], "expected serve --http [--host IP] [--port N]"],
-    [["serve", "--http", "--host", "localhost"], "--host must be an IP address"],
-    [["serve", "--http", "--host", "fe80::1%lo0"], "--host must be an IP address"],
-    [["serve", "--http", "--host", "::ffff:0.127.0.1"], "MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind"],
+    [["serve", "extra"], "expected serve [--host IP] [--port N]"],
+    [["serve", "--host", "localhost"], "--host must be an IP address"],
+    [["serve", "--host", "fe80::1%lo0"], "--host must be an IP address"],
+    [["serve", "--host", "::ffff:0.127.0.1"], "MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind"],
     ...["-1", "65536", "1.5", ""].map((port): [string[], string] => [
-      ["serve", "--http", `--port=${port}`],
+      ["serve", `--port=${port}`],
       "--port must be an integer from 0 to 65535",
     ]),
-    [["serve", "--http", "--host", "0.0.0.0"], "MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind"],
-    [["serve", "--http", "--host", "0.0.0.0", "--port", "65535"], "MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind"],
+    [["serve", "--host", "0.0.0.0"], "MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind"],
+    [["serve", "--host", "0.0.0.0", "--port", "65535"], "MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind"],
   ] as [string[], string][])
     assert.deepEqual(await runCli(args, { home, extra: { MARGRAVE_ALLOWED_HOSTS: "" } }), usageError(message));
+  // Node words the refusal, so only its start is compared.
+  const refused = await runCli(["serve", "--http"], { home, extra: { MARGRAVE_ALLOWED_HOSTS: "" } });
+  assert.equal(refused.code, 2);
+  assert.match(refused.stderr, /^margrave: Unknown option '--http'/u);
 });
 
 test("CLI direct clarifies broad find results and browses on request", async (t) => {

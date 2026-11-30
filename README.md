@@ -207,7 +207,7 @@ A spec or `--ref` that starts with `-` is refused. A `..` subpath segment is ref
 
 ### Skills
 
-A skill is a directory with a `SKILL.md` whose frontmatter (YAML) has `name` and `description`. A `SKILL.md` without both is skipped with a warning on stderr. The walk skips `.git` and `node_modules`.
+A skill is a directory with a `SKILL.md` whose frontmatter (YAML) has `name` and `description`. A `SKILL.md` without both is skipped with a warning on stderr. The walk skips `.git` and `node_modules`. A directory of a source, or a file of a skill, that cannot be read fails `install`, fails that source in `update`, and is reported by `check`. `install` also refuses a source when the scanner reports a file it cannot read. `lock restore` fetches the locked commit again and replaces a snapshot with a directory or a skill file it cannot read. If a restore is already pending for that source and its snapshot is still in place, the command fails until the snapshot is readable again. `reindex` skips a source it cannot read with a warning, keeps its index rows, and still exits 0.
 
 - Git sources follow no symlink. A symlinked skill directory or `SKILL.md` is skipped with a warning.
 - The stored copy of a git source keeps no `.git` directory. A copy installed by an earlier version drops it at the next `margrave update`.
@@ -343,7 +343,7 @@ The package handler leaves authentication, TLS, CORS, Host and Origin checks, an
 #### Standalone HTTP server
 
 ```sh
-margrave serve --http
+margrave serve
 ```
 
 The standalone release binary serves MCP at `http://127.0.0.1:8080/mcp` without a separate Node installation. Use `GET /api/health` to check that the listener is running. The server reads `MARGRAVE_HOME` and accepts a read-only store. Run `margrave migrate` separately when upgrading the catalog.
@@ -398,11 +398,15 @@ Skill search requires a category. Add `--category general` to existing CLI calls
 
 `margrave list --skills --json` now returns source summaries in place of full source records. If you need the old fields, read the full records with `margrave list --json` and join them to skills by `sources[].id` and `skills[].source`.
 
+`margrave serve` no longer accepts `--http`. Remove the flag from launch commands that pass it.
+
 Install the new CLI. The first local command that uses the store or the first stdio MCP startup backs up a supported older store and upgrades it automatically. To upgrade at a scheduled time, run `margrave migrate` with the store's original `MARGRAVE_HOME`. Margrave prints the backup directory to stderr after a successful upgrade.
 
 Migration checks that source records, index entries, and snapshot files agree. It rebuilds the search index from the verified files. The backup contains the previous catalog, legacy source records, and registered Git snapshots and links. Registered local source directories stay at their original paths.
 
 For hosted HTTP, run the migration through the CLI against the writable store before serving it with the new host package. Verify find and load with the hosted reader's identity.
+
+The `margrave/hosted` package exports `handleHostedMcp` only; hosted HTTP goes through it. Earlier releases also exported `createHostedServer`, which has no replacement.
 
 If migration reports a conflict, preserve the store and the backup. Restore a known-good backup at the original path and retry. To recover from verified locks, set `MARGRAVE_HOME` to a new empty directory. Run `margrave lock restore <lockfile>` for the locked Git sources. Register local sources from their original directories. Compare source IDs and Git revisions before pointing servers at the new store.
 

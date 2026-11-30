@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { HOSTED, createServer } from "./mcp.ts";
 import type { ServerOptions } from "./mcp.ts";
 
-export function createHostedServer(options: ServerOptions = {}): McpServer {
+function createHostedServer(options: ServerOptions = {}): McpServer {
   const { allowedSources, skillsSh = true } = options;
   return createServer(HOSTED, { allowedSources, skillsSh });
 }

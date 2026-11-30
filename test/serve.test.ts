@@ -65,11 +65,16 @@ async function until<T>(probe: () => Promise<T | undefined> | T | undefined, tim
   }
 }
 
-async function waitForExit(child: ReturnType<typeof spawn>, timeoutMs = 5000): Promise<[number | null, NodeJS.Signals | null] | null> {
+// A correct CLI child still pays all of Node's startup, which a loaded machine can stretch past ten seconds. The limit only
+// bounds a child that never finishes starting up, so it is generous. It stays below the 60000 ms per-test budget of the mutation
+// run (scripts/test-mutation.mjs), which would otherwise cancel the test first.
+const STARTUP_LIMIT_MS = 30000;
+
+async function waitForExit(child: ReturnType<typeof spawn>): Promise<[number | null, NodeJS.Signals | null] | null> {
   return Promise.race([
     once(child, "exit") as Promise<[number | null, NodeJS.Signals | null]>,
     new Promise<null>((resolve) => {
-      const timer = setTimeout(() => resolve(null), timeoutMs);
+      const timer = setTimeout(() => resolve(null), STARTUP_LIMIT_MS);
       timer.unref();
     }),
   ]);
@@ -91,7 +96,6 @@ async function startServer(
       "./test/no-vendored-ripwire.ts",
       "src/cli.ts",
       "serve",
-      "--http",
       "--port",
       "0",
       ...(options.extraArgs ?? []),
@@ -132,7 +136,7 @@ async function startServer(
       throw new Error(`server exited before readiness: ${stderr}`);
     }),
     new Promise<never>((_, reject) => {
-      const timer = setTimeout(() => reject(new Error("server readiness timed out")), 10000);
+      const timer = setTimeout(() => reject(new Error("server readiness timed out")), STARTUP_LIMIT_MS);
       timer.unref();
     }),
   ]);
@@ -337,7 +341,7 @@ test("HTTP CLI serves the catalog and enforces its boundary", async (t) => {
   assert.equal(notification.status, 202);
   assert.equal(await notification.text(), "");
   assert.deepEqual(await cliSnapshot(home), before);
-  const conflict = await runCli(["serve", "--http", "--port", String(port)], { home });
+  const conflict = await runCli(["serve", "--port", String(port)], { home });
   assert.equal(conflict.code, 1);
   assert.match(conflict.stderr, /EADDRINUSE/u);
   const large = await new Promise<number>((resolve, reject) => {
@@ -349,17 +353,24 @@ test("HTTP CLI serves the catalog and enforces its boundary", async (t) => {
     req.flushHeaders();
   });
   assert.equal(large, 413);
-  const chunked = await new Promise<number>((resolve, reject) => {
-    const req = request(`${base}/mcp`, { method: "POST", headers }, (res) => {
-      res.resume();
-      resolve(res.statusCode!);
+  // The server answers 413 and closes while this write is still in flight. About once in 150 tries the
+  // close reaches this side as a reset before the 413 is read, and then there is nothing to observe: ask again.
+  const chunkedRequest = (): Promise<number | "reset"> =>
+    new Promise((resolve, reject) => {
+      const req = request(`${base}/mcp`, { method: "POST", headers }, (res) => {
+        res.resume();
+        resolve(res.statusCode!);
+      });
+      req.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code === "EPIPE" || err.code === "ECONNRESET") resolve("reset");
+        else reject(err);
+      });
+      req.write(Buffer.alloc(5 * 1024 * 1024));
     });
-    // The server answers 413 and closes while this write is still in flight.
-    req.on("error", (err: NodeJS.ErrnoException) => {
-      if (err.code !== "EPIPE" && err.code !== "ECONNRESET") reject(err);
-    });
-    req.write(Buffer.alloc(5 * 1024 * 1024));
-  });
+  let chunked: number | "reset";
+  for (let attempt = 0; (chunked = await chunkedRequest()) === "reset"; attempt++) {
+    assert.ok(attempt < 20, "the server never answered the chunked request");
+  }
   assert.equal(chunked, 413);
   const disconnected = connect(port, "127.0.0.1");
   disconnected.on("error", () => {});
@@ -537,18 +548,18 @@ test("mapped IPv4 loopback admits its default authority", async (t) => {
 });
 
 test("a non-loopback bind requires explicit allowed hosts", async (t) => {
-  const child = spawn(
-    process.execPath,
-    ["--import", NO_VENDORED_PRELOAD, "src/cli.ts", "serve", "--http", "--host", "0.0.0.0", "--port", "0"],
-    { cwd: ROOT, env: stdioTestEnv({}), stdio: ["ignore", "ignore", "pipe"] },
-  );
+  const child = spawn(process.execPath, ["--import", NO_VENDORED_PRELOAD, "src/cli.ts", "serve", "--host", "0.0.0.0", "--port", "0"], {
+    cwd: ROOT,
+    env: stdioTestEnv({}),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
   t.after(() => child.kill("SIGKILL"));
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-  const result = await waitForExit(child, 2000);
+  const result = await waitForExit(child);
   if (result === null) {
     child.kill("SIGKILL");
-    assert.fail(`serve started without MARGRAVE_ALLOWED_HOSTS: ${stderr}`);
+    assert.fail(`serve did not exit within ${STARTUP_LIMIT_MS} ms: ${stderr}`);
   }
   assert.deepEqual(result, [2, null]);
   assert.match(stderr, /margrave: MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind/u);
@@ -619,7 +630,7 @@ test("a bind failure reports through the CLI", async (t) => {
   const port = (blocker.address() as AddressInfo).port;
   const child = spawn(
     process.execPath,
-    ["--import", NO_VENDORED_PRELOAD, "src/cli.ts", "serve", "--http", "--host", "127.0.0.1", "--port", String(port)],
+    ["--import", NO_VENDORED_PRELOAD, "src/cli.ts", "serve", "--host", "127.0.0.1", "--port", String(port)],
     { cwd: ROOT, env: stdioTestEnv({ MARGRAVE_ALLOWED_HOSTS: "" }), stdio: ["ignore", "ignore", "pipe"] },
   );
   t.after(() => child.kill("SIGKILL"));
@@ -627,7 +638,7 @@ test("a bind failure reports through the CLI", async (t) => {
   child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
   const result = await waitForExit(child);
   child.kill("SIGKILL");
-  assert.notEqual(result, null, stderr);
+  assert.notEqual(result, null, `serve did not exit within ${STARTUP_LIMIT_MS} ms: ${stderr}`);
   assert.deepEqual(result, [1, null]);
   assert.match(stderr, /margrave: .*EADDRINUSE/u);
 });

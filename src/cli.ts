@@ -50,9 +50,9 @@ const USAGE = `usage: margrave <command>
   load <id> [--json] [--revision <hash>]      print one skill
   load <id> --file <path> [--revision <hash>] print one file inside a skill directory
   reindex                                     rescan all sources
-  migrate                                    upgrade the skill catalog
+  migrate                                     upgrade the skill catalog
   mcp                                         run the stdio MCP server
-  serve --http [--host IP] [--port N]         run the HTTP MCP server
+  serve [--host IP] [--port N]                run the HTTP MCP server
   wrap <claude|codex|bb|generic>              print setup text for an agent
   version                                     print the version
 `;
@@ -114,7 +114,6 @@ async function updateCommand(rest: string[]): Promise<void> {
   if (results.length === 0 && errors.length === 0) out(NO_SOURCES_MESSAGE);
   for (const e of errors) err(`margrave: update ${clean(e.id)} failed: ${e.message}`);
   if (errors.length > 0) process.exitCode = 1;
-  return;
 }
 
 async function checkCommand(rest: string[]): Promise<void> {
@@ -150,7 +149,6 @@ async function checkCommand(rest: string[]): Promise<void> {
   }
   if (results.some((r) => r.updateAvailable || r.added.length + r.changed.length + r.removed.length > 0 || r.error !== null))
     process.exitCode = 1;
-  return;
 }
 
 async function lockCommand(rest: string[]): Promise<void> {
@@ -192,7 +190,6 @@ async function listCommand(rest: string[]): Promise<void> {
       if (e.source === s.id) out(`  ${clean(e.id)}: ${clean(e.description)}`);
     }
   }
-  return;
 }
 
 async function findCommand(rest: string[]): Promise<void> {
@@ -234,7 +231,6 @@ async function findCommand(rest: string[]): Promise<void> {
         formatSuggestions(suggestions) +
         `\n\n${FIND_GUIDANCE}`,
     );
-  return;
 }
 
 async function loadCommand(rest: string[]): Promise<void> {
@@ -263,13 +259,11 @@ async function loadCommand(rest: string[]): Promise<void> {
   // Written as is: the body is the payload, so no newline is added.
   if (p.values["json"] === true) json(r);
   else process.stdout.write(formatLoad(r));
-  return;
 }
 
 async function serveCommand(rest: string[]): Promise<void> {
-  const p = parse(rest, { http: { type: "boolean" }, host: { type: "string" }, port: { type: "string" } });
-  positionals(p, 0, 0, "serve --http [--host IP] [--port N]");
-  if (p.values["http"] !== true) throw new UsageError("expected serve --http [--host IP] [--port N]");
+  const p = parse(rest, { host: { type: "string" }, port: { type: "string" } });
+  positionals(p, 0, 0, "serve [--host IP] [--port N]");
   const host = (p.values["host"] as string | undefined) ?? "127.0.0.1";
   const port = (p.values["port"] as string | undefined) ?? "8080";
   if (host.includes("%") || isIP(host) === 0) throw new UsageError("--host must be an IP address");
