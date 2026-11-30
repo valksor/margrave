@@ -4,8 +4,12 @@ import fsp, { chmod, readFile, realpath, symlink, writeFile } from "node:fs/prom
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
-import { PINNED_RIPWIRE, scanInventory, scanWithRipwire as scan } from "../src/safety.ts";
-import { MargraveError, validScan } from "../src/store.ts";
+import { scanInventory, scanWithRipwire as scan } from "../src/safety.ts";
+import { PINNED_RIPWIRE } from "../src/safety-runner.ts";
+
+import { MargraveError } from "../src/store.ts";
+import { validScan } from "../src/store-files.ts";
+
 import {
   xml,
   fakeRipwire,
@@ -23,7 +27,7 @@ import {
   tmp,
 } from "./helpers.ts";
 
-export async function env(): Promise<{ bin: string; run: <T>(fn: () => Promise<T>, extra?: Record<string, string>) => Promise<T> }> {
+async function env(): Promise<{ bin: string; run: <T>(fn: () => Promise<T>, extra?: Record<string, string>) => Promise<T> }> {
   const bin = await fakeRipwire();
   const home = await tmp("mg-home-");
   return {
@@ -53,10 +57,12 @@ test("accepted scan records retain verdicts and native relative fingerprints", a
   const clean = await scanDir({ "a/SKILL.md": "clean\n" });
   const warn = await scanDir({ "a/back\\slash.md": "x FAKE-WARN INJECTION:eval\n" });
   const critical = await scanDir({ "a/SKILL.md": "x FAKE-CRIT EXFILTRATE:net-exfil\n" });
-  const a = await e.run(() => scan(clean, { ...opts([]), verifyContent: true }));
-  const b = await e.run(() => scan(warn, { ...opts([]), verifyContent: true }));
-  const c = await e.run(() => scan(critical, { ...opts([], { allowUnsafe: true }), verifyContent: true }));
-  const d = await e.run(() => scan(clean, { ...opts([], { allowUnsafe: true }), verifyContent: true }), { FAKE_RIPWIRE_EXIT: "3" });
+  const a = await e.run(async () => scan(clean, { ...opts([]), tree: await scanInventory(clean) }));
+  const b = await e.run(async () => scan(warn, { ...opts([]), tree: await scanInventory(warn) }));
+  const c = await e.run(async () => scan(critical, { ...opts([], { allowUnsafe: true }), tree: await scanInventory(critical) }));
+  const d = await e.run(async () => scan(clean, { ...opts([], { allowUnsafe: true }), tree: await scanInventory(clean) }), {
+    FAKE_RIPWIRE_EXIT: "3",
+  });
   assert.deepEqual([a.verdict, b.verdict, c.verdict, d.verdict], ["clean", "warn", "critical", "failed"]);
   assert.deepEqual([a.overridden, b.overridden, c.overridden, d.overridden], [false, false, true, true]);
   for (const result of [a, b, c, d]) {
@@ -111,7 +117,7 @@ test("accepted scan records retain verdicts and native relative fingerprints", a
   assert.equal(logs[0], "scan: no accepted baseline. Applying install rules");
 });
 
-test("verified scans reject changed trees and non-file entries", async (t) => {
+test("scans with a tree hash reject changed trees and non-file entries", async (t) => {
   const dir = await scanDir({ "a/SKILL.md": "clean\n" });
   const bin = await tmp("mg-mutating-scanner-");
   const executable = path.join(bin, "ripwire");
@@ -121,13 +127,13 @@ test("verified scans reject changed trees and non-file entries", async (t) => {
   );
   await chmod(executable, 0o755);
   await assert.rejects(
-    withPath(bin, () => scan(dir, { ...opts([]), verifyContent: true })),
+    withPath(bin, async () => scan(dir, { ...opts([]), tree: await scanInventory(dir) })),
     /staged skills changed during scan/u,
   );
   const fifo = path.join(dir, "pipe");
   await mkfifo(fifo);
   t.after(() => releaseFifo(fifo));
-  await assert.rejects(scan(dir, { ...opts([]), verifyContent: true }), /staged skills changed during scan/u);
+  await assert.rejects(async () => scan(dir, { ...opts([]), tree: await scanInventory(dir) }), /staged skills changed during scan/u);
 });
 
 test("clean scan continues without logging and writes no report", async () => {
@@ -762,7 +768,7 @@ test("accepted baseline warnings and summary rankings retain exact boundaries", 
   assert.match(freshLogs.join("\n"), /new findings:\n(?: {4}a\/f\d\d\.md:1 {2}R:new {2}warn\n){20}  full report:/u);
   assert.doesNotMatch(freshLogs.join("\n"), /known findings in changed files:|…/u);
   const noTreeLogs: string[] = [];
-  const baseline = await e.run(() => scan(base, { ...opts([]), verifyContent: true }));
+  const baseline = await e.run(async () => scan(base, { ...opts([]), tree: await scanInventory(base) }));
   await e.run(() => scan(changed, { ...opts(noTreeLogs), baseline: { ...baseline, tree: null } }));
   assert.equal(noTreeLogs[0], "scan: no accepted baseline. Applying install rules");
   assert.doesNotMatch(noTreeLogs.join("\n"), /new vs installed copy/u);
@@ -816,4 +822,39 @@ test("top skills shows ten ranked names and omits the eleventh", async () => {
     ),
   );
   assert.doesNotMatch(logs.join("\n"), /s10 1/u);
+});
+
+test("the tree hash reports an entry it cannot read by its path, and keeps the system error as the cause", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  const dir = await scanDir({ "alpha/SKILL.md": "---\nname: alpha\ndescription: a\n---\n", "alpha/reference.md": "reference" });
+  const file = path.join(dir, "alpha", "reference.md");
+  await chmod(file, 0o000);
+  t.after(() => chmod(file, 0o644));
+  await assert.rejects(scanInventory(dir), (err: unknown) => {
+    const error = err as MargraveError & { cause?: NodeJS.ErrnoException };
+    return error.message === "alpha/reference.md cannot be read (EACCES). Make it readable." && error.cause?.code === "EACCES";
+  });
+});
+
+test("the tree hash passes a missing root on unchanged with its code", async (t) => {
+  const dir = await scanDir({ a: "text" });
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const missing = path.join(dir, "absent");
+  await assert.rejects(scanInventory(missing), { code: "ENOENT", path: missing });
+});
+
+test("the tree hash passes a value thrown that is not an error on unchanged", async (t) => {
+  const dir = await scanDir({ a: "text" });
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  t.mock.method(fsp, "readdir", () => Promise.reject(null));
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const outcome = await scanInventory(dir).then(
+    () => "resolved",
+    (err: unknown) => err,
+  );
+  assert.equal(outcome, null);
 });

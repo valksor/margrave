@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import fsp, { writeFile } from "node:fs/promises";
+import fsp, { readlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test, { mock } from "node:test";
 import { checkSources, installSource, reindexAll, updateSources } from "../src/sources.ts";
-import { MargraveError, openIndexRead, readSources } from "../src/store.ts";
+import { MargraveError } from "../src/store.ts";
+import { openIndexRead, readSources } from "../src/catalog.ts";
+
 import { resolveSkill } from "../src/skills.ts";
 import {
   useHome,
@@ -58,14 +60,16 @@ test("qualified ids stay stable after a second source adds the same name; the ba
 
 // ---- a write that fails half way ----
 
-test("Git install and update refuse staged changes before the scanner reads", async (t) => {
+test("Git install and update refuse staged changes during the scan", async (t) => {
   await inStore(t, async (home) => {
     const repo = await makeRepo();
+    const other = await makeRepo();
     const real = fsp.readdir;
     const inject = (): void => {
       let fired = false;
       let scans = 0;
       mock.method(fsp, "readdir", (async (dir: string, ...args: unknown[]) => {
+        // The staged root is hashed, then listed by the scan, then hashed again after ripwire.
         if (!fired && dir.includes(`${path.sep}staging${path.sep}`) && dir.endsWith(`${path.sep}repo`) && ++scans === 2) {
           fired = true;
           await writeFile(path.join(dir, "skills", "react-perf", "SKILL.md"), "changed\n");
@@ -80,9 +84,17 @@ test("Git install and update refuse staged changes before the scanner reads", as
     syncBuiltinESMExports();
     const { id } = await installSource(repo.url, null, quiet);
     const before = catalogRecords(home);
+    const rows = indexRows(home);
+    const alias = await readlink(path.join(home, "sources", id));
+    inject();
+    await assert.rejects(installSource(other.url, null, quiet), /staged skills changed during scan/u);
+    mock.restoreAll();
+    syncBuiltinESMExports();
     inject();
     await assert.rejects(updateSources(id, quiet), /staged skills changed during scan/u);
     assert.deepEqual(catalogRecords(home), before);
+    assert.deepEqual(indexRows(home), rows);
+    assert.equal(await readlink(path.join(home, "sources", id)), alias);
   });
 });
 

@@ -5,10 +5,14 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { scanSource } from "../src/scan.ts";
-import { PINNED_RIPWIRE } from "../src/safety.ts";
+import { PINNED_RIPWIRE } from "../src/safety-runner.ts";
+
 import { resolveSkill } from "../src/skills.ts";
-import { openIndexRead } from "../src/store.ts";
-import { installSource, localId, parseSpec } from "../src/sources.ts";
+import { openIndexRead } from "../src/catalog.ts";
+
+import { installSource } from "../src/sources.ts";
+import { localId, parseSpec } from "../src/source-git.ts";
+
 import {
   catalogRecords,
   fakeRipwire,
@@ -99,7 +103,7 @@ test("sources install direct preserves unrelated local records and selection thr
       rows.filter((row) => row.source === first.id),
       originalRows,
     );
-    const scanned = (await scanSource(source, { followSymlinks: true, strict: true })).skills.find((skill) => skill.name === "chosen")!;
+    const scanned = (await scanSource(source, true)).skills.find((skill) => skill.name === "chosen")!;
     const db = await openIndexRead();
     try {
       const entry = resolveSkill(db, `${id}/chosen`);
@@ -150,6 +154,35 @@ test("sources install direct preserves unrelated local records and selection thr
   });
 });
 
+test("sources install direct names the source when the tree hash cannot read an entry", async (t) => {
+  const { home, bin } = await fixture(t);
+  const repo = await makeRepo();
+  t.after(() => rm(repo.dir, { recursive: true, force: true }));
+  await withPath(`${bin}:${process.env["PATH"] ?? ""}`, async () => {
+    const id = gitId(repo.url);
+    const open = fsp.open.bind(fsp);
+    let failure: unknown;
+    const spy = mock.method(fsp, "open", ((p: string, ...args: unknown[]) =>
+      p.startsWith(path.join(home, "staging") + path.sep) &&
+      p.endsWith(`${path.sep}repo${path.sep}skills${path.sep}react-perf${path.sep}SKILL.md`)
+        ? Promise.reject((failure = Object.assign(new Error("staged file denied"), { code: "EACCES", path: p })))
+        : (open as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.open);
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(installSource(repo.url, null, quiet), (e: unknown) => {
+        const error = e as { message: string; cause?: { message: string; cause?: unknown } };
+        return (
+          error.message === `${id}: skills/react-perf/SKILL.md cannot be read (EACCES). Make it readable.` && error.cause?.cause === failure
+        );
+      });
+    } finally {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
+    await assert.rejects(fsp.stat(path.join(home, "index.db")), { code: "ENOENT" });
+  });
+});
+
 test("sources install direct propagates strict local errors and rejects empty and critical scans", async (t) => {
   const { root, home, bin } = await fixture(t);
   await withPath(`${bin}:${process.env["PATH"] ?? ""}`, async () => {
@@ -161,13 +194,18 @@ test("sources install direct propagates strict local errors and rejects empty an
     const source = path.join(root, "skill");
     await mkdir(source);
     const skill = await writeSkill(source, "alpha", "alpha skill");
-    const error = Object.assign(new Error("denied"), { code: "EACCES" });
+    const error = Object.assign(new Error("denied"), { code: "EACCES", path: path.join(skill, "SKILL.md") });
     const open = fsp.open.bind(fsp);
     const spy = mock.method(fsp, "open", ((p: string, ...args: unknown[]) =>
-      p === path.join(skill, "SKILL.md") ? Promise.reject(error) : (open as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.open);
+      p === error.path ? Promise.reject(error) : (open as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.open);
     syncBuiltinESMExports();
     try {
-      await assert.rejects(installSource(source, null, quiet), (e) => e === error);
+      const id = localId(await realpath(source));
+      const reported = `${id}: alpha/SKILL.md cannot be read (EACCES). Make it readable or remove it from the source.`;
+      await assert.rejects(installSource(source, null, quiet), (e: unknown) => {
+        const failure = e as { message: string; cause?: { message: string; cause?: unknown } };
+        return failure.message === reported && failure.cause?.cause === error;
+      });
     } finally {
       spy.mock.restore();
       syncBuiltinESMExports();
@@ -276,7 +314,7 @@ test("sources install direct publishes selected Git snapshots and accepts manage
       scanSpy.mock.restore();
       syncBuiltinESMExports();
     }
-    assert.equal(scans, 4);
+    assert.equal(scans, 3);
     assert.deepEqual(result, { id, skills: [`${id}/react-perf`] });
     assert.equal(removals.length, 1);
     assert.deepEqual(removals[0]!.options, { recursive: true, force: true });
@@ -316,9 +354,7 @@ test("sources install direct publishes selected Git snapshots and accepts manage
       await readFile(report, "utf8"),
       `<skillscan files="1" findings="1" skipped="0" verdict="warn"><f p="${path.join(stagedRoot, rel)}:1" rule="advisory" sev="warn"/></skillscan>\n`,
     );
-    const scanned = (await scanSource(repo.dir, { followSymlinks: false, strict: true })).skills.find(
-      (skill) => skill.name === "react-perf",
-    )!;
+    const scanned = (await scanSource(repo.dir, false)).skills.find((skill) => skill.name === "react-perf")!;
     const db = await openIndexRead();
     try {
       const entry = resolveSkill(db, `${id}/react-perf`);
@@ -376,7 +412,7 @@ test("sources install direct publishes selected Git snapshots and accepts manage
     assert.equal(otherRecord.ref, "refs/heads/main");
     assert.equal(otherRecord.commit, await head(second.dir));
     assert.equal(Object.hasOwn(otherRecord, "selection"), false);
-    const otherScan = await scanSource(second.dir, { followSymlinks: false, strict: true });
+    const otherScan = await scanSource(second.dir, false);
     const otherDb = await openIndexRead();
     try {
       for (const skill of otherScan.skills) {
@@ -432,7 +468,7 @@ test("sources install direct rejects an empty Git checkout", async (t) => {
   });
 });
 
-test("sources install direct preserves the first staged scan filesystem error", async (t) => {
+test("sources install direct preserves the staged scan filesystem error", async (t) => {
   const { home, bin } = await fixture(t);
   const repo = await makeRepo();
   t.after(() => rm(repo.dir, { recursive: true, force: true }));
@@ -440,117 +476,39 @@ test("sources install direct preserves the first staged scan filesystem error", 
     const id = gitId(repo.url);
     const failure = Object.assign(new Error("staged read denied"), { code: "EACCES" });
     const readdir = fsp.readdir.bind(fsp);
-    const open = fsp.open.bind(fsp);
+    const resolve = fsp.realpath.bind(fsp);
+    const underStaging = (p: string, suffix: string): boolean => p.startsWith(path.join(home, "staging") + path.sep) && p.endsWith(suffix);
     let stagedRoot = "";
-    let attempts = 0;
+    let lookups = 0;
+    const reported = `${id}: skills/react-perf cannot be read (EACCES). Make it readable or remove it from the source.`;
     const scanSpy = mock.method(fsp, "readdir", ((p: string, options: unknown) => {
-      if (
-        p.startsWith(path.join(home, "staging") + path.sep) &&
-        p.endsWith(`${path.sep}repo`) &&
-        (options as { withFileTypes?: boolean })?.withFileTypes === true
-      )
-        stagedRoot = p;
+      if (underStaging(p, `${path.sep}repo`) && (options as { withFileTypes?: boolean })?.withFileTypes === true) stagedRoot = p;
       return (readdir as (...a: unknown[]) => unknown)(p, options);
     }) as typeof fsp.readdir);
-    const openSpy = mock.method(fsp, "open", ((p: string, ...args: unknown[]) => {
-      if (stagedRoot && p === path.join(stagedRoot, "skills", "react-perf", "SKILL.md")) {
-        attempts++;
-        if (attempts === 1) return Promise.reject(failure);
+    // Only the scan resolves the skill directory: the tree hash reads the files but resolves no path.
+    const realpathSpy = mock.method(fsp, "realpath", ((p: string, ...args: unknown[]) => {
+      if (underStaging(p, `${path.sep}repo${path.sep}skills${path.sep}react-perf`)) {
+        lookups++;
+        // A system error carries the path it failed on.
+        return Promise.reject(Object.assign(failure, { path: p }));
       }
-      return (open as (...a: unknown[]) => unknown)(p, ...args);
-    }) as typeof fsp.open);
+      return (resolve as (...a: unknown[]) => unknown)(p, ...args);
+    }) as typeof fsp.realpath);
     syncBuiltinESMExports();
     try {
-      await assert.rejects(installSource(repo.url, null, quiet), (e) => e === failure);
+      // The scan's report keeps the system error as its cause, and the install names the source.
+      await assert.rejects(installSource(repo.url, null, quiet), (e: unknown) => {
+        const error = e as { message: string; cause?: { message: string; cause?: unknown } };
+        return error.message === reported && error.cause?.cause === failure;
+      });
     } finally {
-      openSpy.mock.restore();
+      realpathSpy.mock.restore();
       scanSpy.mock.restore();
       syncBuiltinESMExports();
     }
-    assert.equal(attempts, 1);
+    assert.equal(lookups, 1);
     await assert.rejects(fsp.stat(path.join(home, "index.db")), { code: "ENOENT" });
     await assert.rejects(fsp.lstat(path.join(home, "sources", id)), { code: "ENOENT" });
     await assert.rejects(fsp.stat(path.dirname(stagedRoot)), { code: "ENOENT" });
-  });
-});
-
-test("sources install direct rejects duplicate-only staged scan changes and preserves accepted state", async (t) => {
-  const { home, bin } = await fixture(t);
-  const first = await makeRepo();
-  t.after(() => rm(first.dir, { recursive: true, force: true }));
-  const second = await makeRepo();
-  t.after(() => rm(second.dir, { recursive: true, force: true }));
-  await withPath(`${bin}:${process.env["PATH"] ?? ""}`, async () => {
-    const accepted = await installSource(first.url, null, quiet);
-    const records = catalogRecords(home),
-      rows = indexRows(home);
-    assert.equal(records.find((r) => r.id === accepted.id)?.ref, "refs/heads/main");
-    const alias = path.join(home, "sources", accepted.id),
-      link = await readlink(alias);
-    const readdir = fsp.readdir.bind(fsp);
-    let seen = 0;
-    const spy = mock.method(fsp, "readdir", (async (p: string, options: unknown) => {
-      if (
-        p.startsWith(path.join(home, "staging") + path.sep) &&
-        p.endsWith(`${path.sep}repo`) &&
-        (options as { withFileTypes?: boolean })?.withFileTypes === true &&
-        ++seen === 4
-      ) {
-        const dir = path.join(p, "zz-duplicate");
-        await mkdir(dir);
-        await writeFile(path.join(dir, "SKILL.md"), "---\nname: react-perf\ndescription: duplicate\n---\n");
-      }
-      return (readdir as (...a: unknown[]) => Promise<unknown>)(p, options);
-    }) as typeof fsp.readdir);
-    syncBuiltinESMExports();
-    try {
-      await assert.rejects(installSource(second.url, null, quiet), { message: "staged skills changed during scan" });
-    } finally {
-      spy.mock.restore();
-      syncBuiltinESMExports();
-    }
-    assert.equal(seen, 4);
-    assert.deepEqual(catalogRecords(home), records);
-    assert.deepEqual(indexRows(home), rows);
-    assert.equal(await readlink(alias), link);
-  });
-});
-
-test("sources install direct preserves the second staged scan filesystem error", async (t) => {
-  const { home, bin } = await fixture(t);
-  const first = await makeRepo();
-  t.after(() => rm(first.dir, { recursive: true, force: true }));
-  const second = await makeRepo();
-  t.after(() => rm(second.dir, { recursive: true, force: true }));
-  await withPath(`${bin}:${process.env["PATH"] ?? ""}`, async () => {
-    const accepted = await installSource(first.url, null, quiet);
-    const records = catalogRecords(home),
-      rows = indexRows(home);
-    const alias = path.join(home, "sources", accepted.id),
-      link = await readlink(alias);
-    const failure = Object.assign(new Error("staged read denied"), { code: "EACCES" });
-    const readdir = fsp.readdir.bind(fsp);
-    let seen = 0;
-    const spy = mock.method(fsp, "readdir", ((p: string, options: unknown) => {
-      if (
-        p.startsWith(path.join(home, "staging") + path.sep) &&
-        p.endsWith(`${path.sep}repo`) &&
-        (options as { withFileTypes?: boolean })?.withFileTypes === true &&
-        ++seen === 4
-      )
-        return Promise.reject(failure);
-      return (readdir as (...a: unknown[]) => unknown)(p, options);
-    }) as typeof fsp.readdir);
-    syncBuiltinESMExports();
-    try {
-      await assert.rejects(installSource(second.url, null, quiet), (e) => e === failure);
-    } finally {
-      spy.mock.restore();
-      syncBuiltinESMExports();
-    }
-    assert.equal(seen, 4);
-    assert.deepEqual(catalogRecords(home), records);
-    assert.deepEqual(indexRows(home), rows);
-    assert.equal(await readlink(alias), link);
   });
 });

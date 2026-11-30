@@ -13,9 +13,16 @@ import { promisify } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { handleHostedMcp } from "../src/hosted.ts";
 import { buildFieldTokens } from "../src/bm25.ts";
-import { PINNED_RIPWIRE, scanWithRipwire as scan } from "../src/safety.ts";
-import { catalogSources, deleteSourceSkills, indexDbFile, insertSkills, putCatalogSources, temporaryCatalog } from "../src/store.ts";
-import type { NewEntry, SourceRecord } from "../src/store.ts";
+import { scanInventory, scanWithRipwire as scan } from "../src/safety.ts";
+import { PINNED_RIPWIRE } from "../src/safety-runner.ts";
+
+import { catalogSources } from "../src/store.ts";
+import { deleteSourceSkills, insertSkills, putCatalogSources, temporaryCatalog } from "../src/catalog.ts";
+import { indexDbFile } from "../src/store-files.ts";
+
+import type { SourceRecord } from "../src/store.ts";
+import type { NewEntry } from "../src/store-files.ts";
+
 import { privateHome } from "./isolate-store.ts";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -530,7 +537,7 @@ export async function scanWithRipwire(dir: string, options: ReturnType<typeof op
       ? undefined
       : baselineDir === null
         ? null
-        : await scan(baselineDir, { ...rest, allowUnsafe: true, log: () => {}, verifyContent: true });
+        : await scan(baselineDir, { ...rest, allowUnsafe: true, log: () => {}, tree: await scanInventory(baselineDir) });
   return scan(dir, { ...rest, ...(baseline === undefined ? {} : { baseline }) });
 }
 

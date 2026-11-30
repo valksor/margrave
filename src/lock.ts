@@ -1,21 +1,20 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { scanSource } from "./scan.ts";
+import { scanFailure, scanSource } from "./scan.ts";
 import { scanInventory, scanWithRipwire } from "./safety.ts";
 import type { ScanOutcome } from "./safety.ts";
 import { git } from "./source-git.ts";
 import { commit, gitDir, logWarnings, ownedStage, resolveScanRoot, selectSkills, syncSnapshot, toEntries } from "./source-files.ts";
 import type { Ctx } from "./source-files.ts";
-import { MargraveError, atomicWrite, ensureDirs, home, isRecord, isSha256, validSource } from "./store-files.ts";
+import { MargraveError, atomicWrite, ensureDirs, home, isRecord, isSha256, lstatOrMissing, validSource } from "./store-files.ts";
 import { catalogSources, deleteSourceSkills, insertSkills, openCatalogReadOptional } from "./catalog.ts";
 import type { NewEntry, SourceRecord } from "./store-files.ts";
 
 import { parseLock, sameInventory, matchesLock, indexedEntries, verifyInstalled } from "./lock-format.ts";
 import type { LockFile, LockedSource } from "./lock-format.ts";
-export { checkLockUrl, parseLock, readLock, exportLock } from "./lock-format.ts";
-export type { LockFile } from "./lock-format.ts";
+export { readLock, exportLock } from "./lock-format.ts";
 
 type PendingRestore = { source: LockedSource; record: SourceRecord; original?: string };
 const recoveryIdentity = (rec: SourceRecord, rows: unknown): string =>
@@ -76,23 +75,20 @@ async function scanLockedDirectory(
   prior?: ScanOutcome,
 ): Promise<{ entries: NewEntry[]; scan: Awaited<ReturnType<typeof scanWithRipwire>> }> {
   const root = await resolveScanRoot(dir, source.subpath);
-  const scan = await scanSource(root, { followSymlinks: false, boundary: await realpath(dir), strict: true });
+  const acceptedScan = prior !== undefined && prior.verdict !== "failed" && prior.tree !== null ? prior : null;
+  const failed = (err: unknown): never => {
+    throw scanFailure(source.id, err);
+  };
+  // Taken before the scan on every path, so the hashes bracket the scan and ripwire.
+  const tree = await scanInventory(root).catch(failed);
+  if (prior?.tree !== undefined && prior.tree !== null && tree !== prior.tree)
+    throw new MargraveError(`installed source differs from the lock: ${source.id}`);
+  const scan = await scanSource(root, false, await realpath(dir)).catch(failed);
   logWarnings(ctx, scan.warnings);
   if (scan.skills.length === 0) throw new MargraveError(`staged skills differ from the lock: ${source.id}`);
-  let accepted: ScanOutcome;
-  if (prior?.tree !== undefined && prior.tree !== null && (await scanInventory(root)) !== prior.tree)
-    throw new MargraveError(`installed source differs from the lock: ${source.id}`);
-  if (prior !== undefined && prior.verdict !== "failed" && prior.tree !== null) {
-    accepted = prior;
-  } else accepted = await scanWithRipwire(root, { ...ctx, sourceId: source.id, skills: scan.skills, verifyContent: true });
-  const checked = await scanSource(root, { followSymlinks: false, boundary: await realpath(dir), strict: true });
+  const accepted = acceptedScan ?? (await scanWithRipwire(root, { ...ctx, sourceId: source.id, skills: scan.skills, tree }));
   const entries = toEntries(source.id, selectSkills(source.id, scan, source.selection ?? undefined), (d) => d);
   if ((await scanInventory(root)) !== accepted.tree) throw new MargraveError(`installed source differs from the lock: ${source.id}`);
-  if (
-    JSON.stringify(toEntries(source.id, scan.skills, (d) => d)) !== JSON.stringify(toEntries(source.id, checked.skills, (d) => d)) ||
-    JSON.stringify(scan.duplicates) !== JSON.stringify(checked.duplicates)
-  )
-    throw new MargraveError(`staged skills differ from the lock: ${source.id}`);
   if (!sameInventory(entries, source)) throw new MargraveError(`staged skills differ from the lock: ${source.id}`);
   return { entries, scan: accepted };
 }
@@ -141,10 +137,7 @@ async function preflightPending(
   ctx: Ctx,
 ): Promise<RestorePlan | undefined> {
   const destination = gitDir(marker.record);
-  const exists = await lstat(destination).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  });
+  const exists = await lstatOrMissing(destination);
   if (marker.original !== undefined && rec === undefined) throw new MargraveError(`installed source differs from the lock: ${source.id}`);
   const originalMatches = marker.original !== undefined && recoveryIdentity(rec!, indexedEntries(db!, source.id)) === marker.original;
   if (rec !== undefined && (!matchesLock(rec, source) || (rec.snapshot !== marker.record.snapshot && !originalMatches)))
@@ -276,12 +269,7 @@ async function publishSource(source: LockedSource, plan: RestorePlan): Promise<v
     if (plan.marker === undefined) await atomicWrite(pendingPath(source.id), `${JSON.stringify(markerFor(source, plan), null, 2)}\n`);
     if (plan.dir !== destination) {
       await mkdir(path.dirname(destination), { recursive: true });
-      if (
-        (await lstat(destination).catch((err: NodeJS.ErrnoException) => {
-          if (err.code === "ENOENT") return null;
-          throw err;
-        })) !== null
-      ) {
+      if ((await lstatOrMissing(destination)) !== null) {
         throw new MargraveError(`pending restore record is malformed: ${source.id}`);
       }
       await rename(plan.dir as string, destination);

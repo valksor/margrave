@@ -51,7 +51,7 @@ test("source files scan direct selects real skills in scan order and reports amb
   const duplicate = path.join(root, "duplicate");
   await mkdir(duplicate);
   await writeFile(path.join(duplicate, "SKILL.md"), "---\nname: bravo\ndescription: duplicate\n---\n");
-  const scan = await scanSource(root, { followSymlinks: false });
+  const scan = await scanSource(root, false);
   assert.deepEqual(
     scan.skills.map((skill) => skill.name),
     ["alpha", "bravo", "charlie"],
@@ -115,15 +115,19 @@ test("source files scan direct local scans follow symlinks, log warnings, and pr
   await assert.rejects(scanLocal({ ...rec, selection: ["absent"] }, ctx), {
     message: 'selected skill "absent" is missing from the new revision. The installed source is unchanged',
   });
-  const failure = Object.assign(new Error("local access denied"), { code: "EACCES" });
   const file = path.join(linked, "SKILL.md");
+  const failure = Object.assign(new Error("local access denied"), { code: "EACCES", path: file });
   const realOpen = fsp.open;
   const spy = mock.method(fsp, "open", ((p: string, ...args: unknown[]) =>
     p === file ? Promise.reject(failure) : (realOpen as (...args: unknown[]) => unknown)(p, ...args)) as typeof fsp.open);
   syncBuiltinESMExports();
   messages.length = 0;
   try {
-    await assert.rejects(scanLocal(rec, ctx), (error) => error === failure);
+    // The entry is named by its path inside the source, and the system error is kept as the cause.
+    await assert.rejects(scanLocal(rec, ctx), {
+      message: "linked/SKILL.md cannot be read (EACCES). Make it readable or remove it from the source.",
+      cause: failure,
+    });
     assert.deepEqual(messages, []);
   } finally {
     spy.mock.restore();
@@ -181,15 +185,18 @@ test("source files scan direct git snapshot respects subpath, selection, symlink
   await assert.rejects(scanInstalledSource({ ...rec, selection: ["absent"] }, ctx), {
     message: 'selected skill "absent" is missing from the new revision. The installed source is unchanged',
   });
-  const failure = Object.assign(new Error("git access denied"), { code: "EACCES" });
   const file = path.join(root, "chosen", "SKILL.md");
+  const failure = Object.assign(new Error("git access denied"), { code: "EACCES", path: file });
   const realOpen = fsp.open;
   const spy = mock.method(fsp, "open", ((p: string, ...args: unknown[]) =>
     p === file ? Promise.reject(failure) : (realOpen as (...args: unknown[]) => unknown)(p, ...args)) as typeof fsp.open);
   syncBuiltinESMExports();
   messages.length = 0;
   try {
-    await assert.rejects(scanInstalledSource(rec, ctx), (error) => error === failure);
+    await assert.rejects(scanInstalledSource(rec, ctx), {
+      message: "chosen/SKILL.md cannot be read (EACCES). Make it readable or remove it from the source.",
+      cause: failure,
+    });
     assert.deepEqual(messages, []);
   } finally {
     spy.mock.restore();

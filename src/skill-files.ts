@@ -12,8 +12,6 @@ export class HostedSizeError extends RequestError {
   }
 }
 
-const SKIP_DIRS = new Set(["node_modules"]);
-
 async function readOpenedFile(fh: FileHandle, rel: string, limit?: number): Promise<Buffer> {
   const stat = await fh.stat();
   if (!stat.isFile()) throw new RequestError(`not a file: ${clean(rel)}`);
@@ -48,7 +46,7 @@ export async function listFiles(dir: string, strict = false): Promise<string[]> 
     for (const e of entries) {
       if (e.name.toLowerCase() === ".git") continue;
       if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name)) await walk(path.join(d, e.name), `${prefix}${e.name}/`);
+        if (e.name !== "node_modules") await walk(path.join(d, e.name), `${prefix}${e.name}/`);
       } else if (e.isFile()) {
         out.push(`${prefix}${e.name}`);
       }

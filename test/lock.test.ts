@@ -6,9 +6,13 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
+import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import type { LockFile } from "../src/lock-format.ts";
 import { insertSkills } from "../src/catalog.ts";
-import { parseLock, restoreLock } from "../src/lock.ts";
+import { restoreLock } from "../src/lock.ts";
+import { parseLock } from "../src/lock-format.ts";
+
 import { exportLock, indexedEntries, matchesLock, sameInventory, verifyInstalled } from "../src/lock-format.ts";
 import { scanSource } from "../src/scan.ts";
 import { scanInventory } from "../src/safety.ts";
@@ -386,7 +390,7 @@ test("lock verification compares the real snapshot, indexed inventory, manifest 
     await writeFile(path.join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: A skill\n---\n\nContent\n`);
   }
   await symlink(path.join(dir, "skill"), path.join(dir, "link"));
-  const scan = await scanSource(dir, { followSymlinks: false, boundary: dir, strict: true });
+  const scan = await scanSource(dir, false, dir);
   assert.ok(scan.warnings.length > 0);
   const entries = toEntries(rec.id, scan.skills, (d) => path.relative(dir, d));
   assert.equal(entries.length, 2);
@@ -458,7 +462,7 @@ async function directRestoreFixture(home: string, selected: boolean) {
     await mkdir(path.join(dir, name), { recursive: true });
     await writeFile(path.join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: A skill\n---\n\nContent\n`);
   }
-  const scan = await scanSource(dir, { followSymlinks: false, boundary: dir, strict: true });
+  const scan = await scanSource(dir, false, dir);
   assert.equal(scan.skills.length, selected ? 3 : 2);
   const entries = toEntries(
     record.id,
@@ -487,7 +491,7 @@ async function unrelatedLocalFixture(home: string, fixture: Awaited<ReturnType<t
   const localDir = path.join(home, "local-source");
   await mkdir(path.join(localDir, "other"), { recursive: true });
   await writeFile(path.join(localDir, "other", "SKILL.md"), "---\nname: other\ndescription: Another skill\n---\n\nContent\n");
-  const scan = await scanSource(localDir, { followSymlinks: false, boundary: localDir, strict: true });
+  const scan = await scanSource(localDir, false, localDir);
   const local = {
     id: "0-unrelated",
     kind: "local" as const,
@@ -670,6 +674,151 @@ test("lock restore direct recovers a pending snapshot beside an unrelated catalo
   assert.equal(existsSync(fixture.dir), true);
   assert.equal(existsSync(marker), false);
   assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
+});
+
+test("lock restore direct compares the recorded tree before its own scan", async (t) => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  t.after(async () => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+    await rm(home, { recursive: true, force: true });
+  });
+  const fixture = await directRestoreFixture(home, false);
+  const { marker, contents } = await directPending(home, fixture);
+  const real = fsp.readdir;
+  let count = 0;
+  mock.method(fsp, "readdir", (async (p: string, ...args: unknown[]) => {
+    const entries = await (real as (...a: unknown[]) => Promise<{ name: string }[]>)(p, ...args);
+    // The first listing is the hash compared with the recorded tree, so a difference is refused before the scan runs.
+    if (p === fixture.dir && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++count === 1)
+      return entries.filter((entry) => entry.name !== "second");
+    return entries;
+  }) as typeof fsp.readdir);
+  syncBuiltinESMExports();
+  await assert.rejects(
+    restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}),
+    {
+      message: `installed source differs from the lock: ${fixture.record.id}`,
+    },
+  );
+  assert.equal(count, 1);
+  assert.equal(await readFile(marker, "utf8"), contents);
+  assert.equal(existsSync(path.join(home, "index.db")), false);
+  assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
+});
+
+test("lock restore direct compares the recorded tree before its scan when it restages a drifted source", async (t) => {
+  const previousHome = process.env["MARGRAVE_HOME"];
+  const previousPath = process.env["PATH"];
+  process.env["MARGRAVE_HOME"] = await tmp("mg-home-");
+  process.env["PATH"] = `${await fakeRipwire()}:${previousPath ?? ""}`;
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+    if (previousHome === undefined) delete process.env["MARGRAVE_HOME"];
+    else process.env["MARGRAVE_HOME"] = previousHome;
+    if (previousPath === undefined) delete process.env["PATH"];
+    else process.env["PATH"] = previousPath;
+  });
+  const repo = await makeRepo();
+  const ctx = { log: (): void => {}, allowUnsafe: false };
+  const { id } = await installSource(repo.url, null, ctx);
+  const lock = await exportLock([]);
+  const home = process.env["MARGRAVE_HOME"];
+  const record = catalogRecords(home)[0]!;
+  // The installed copy drifted and no marker exists, so the restore stages the locked commit again.
+  const skill = path.join(home, "snapshots", id, record.snapshot!, "skills", "react-perf", "SKILL.md");
+  await writeFile(skill, Buffer.concat([await readFile(skill), Buffer.from("changed\n")]));
+  const real = fsp.readdir;
+  let listings = 0;
+  mock.method(fsp, "readdir", (async (p: string, ...args: unknown[]) => {
+    const entries = await (real as (...a: unknown[]) => Promise<{ name: string }[]>)(p, ...args);
+    // The staged clone is the one directory named after the source that sits under a restore- stage.
+    const staged = p.endsWith(`${path.sep}${id}`) && p.includes(`${path.sep}staging${path.sep}restore-`);
+    if (staged && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++listings === 1)
+      return entries.filter((entry) => entry.name !== "skills");
+    return entries;
+  }) as typeof fsp.readdir);
+  syncBuiltinESMExports();
+  await assert.rejects(
+    restoreLock(lock, ctx, () => {}),
+    {
+      message: `installed source differs from the lock: ${id}`,
+    },
+  );
+  assert.equal(listings, 1);
+  assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
+});
+
+const installedWithLock = async (t: TestContext): Promise<{ home: string; id: string; lock: LockFile; snapshot: string }> => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  const previousPath = process.env["PATH"];
+  process.env["PATH"] = `${await fakeRipwire()}:${previousPath ?? ""}`;
+  t.after(async () => {
+    if (previousPath === undefined) delete process.env["PATH"];
+    else process.env["PATH"] = previousPath;
+    await rm(home, { recursive: true, force: true });
+  });
+  const repo = await makeRepo();
+  const { id } = await installSource(repo.url, null, { log: () => {}, allowUnsafe: false });
+  return { home, id, lock: await exportLock([]), snapshot: catalogRecords(home)[0]!.snapshot! };
+};
+
+test("lock restore direct replaces an installed snapshot with a skill file it cannot read", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  const installed = await installedWithLock(t);
+  const { home, id, lock, snapshot } = installed;
+  const file = path.join(home, "snapshots", id, snapshot, "skills", "react-perf", "SKILL.md");
+  const rows = indexRows(home);
+  await chmod(file, 0o000);
+  const report: string[] = [];
+  await restoreLock(lock, { log: () => {}, allowUnsafe: false }, (line) => report.push(line));
+  assert.deepEqual(report, [`restored ${id}`]);
+  assert.notEqual(catalogRecords(home)[0]!.snapshot, snapshot);
+  assert.deepEqual(indexRows(home), rows);
+});
+
+test("lock restore direct leaves a snapshot alone when only a file outside the skills cannot be read", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  const installed = await installedWithLock(t);
+  const { home, id, lock, snapshot } = installed;
+  const readme = path.join(home, "snapshots", id, snapshot, "README.md");
+  await writeFile(readme, "# skills\n");
+  await chmod(readme, 0o000);
+  const report: string[] = [];
+  await restoreLock(lock, { log: () => {}, allowUnsafe: false }, (line) => report.push(line));
+  assert.deepEqual(report, [`already restored ${id}`]);
+  assert.equal(catalogRecords(home)[0]!.snapshot, snapshot);
+});
+
+test("lock restore direct fails while a pending snapshot cannot be read, until it can", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const fixture = await directRestoreFixture(home, false);
+  const { marker, contents } = await directPending(home, fixture);
+  const file = path.join(fixture.dir, "first", "SKILL.md");
+  await chmod(file, 0o000);
+  const ctx = { log: (): void => {}, allowUnsafe: false };
+  const report: string[] = [];
+  await assert.rejects(
+    restoreLock(fixture.lock, ctx, (line) => report.push(line)),
+    {
+      message: `${fixture.record.id}: first/SKILL.md cannot be read (EACCES). Make it readable.`,
+    },
+  );
+  assert.equal(report.length, 0);
+  assert.equal(await readFile(marker, "utf8"), contents);
+  assert.equal(existsSync(path.join(home, "index.db")), false);
+  assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
+  // The way out the manual states: make the file readable and run the command again.
+  await chmod(file, 0o644);
+  await restoreLock(fixture.lock, ctx, (line) => report.push(line));
+  assert.deepEqual(report, [`restored ${fixture.record.id}`]);
+  assert.equal(existsSync(marker), false);
 });
 
 for (const mode of ["ref", "snapshot", "matching"] as const)
@@ -1003,7 +1152,7 @@ for (const mode of ["original-record", "original-row", "verified-row", "marker",
     assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
   });
 
-test("lock restore direct propagates both strict snapshot scan errors", async (t) => {
+test("lock restore direct propagates a failure from the first scan", async (t) => {
   const home = await tmp("mg-home-");
   useHome(t, home);
   t.after(async () => {
@@ -1015,70 +1164,30 @@ test("lock restore direct propagates both strict snapshot scan errors", async (t
   const { marker, contents } = await directPending(home, fixture);
   const real = fsp.readdir;
   const ctx = { log: (): void => {}, allowUnsafe: false };
-  for (const target of [1, 4]) {
-    let count = 0;
-    const error = new Error(`snapshot listing ${target}`);
-    mock.method(fsp, "readdir", ((p: string, ...args: unknown[]) => {
-      if (p === fixture.dir && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++count === target)
-        return Promise.reject(error);
-      return (real as (...a: unknown[]) => unknown)(p, ...args);
-    }) as typeof fsp.readdir);
-    syncBuiltinESMExports();
-    try {
-      await assert.rejects(
-        restoreLock(fixture.lock, ctx, () => {}),
-        (err) => err === error,
-      );
-    } finally {
-      mock.restoreAll();
-      syncBuiltinESMExports();
-    }
-    assert.equal(count, target);
-    assert.equal(await readFile(marker, "utf8"), contents);
-    assert.equal(existsSync(path.join(home, "index.db")), false);
-    assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
-  }
-});
-
-test("lock restore direct rejects duplicates discovered by the second scan", async (t) => {
-  const home = await tmp("mg-home-");
-  useHome(t, home);
-  t.after(async () => {
-    mock.restoreAll();
-    syncBuiltinESMExports();
-    await rm(home, { recursive: true, force: true });
-  });
-  const fixture = await directRestoreFixture(home, false);
-  await mkdir(path.join(fixture.dir, "z-duplicate"));
-  await writeFile(path.join(fixture.dir, "z-duplicate", "SKILL.md"), await readFile(path.join(fixture.dir, "first", "SKILL.md")));
-  const { marker, contents } = await directPending(home, fixture);
-  const real = fsp.readdir;
+  const error = new Error("snapshot listing");
   let count = 0;
-  mock.method(fsp, "readdir", (async (p: string, ...args: unknown[]) => {
-    const entries = await (real as (...a: unknown[]) => Promise<{ name: string }[]>)(p, ...args);
-    if (p === fixture.dir && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++count === 1)
-      return entries.filter((entry) => entry.name !== "z-duplicate");
-    return entries;
+  mock.method(fsp, "readdir", ((p: string, ...args: unknown[]) => {
+    if (p === fixture.dir && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++count === 2)
+      return Promise.reject(error);
+    return (real as (...a: unknown[]) => unknown)(p, ...args);
   }) as typeof fsp.readdir);
   syncBuiltinESMExports();
   try {
     await assert.rejects(
-      restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}),
-      {
-        message: `staged skills differ from the lock: ${fixture.record.id}`,
-      },
+      restoreLock(fixture.lock, ctx, () => {}),
+      { message: `${fixture.record.id}: snapshot listing`, cause: error },
     );
   } finally {
     mock.restoreAll();
     syncBuiltinESMExports();
   }
-  assert.equal(count, 4);
+  assert.equal(count, 2);
   assert.equal(await readFile(marker, "utf8"), contents);
   assert.equal(existsSync(path.join(home, "index.db")), false);
   assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
 });
 
-test("lock restore direct propagates a failure from the checked scan", async (t) => {
+test("lock restore direct propagates a failure from the final tree hash", async (t) => {
   const home = await tmp("mg-home-");
   useHome(t, home);
   t.after(async () => {
@@ -1088,7 +1197,7 @@ test("lock restore direct propagates a failure from the checked scan", async (t)
   });
   const fixture = await directRestoreFixture(home, false);
   const { marker, contents } = await directPending(home, fixture);
-  const error = new Error("checked scan listing");
+  const error = new Error("final tree hash listing");
   const real = fsp.readdir;
   let count = 0;
   mock.method(fsp, "readdir", ((p: string, ...args: unknown[]) => {
@@ -1107,44 +1216,6 @@ test("lock restore direct propagates a failure from the checked scan", async (t)
     syncBuiltinESMExports();
   }
   assert.equal(count, 3);
-  assert.equal(await readFile(marker, "utf8"), contents);
-  assert.equal(existsSync(path.join(home, "index.db")), false);
-  assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
-});
-
-test("lock restore direct rejects a skill seen only by the checked scan", async (t) => {
-  const home = await tmp("mg-home-");
-  useHome(t, home);
-  t.after(async () => {
-    mock.restoreAll();
-    syncBuiltinESMExports();
-    await rm(home, { recursive: true, force: true });
-  });
-  const fixture = await directRestoreFixture(home, false);
-  await mkdir(path.join(fixture.dir, "z-extra"));
-  await writeFile(path.join(fixture.dir, "z-extra", "SKILL.md"), "---\nname: z-extra\ndescription: An extra skill\n---\n\nContent\n");
-  const { marker, contents } = await directPending(home, fixture);
-  const real = fsp.readdir;
-  let count = 0;
-  mock.method(fsp, "readdir", (async (p: string, ...args: unknown[]) => {
-    const entries = await (real as (...a: unknown[]) => Promise<{ name: string }[]>)(p, ...args);
-    if (p === fixture.dir && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++count === 1)
-      return entries.filter((entry) => entry.name !== "z-extra");
-    return entries;
-  }) as typeof fsp.readdir);
-  syncBuiltinESMExports();
-  try {
-    await assert.rejects(
-      restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}),
-      {
-        message: `staged skills differ from the lock: ${fixture.record.id}`,
-      },
-    );
-  } finally {
-    mock.restoreAll();
-    syncBuiltinESMExports();
-  }
-  assert.equal(count, 4);
   assert.equal(await readFile(marker, "utf8"), contents);
   assert.equal(existsSync(path.join(home, "index.db")), false);
   assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
@@ -1404,10 +1475,8 @@ test("lock restore direct recovers a pending whole-source snapshot after drift i
   await writeFile(skill, original);
   await restoreLock(lock, ctx, (line) => output.push(line));
   assert.deepEqual(output, [`restored ${record.id}`]);
-  assert.deepEqual(warnings, [
-    `warning: skipped symlink ${path.join(dir, "linked-hidden")} (git sources follow no symlinks)`,
-    `warning: skipped symlink ${path.join(dir, "linked-hidden")} (git sources follow no symlinks)`,
-  ]);
+  // The refused attempt is turned away by the hash before its scan, so it logs no warning.
+  assert.deepEqual(warnings, [`warning: skipped symlink ${path.join(dir, "linked-hidden")} (git sources follow no symlinks)`]);
   assert.deepEqual(
     indexRows(home).map((row) => row.name),
     ["first", "second"],
@@ -1468,7 +1537,7 @@ test("version 2 restores selected skills and version 1 restores the whole source
   assert.equal((await exportLock([])).sources[0]?.selection, null);
 });
 
-test("restore retains a malformed pending marker without publishing", async (t) => {
+test("lock restore direct retains a malformed pending marker without publishing", async (t) => {
   const previousHome = process.env["MARGRAVE_HOME"];
   const previousPath = process.env["PATH"];
   process.env["MARGRAVE_HOME"] = await tmp("mg-home-");
@@ -1695,7 +1764,7 @@ test("restore resumes a pending snapshot and rejects missing or non-directory de
   await mkdir(otherDestination);
   await assert.rejects(
     restoreLock(lock, ctx, () => {}),
-    /staged skills differ from the lock/u,
+    /installed source differs from the lock/u,
   );
   assert.equal(await readFile(otherMarker, "utf8"), markerContents);
   await rm(otherDestination, { recursive: true });
@@ -1808,7 +1877,7 @@ test("recovery refuses a competing source update before publication", async (t) 
   assert.deepEqual(catalogRecords(home), competing);
 });
 
-test("lock restore refuses staged edits on either side of the scan", async (t) => {
+test("lock restore refuses staged edits before, during, and after the scan", async (t) => {
   const previousHome = process.env["MARGRAVE_HOME"];
   const previousPath = process.env["PATH"];
   process.env["MARGRAVE_HOME"] = await tmp("mg-home-");
@@ -1825,7 +1894,11 @@ test("lock restore refuses staged edits on either side of the scan", async (t) =
   const ctx = { log: (): void => {}, allowUnsafe: false };
   const { id } = await installSource(repo.url, null, ctx);
   const lock = await exportLock([]);
-  for (const mode of ["before", "after"] as const) {
+  for (const [listing, message] of [
+    [1, /staged skills differ from the lock/u],
+    [2, /staged skills changed during scan/u],
+    [4, /installed source differs from the lock/u],
+  ] as const) {
     process.env["MARGRAVE_HOME"] = await tmp("mg-home-");
     let scans = 0;
     let fired = false;
@@ -1833,7 +1906,8 @@ test("lock restore refuses staged edits on either side of the scan", async (t) =
     mock.method(fsp, "readdir", (async (dir: string, ...args: unknown[]) => {
       if (dir.includes(`${path.sep}staging${path.sep}`) && dir.endsWith(`${path.sep}${id}`)) {
         scans++;
-        if (!fired && ((mode === "before" && scans === 1) || (mode === "after" && scans === 4))) {
+        // The staged root is hashed, then listed by the scan, then hashed after ripwire and once more at the end.
+        if (!fired && scans === listing) {
           fired = true;
           await writeFile(path.join(dir, "skills", "react-perf", "SKILL.md"), "changed\n");
         }
@@ -1843,7 +1917,7 @@ test("lock restore refuses staged edits on either side of the scan", async (t) =
     syncBuiltinESMExports();
     await assert.rejects(
       restoreLock(lock, ctx, () => {}),
-      mode === "before" ? /staged skills differ from the lock/u : /installed source differs from the lock/u,
+      message,
     );
     assert.equal(fired, true);
     mock.restoreAll();

@@ -9,7 +9,9 @@ import { scanSource } from "../src/scan.ts";
 import { toEntries } from "../src/source-files.ts";
 import { openIndexRead } from "../src/catalog.ts";
 import type { SourceRecord } from "../src/store-files.ts";
-import { installSource, localId } from "../src/sources.ts";
+import { installSource } from "../src/sources.ts";
+import { localId } from "../src/source-git.ts";
+
 import {
   catalogRecords,
   fakeRipwire,
@@ -44,9 +46,9 @@ import {
   sourceId,
   installLocalDir,
 } from "./helpers.ts";
-import { insertSkills } from "../src/store.ts";
+import { insertSkills } from "../src/catalog.ts";
 
-export async function storeFiles(dir: string): Promise<Record<string, string>> {
+async function storeFiles(dir: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);
@@ -234,7 +236,7 @@ test("reindex preserves unreadable source rows", async (t) => {
   syncBuiltinESMExports();
   const checked = await checkSources(null);
   assert.equal(checked.length, 2);
-  assert.match(checked.find((item) => item.id === localId(root))?.error ?? "", /denied/u);
+  assert.match(checked.find((item) => item.id === localId(root))?.error ?? "", /cannot be read \(EACCES\)/u);
   assert.deepEqual(checked.find((item) => item.id === localId(other))?.changed, [`${localId(other)}/beta`]);
   const logs: string[] = [];
   await reindexAll({ log: (line) => logs.push(line), allowUnsafe: false });
@@ -244,7 +246,7 @@ test("reindex preserves unreadable source rows", async (t) => {
     rows.find((row) => row.name === "alpha"),
   );
   assert.notEqual(after.find((row) => row.name === "beta")?.hash, rows.find((row) => row.name === "beta")?.hash);
-  assert.match(logs.join("\n"), /denied/u);
+  assert.match(logs.join("\n"), /cannot be read \(EACCES\)/u);
   mock.restoreAll();
   syncBuiltinESMExports();
   await reindexAll({ log: () => {}, allowUnsafe: false });
@@ -518,8 +520,8 @@ test("source maintenance direct check selects the second local source and retain
   });
   const first = one.record("first");
   const second = two.record("second");
-  const firstScan = await scanSource(one.dir, { followSymlinks: true, strict: true });
-  const secondScan = await scanSource(two.dir, { followSymlinks: true, strict: true });
+  const firstScan = await scanSource(one.dir, true);
+  const secondScan = await scanSource(two.dir, true);
   await seedIndex(
     [...toEntries(first.id, firstScan.skills, (dir) => dir), ...toEntries(second.id, secondScan.skills, (dir) => dir)],
     [first, second],
@@ -616,7 +618,7 @@ test("source maintenance direct check detects local Git tracking and snapshot ch
   };
   const root = path.join(home, "snapshots", record.id, snapshotName);
   await writeSkill(root, "react-perf", "Optimize React rendering performance and bundle size");
-  const scan = await scanSource(root, { followSymlinks: false, boundary: root, strict: true });
+  const scan = await scanSource(root, false, root);
   await seedIndex(
     toEntries(record.id, scan.skills, (dir) => path.relative(root, dir)),
     [record],
@@ -737,8 +739,8 @@ test("source maintenance direct reindex rebuilds valid inventories and preserves
   const local = await localSource("beta");
   t.after(() => rm(local.dir, { recursive: true, force: true }));
   const localRecord = local.record("local-direct");
-  const gitScan = await scanSource(root, { followSymlinks: false, boundary: root, strict: true });
-  const localScan = await scanSource(local.dir, { followSymlinks: true, strict: true });
+  const gitScan = await scanSource(root, false, root);
+  const localScan = await scanSource(local.dir, true);
   await seedIndex(
     [
       ...toEntries(gitRecord.id, gitScan.skills, (dir) => path.relative(root, dir)),

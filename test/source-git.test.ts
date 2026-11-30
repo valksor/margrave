@@ -4,7 +4,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { checkRef, parseSpec, sanitizeId, installSource, updateSources } from "../src/sources.ts";
+import { installSource, updateSources } from "../src/sources.ts";
+import { checkRef, parseSpec, sanitizeId } from "../src/source-git.ts";
+
 import {
   checkId,
   git as sourceGit,

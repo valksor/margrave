@@ -10,11 +10,12 @@
 import { createHash } from "node:crypto";
 import { open, readdir, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
-import { READ_NO_FOLLOW, isInside } from "./scan.ts";
+import { READ_NO_FOLLOW, cannotBeRead, isInside } from "./scan.ts";
+import { sha256 } from "./store-files.ts";
 import { MargraveError, atomicWrite, reportsRoot } from "./store.ts";
 import { esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
 import type { Row } from "./safety-runner.ts";
-export { esc, parseScanXml, runRipwire, VENDORED_RIPWIRE, PINNED_RIPWIRE, VERSION_TIMEOUT_MS } from "./safety-runner.ts";
+export { esc } from "./safety-runner.ts";
 
 export interface ScanOutcome {
   /** ripwire exit code, or null when ripwire could not run. */
@@ -28,7 +29,7 @@ export interface ScanOutcome {
   tree: string | null;
 }
 
-export interface ScanOptions {
+interface ScanOptions {
   allowUnsafe: boolean;
   log: (msg: string) => void;
   /** Names the report file: <home>/reports/<sourceId>.xml. */
@@ -40,12 +41,11 @@ export interface ScanOptions {
    * Left out for `install`, which has nothing to compare against.
    */
   baseline?: ScanOutcome | null;
-  verifyContent?: boolean;
+  /** Tree hash of `dir`, taken by the caller before it scanned the skills. The scan is refused when the hash differs after ripwire. Left out for a directory that is not staged. */
+  tree?: string;
   /** The vendored ripwire to run first. Tests only: the default is the vendored binary in the package root. */
   vendored?: string;
 }
-
-type Sev = "warn" | "critical";
 
 type Finding = {
   /** Path relative to the real scan root. The path as reported when it is outside the root. */
@@ -54,7 +54,7 @@ type Finding = {
   abs: string;
   line: number;
   rule: string;
-  sev: Sev;
+  sev: Row["sev"];
 } &
   /** Key contains the relative path, rule, severity, and hash of the trimmed line. */
   ({ key: string; fileHash: string } | { key: null; fileHash: null });
@@ -66,7 +66,6 @@ type ScanResult = (
   | { status: "failed"; code: number | null; reason: string; detail: string; xml: string | null }
 ) & { version: string | null };
 
-const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 interface FileInfo {
@@ -282,8 +281,9 @@ function clipDetail(detail: string): string {
  * `allowUnsafe` overrides a refusal.
  */
 export async function scanWithRipwire(dir: string, opts: ScanOptions): Promise<ScanOutcome> {
-  const before = opts.verifyContent === true ? await scanInventory(dir) : null;
+  const before = opts.tree ?? null;
   const res = await runScan(dir, opts.vendored ?? VENDORED_RIPWIRE);
+  // shortcut: the two hashes compare only their edges, so a change made and undone between them is not seen. Upgrade when a caller passes `tree` for a directory another identity can write.
   if (before !== null && before !== (await scanInventory(dir))) throw new MargraveError("staged skills changed during scan");
   if (opts.baseline === null || opts.baseline?.verdict === "failed" || opts.baseline?.tree === null)
     opts.log("scan: no accepted baseline. Applying install rules");
@@ -354,8 +354,15 @@ export async function scanInventory(dir: string): Promise<string> {
       } else throw new MargraveError("staged skills changed during scan");
     }
   }
-  await visit(dir, "");
-  return hash.digest("hex");
+  try {
+    await visit(dir, "");
+    return hash.digest("hex");
+  } catch (err) {
+    // Not "remove it from the source": on a snapshot that only makes the next run disagree with the lock.
+    const report = cannotBeRead(dir, err);
+    if (report === null) throw err;
+    throw new MargraveError(`${report} Make it readable.`, { cause: err });
+  }
 }
 
 function refuseOrOverride(message: string, outcome: ScanOutcome, opts: ScanOptions): ScanOutcome {

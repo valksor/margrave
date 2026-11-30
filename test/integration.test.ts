@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -987,6 +987,22 @@ test("update of all sources reports the one that fails and still updates the res
   assert.equal(re.code, 0, re.stderr);
   assert.equal(re.stdout.trim(), "reindexed 1 skills from 2 sources");
   assert.match(re.stderr, new RegExp(`warning: ${goneId}: ${gone} is not readable[^\\n]*; skipped`, "u"));
+});
+
+test("update of a local source with a file of a skill it cannot read fails and names the file", async (t) => {
+  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  const env = await setup();
+  const source = await tmp("mg-locked-");
+  const skill = await writeSkill(source, "alpha", "alpha skill");
+  await writeFile(path.join(skill, "reference.md"), "reference\n");
+  const id = await installLocalDir(env, source);
+  const file = path.join(skill, "reference.md");
+  await chmod(file, 0o000);
+  t.after(() => chmod(file, 0o644));
+  const result = await mg(env, ["update", id]);
+  assert.equal(result.code, 1);
+  // A named source fails as the command itself. The "update <id> failed:" prefix belongs to `update` of all sources.
+  assert.equal(result.stderr, "margrave: alpha/reference.md cannot be read (EACCES). Make it readable or remove it from the source.\n");
 });
 
 test("update of all sources strips terminal control bytes from the path in a per-source error", async () => {

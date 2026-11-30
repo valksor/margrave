@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { checkLockUrl } from "../src/lock.ts";
+import { checkLockUrl } from "../src/lock-format.ts";
+
 import { parseLock, readLock } from "../src/lock-format.ts";
 import { parseSpec } from "../src/source-git.ts";
 import { catalogRecords, makeRepo, cliMg as mg, cliSetup as setup, sourceId, tmp, writeCatalogRecords, writeSkill } from "./helpers.ts";

@@ -16,7 +16,10 @@ import {
   toEntries,
   withStaging,
 } from "../src/source-files.ts";
-import { findSource, resolveScanRoot, sourceDir, installSource, localId, reindexAll, removeSource, updateSources } from "../src/sources.ts";
+import { installSource, reindexAll, removeSource, updateSources } from "../src/sources.ts";
+import { findSource, resolveScanRoot, sourceDir } from "../src/source-files.ts";
+import { localId } from "../src/source-git.ts";
+
 import { UsageError } from "../src/store.ts";
 import {
   assertWriterAvailable,
@@ -51,7 +54,7 @@ import {
 } from "./helpers.ts";
 
 /** Make the COMMIT statement of any DatabaseSync throw. Other statements run. */
-export function failCommit(): void {
+function failCommit(): void {
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
     if (sql === "COMMIT") throw new Error("mock: COMMIT failed");
     return realExec.call(this, sql);
@@ -845,7 +848,7 @@ test("source files snapshot direct entries retain scanned values and input order
   const beta = await writeSkill(path.join(root, "two", "nested"), "beta", "second description", "# Second\n\nbeta words");
   await writeFile(path.join(alpha, "extra.txt"), "alpha manifest");
   await writeFile(path.join(beta, "extra.txt"), "beta manifest");
-  const scanned = await scanSource(root, { followSymlinks: false });
+  const scanned = await scanSource(root, false);
   assert.deepEqual(
     scanned.skills.map((skill) => skill.name),
     ["alpha", "beta"],
@@ -889,7 +892,7 @@ test("source files snapshot direct prepare preserves clone contents and relative
   await writeFile(path.join(fixture, "harmless.txt"), "link target");
   await link(path.join(fixture, "harmless.txt"), path.join(clone, "link"));
   const skillBytes = await readFile(path.join(skill, "SKILL.md"));
-  const skills = (await scanSource(clone, { followSymlinks: false })).skills;
+  const skills = (await scanSource(clone, false)).skills;
   const realClone = await fsp.realpath(clone);
   const commit = "a".repeat(40);
   const result = await prepareSnapshot("owner__repo", commit, clone, realClone, skills);

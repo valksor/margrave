@@ -4,7 +4,7 @@ import fsp, { chmod, mkdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test, { mock } from "node:test";
-import { extractHeadings, isInside, parseSkillMd, scanSource, splitSkillMd } from "../src/scan.ts";
+import { extractHeadings, isInside, parseSkillMd, scanFailure, scanSource, splitSkillMd } from "../src/scan.ts";
 import { link, mkfifo, releaseFifo, skillMd, tmp, writeSkill } from "./helpers.ts";
 
 test("frontmatter with a missing field is skipped, with a warning", async () => {
@@ -19,7 +19,7 @@ test("frontmatter with a missing field is skipped, with a warning", async () => 
   await mkdir(path.join(root, "bad-yaml"), { recursive: true });
   await writeFile(path.join(root, "bad-yaml", "SKILL.md"), "---\nname: [unclosed\ndescription: x\n---\n");
 
-  const r = await scanSource(root, { followSymlinks: false });
+  const r = await scanSource(root, false);
   assert.deepEqual(
     r.skills.map((s) => s.name),
     ["good"],
@@ -126,7 +126,7 @@ test("the walk skips .git and node_modules", async () => {
   await writeSkill(path.join(root, "node_modules"), "hidden", "x");
   await writeSkill(path.join(root, ".git"), "hidden2", "x");
   await writeSkill(root, "shown", "x");
-  const r = await scanSource(root, { followSymlinks: false });
+  const r = await scanSource(root, false);
   assert.deepEqual(
     r.skills.map((s) => s.name),
     ["shown"],
@@ -142,7 +142,7 @@ test("git rules: a symlinked skill dir and a symlinked SKILL.md are skipped with
   await mkdir(path.join(root, "linked-md"), { recursive: true });
   await link(path.join(outside, "evil", "SKILL.md"), path.join(root, "linked-md", "SKILL.md"));
 
-  const r = await scanSource(root, { followSymlinks: false });
+  const r = await scanSource(root, false);
   assert.deepEqual(
     r.skills.map((s) => s.name),
     ["real"],
@@ -157,7 +157,7 @@ test("git rules: a skill dir whose realpath leaves the boundary is skipped", asy
   const root = await tmp("mg-clone-");
   await writeSkill(root, "real", "inside");
   // Scan the sibling dir with a boundary that does not contain it.
-  const r = await scanSource(outside, { followSymlinks: false, boundary: root });
+  const r = await scanSource(outside, false, root);
   assert.deepEqual(r.skills, []);
   assert.match(r.warnings.join("\n"), /resolves outside the source/u);
 });
@@ -169,7 +169,7 @@ test("local rules: directory symlinks are followed", async () => {
   await writeSkill(root, "plain", "plain");
   await link(path.join(elsewhere, "linked-skill"), path.join(root, "via-link"));
 
-  const r = await scanSource(root, { followSymlinks: true });
+  const r = await scanSource(root, true);
   assert.deepEqual(r.skills.map((s) => s.name).sort(), ["linked-skill", "plain"]);
 });
 
@@ -189,7 +189,7 @@ test("local rules: a symlink cycle terminates", async (t) => {
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const r = await scanSource(root, { followSymlinks: true, strict: true });
+  const r = await scanSource(root, true);
   assert.deepEqual(
     r.skills.map((s) => s.name),
     ["inner"],
@@ -218,7 +218,7 @@ test("a duplicate name inside one source keeps the first and warns", async (t) =
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const r = await scanSource(root, { followSymlinks: false });
+  const r = await scanSource(root, false);
   assert.deepEqual(
     r.skills.map((s) => [s.name, s.description]),
     [
@@ -246,11 +246,11 @@ test("frontmatter that is not a mapping is skipped: a list, a plain string, or n
   }
 });
 
-test("a SKILL.md that is a directory, or that cannot be read, is skipped with a warning", async (t) => {
+test("a SKILL.md that is a directory is skipped with a warning, and one that cannot be read rejects the scan", async (t) => {
   const root = await tmp();
   await mkdir(path.join(root, "dir-skill", "SKILL.md"), { recursive: true });
   await writeSkill(root, "good", "a good skill");
-  const r = await scanSource(root, { followSymlinks: false });
+  const r = await scanSource(root, false);
   assert.deepEqual(
     r.skills.map((s) => s.name),
     ["good"],
@@ -264,9 +264,9 @@ test("a SKILL.md that is a directory, or that cannot be read, is skipped with a 
   const file = path.join(dir, "SKILL.md");
   await chmod(file, 0o000);
   t.after(() => chmod(file, 0o644));
-  const r2 = await scanSource(locked, { followSymlinks: false });
-  assert.deepEqual(r2.skills, []);
-  assert.match(r2.warnings.join("\n"), /locked.SKILL\.md: EACCES/u);
+  await assert.rejects(scanSource(locked, false), {
+    message: "locked/SKILL.md cannot be read (EACCES). Make it readable or remove it from the source.",
+  });
 });
 
 test("a SKILL.md that is a FIFO is skipped without blocking, and a regular one beside it is read", { timeout: 10_000 }, async (t) => {
@@ -276,7 +276,7 @@ test("a SKILL.md that is a FIFO is skipped without blocking, and a regular one b
   await mkfifo(fifo);
   t.after(() => releaseFifo(fifo));
   await writeSkill(root, "good", "a good skill");
-  const r = await scanSource(root, { followSymlinks: false });
+  const r = await scanSource(root, false);
   assert.deepEqual(
     r.skills.map((s) => s.name),
     ["good"],
@@ -284,7 +284,7 @@ test("a SKILL.md that is a FIFO is skipped without blocking, and a regular one b
   assert.match(r.warnings.join("\n"), /fifo-skill.SKILL\.md: not a regular file/u);
 });
 
-test("a directory that cannot be listed is skipped with a warning", async (t) => {
+test("a directory that cannot be listed rejects the scan", async (t) => {
   if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
   const root = await tmp();
   await writeSkill(root, "good", "a good skill");
@@ -292,12 +292,9 @@ test("a directory that cannot be listed is skipped with a warning", async (t) =>
   await mkdir(locked);
   await chmod(locked, 0o000);
   t.after(() => chmod(locked, 0o755));
-  const r = await scanSource(root, { followSymlinks: false });
-  assert.deepEqual(
-    r.skills.map((s) => s.name),
-    ["good"],
-  );
-  assert.match(r.warnings.join("\n"), /cannot read .*locked: EACCES/u);
+  await assert.rejects(scanSource(root, false), {
+    message: "locked cannot be read (EACCES). Make it readable or remove it from the source.",
+  });
 });
 
 test("a dangling symlink is ignored, for git rules and for local rules", async () => {
@@ -305,18 +302,17 @@ test("a dangling symlink is ignored, for git rules and for local rules", async (
   await writeSkill(root, "good", "a good skill");
   await link(path.join(root, "does-not-exist"), path.join(root, "dangling"));
   for (const followSymlinks of [false, true]) {
-    const r = await scanSource(root, { followSymlinks });
+    const r = await scanSource(root, followSymlinks);
     assert.deepEqual(
       r.skills.map((s) => s.name),
       ["good"],
       `followSymlinks=${followSymlinks}`,
     );
     assert.deepEqual(r.warnings, [], `followSymlinks=${followSymlinks}`);
-    assert.equal((await scanSource(root, { followSymlinks, strict: true })).skills.length, 1);
   }
 });
 
-test("a directory that vanishes between the listing and the walk is skipped", async (t) => {
+test("a directory that vanishes between the listing and the walk rejects the scan", async (t) => {
   const root = await tmp();
   await writeSkill(root, "good", "a good skill");
   await writeSkill(path.join(root, "ghost"), "hidden", "unread");
@@ -329,15 +325,10 @@ test("a directory that vanishes between the listing and the walk is skipped", as
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const r = await scanSource(root, { followSymlinks: false });
-  assert.deepEqual(
-    r.skills.map((s) => s.name),
-    ["good"],
-  );
-  assert.deepEqual(r.warnings, []);
+  await assert.rejects(scanSource(root, false), /vanished/u);
 });
 
-test("strict scans ignore ordinary files at the source root", async (t) => {
+test("scans ignore ordinary files at the source root", async (t) => {
   const root = await tmp();
   await writeSkill(root, "good", "a good skill");
   const file = path.join(root, "ordinary.txt");
@@ -352,7 +343,7 @@ test("strict scans ignore ordinary files at the source root", async (t) => {
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const result = await scanSource(root, { followSymlinks: false, strict: true });
+  const result = await scanSource(root, false);
   assert.deepEqual(
     result.skills.map((s) => s.name),
     ["good"],
@@ -368,7 +359,7 @@ test("the result is sorted by skill name, whatever order the directories and the
   await writeSkill(path.join(root, "c"), "skill-a", "first");
   // And skills already in directory order.
   await writeSkill(path.join(root, "d"), "skill-d", "fourth");
-  const names = async (): Promise<string[]> => (await scanSource(root, { followSymlinks: false })).skills.map((s) => s.name);
+  const names = async (): Promise<string[]> => (await scanSource(root, false)).skills.map((s) => s.name);
   const expected = ["skill-a", "skill-b", "skill-c", "skill-d"];
 
   const real = fsp.readdir;
@@ -398,7 +389,7 @@ test("splitSkillMd reads an empty frontmatter block", () => {
 test("manifests fingerprint sorted paths and binary bytes", async (t) => {
   const root = await fsp.realpath(await tmp());
   const dir = await writeSkill(root, "asset", "asset skill");
-  const scan = async () => (await scanSource(root, { followSymlinks: false, strict: true })).skills[0]!;
+  const scan = async () => (await scanSource(root, false)).skills[0]!;
   const before = await scan();
   await mkdir(path.join(dir, "references"));
   await mkdir(path.join(dir, ".Git"));
@@ -470,7 +461,7 @@ test("manifests fingerprint sorted paths and binary bytes", async (t) => {
   assert.notEqual(removed.revision, renamed.revision);
 });
 
-test("manifest listing errors propagate or skip the skill", async (t) => {
+test("manifest listing errors are reported with the original error as the cause", async (t) => {
   const root = await fsp.realpath(await tmp());
   const dir = await writeSkill(root, "good", "skill");
   const references = path.join(dir, "references");
@@ -484,13 +475,13 @@ test("manifest listing errors propagate or skip the skill", async (t) => {
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  await assert.rejects(scanSource(root, { followSymlinks: false, strict: true }), (err) => err === denied);
-  const result = await scanSource(root, { followSymlinks: false });
-  assert.deepEqual(result.skills, []);
-  assert.match(result.warnings[0] ?? "", /skipped .*SKILL\.md: nested listing denied/u);
+  await assert.rejects(scanSource(root, false), {
+    message: ". cannot be read (EACCES). Make it readable or remove it from the source.",
+    cause: denied,
+  });
 });
 
-test("a reference missing after listing propagates its original error", async (t) => {
+test("a reference missing after listing is reported with the original error as the cause", async (t) => {
   const root = await fsp.realpath(await tmp());
   const dir = await writeSkill(root, "good", "skill");
   const reference = path.join(dir, "reference.txt");
@@ -504,7 +495,98 @@ test("a reference missing after listing propagates its original error", async (t
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  await assert.rejects(scanSource(root, { followSymlinks: false, strict: true }), (err) => err === missing);
+  await assert.rejects(scanSource(root, false), {
+    message: ". cannot be read (ENOENT). Make it readable or remove it from the source.",
+    cause: missing,
+  });
+});
+
+test("a missing scan root passes on unchanged, with its code", async (t) => {
+  const root = await tmp();
+  await writeSkill(root, "good", "skill");
+  const real = fsp.realpath;
+  let thrown: unknown;
+  mock.method(fsp, "realpath", ((p: string, ...args: unknown[]) =>
+    p === root ? Promise.reject(thrown) : (real as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.realpath);
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  // reindex tells a missing snapshot by this system error, so the scan must not replace it.
+  for (const code of ["ENOENT", "ENOTDIR"]) {
+    thrown = Object.assign(new Error(`gone (${code})`), { code, path: root });
+    await assert.rejects(scanSource(root, false), (err) => err === thrown, code);
+  }
+});
+
+test("a scan root that does not exist passes its real system error on unchanged", async () => {
+  const missing = path.join(await tmp(), "missing");
+  // Node's own error carries the path it failed on. The pass-through above depends on that.
+  await assert.rejects(scanSource(missing, false), { code: "ENOENT", path: missing });
+});
+
+test("a missing entry inside the scan is reported by its path", async (t) => {
+  const root = await tmp();
+  await writeSkill(root, "good", "skill");
+  const real = fsp.readdir;
+  mock.method(fsp, "readdir", ((p: string, ...args: unknown[]) =>
+    p === root
+      ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOTDIR", path: path.join(root, "good") }))
+      : (real as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.readdir);
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await assert.rejects(scanSource(root, false), {
+    message: "good cannot be read (ENOTDIR). Make it readable or remove it from the source.",
+  });
+});
+
+test("an unreadable scan root is reported as the source root", async (t) => {
+  const root = await tmp();
+  await writeSkill(root, "good", "skill");
+  const real = fsp.realpath;
+  mock.method(fsp, "realpath", ((p: string, ...args: unknown[]) =>
+    p === root
+      ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES", path: root }))
+      : (real as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.realpath);
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await assert.rejects(scanSource(root, false), {
+    message: ". cannot be read (EACCES). Make it readable or remove it from the source.",
+  });
+});
+
+test("a scan failure is reported with its source named, and the failure kept as the cause", () => {
+  const failure = new Error("good cannot be read (EACCES). Make it readable or remove it from the source.");
+  const reported = scanFailure("react-perf", failure);
+  assert.equal(reported.message, `react-perf: ${failure.message}`);
+  assert.equal(reported.cause, failure);
+  // Anything can be thrown. The command line prints a non-error as text, and so does this.
+  assert.equal(scanFailure("react-perf", null).message, "react-perf: null");
+});
+
+test("a value thrown that is not an error passes on unchanged", async (t) => {
+  const root = await tmp();
+  await writeSkill(root, "good", "skill");
+  const real = fsp.readdir;
+  mock.method(fsp, "readdir", ((p: string, ...args: unknown[]) =>
+    p === root ? Promise.reject(null) : (real as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.readdir);
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const outcome = await scanSource(root, false).then(
+    () => "resolved",
+    (err: unknown) => err,
+  );
+  assert.equal(outcome, null);
 });
 
 test("a reference whose canonical path changes is rejected", async (t) => {
@@ -522,10 +604,10 @@ test("a reference whose canonical path changes is rejected", async (t) => {
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  await assert.rejects(scanSource(root, { followSymlinks: false, strict: true }), /file path changed during manifest construction/u);
+  await assert.rejects(scanSource(root, false), /file path changed during manifest construction/u);
 });
 
-test("strict scans propagate directory, symlink, and skill read errors", async (t) => {
+test("a directory, symlink, or skill read error is reported with the original error as the cause", async (t) => {
   const root = await tmp();
   const dir = await writeSkill(root, "good", "skill");
   const child = path.join(root, "child");
@@ -533,11 +615,12 @@ test("strict scans propagate directory, symlink, and skill read errors", async (
   const alias = path.join(root, "alias");
   await link(child, alias);
   const denied = Object.assign(new Error("injected access failure"), { code: "EACCES" });
+  const reported = { message: ". cannot be read (EACCES). Make it readable or remove it from the source.", cause: denied };
   const actualReadDir = fsp.readdir;
   mock.method(fsp, "readdir", ((p: string, ...args: unknown[]) =>
     p === root ? Promise.reject(denied) : (actualReadDir as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.readdir);
   syncBuiltinESMExports();
-  await assert.rejects(scanSource(root, { followSymlinks: false, strict: true }), /injected access failure/u);
+  await assert.rejects(scanSource(root, false), reported);
   mock.restoreAll();
   syncBuiltinESMExports();
   const real = fsp.realpath;
@@ -548,15 +631,14 @@ test("strict scans propagate directory, symlink, and skill read errors", async (
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  await assert.rejects(scanSource(root, { followSymlinks: false, strict: true }), /injected access failure/u);
+  await assert.rejects(scanSource(root, false), reported);
   mock.restoreAll();
   syncBuiltinESMExports();
   const actualStat = fsp.stat;
   mock.method(fsp, "stat", ((p: string, ...args: unknown[]) =>
     p === alias ? Promise.reject(denied) : (actualStat as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.stat);
   syncBuiltinESMExports();
-  for (const followSymlinks of [false, true])
-    await assert.rejects(scanSource(root, { followSymlinks, strict: true }), /injected access failure/u);
+  for (const followSymlinks of [false, true]) await assert.rejects(scanSource(root, followSymlinks), reported);
   mock.restoreAll();
   syncBuiltinESMExports();
   const actualOpen = fsp.open;
@@ -565,7 +647,7 @@ test("strict scans propagate directory, symlink, and skill read errors", async (
       ? Promise.reject(denied)
       : (actualOpen as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.open);
   syncBuiltinESMExports();
-  await assert.rejects(scanSource(root, { followSymlinks: false, strict: true }), /injected access failure/u);
+  await assert.rejects(scanSource(root, false), reported);
 });
 
 test("a skill file removed during enumeration aborts its manifest", async (t) => {
@@ -584,9 +666,5 @@ test("a skill file removed during enumeration aborts its manifest", async (t) =>
     mock.restoreAll();
     syncBuiltinESMExports();
   });
-  await assert.rejects(scanSource(root, { followSymlinks: false, strict: true }), /disappeared during manifest/u);
-  reads = 0;
-  const result = await scanSource(root, { followSymlinks: false });
-  assert.deepEqual(result.skills, []);
-  assert.match(result.warnings[0] ?? "", /disappeared during manifest/u);
+  await assert.rejects(scanSource(root, false), /disappeared during manifest/u);
 });

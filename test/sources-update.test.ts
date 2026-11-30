@@ -7,7 +7,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock, test } from "node:test";
 import { installSource, updateSources } from "../src/sources.ts";
-import { deleteSourceSkills } from "../src/store.ts";
+import { deleteSourceSkills } from "../src/catalog.ts";
+
 import {
   catalogRecords,
   changeAtLock,
@@ -311,7 +312,7 @@ test("sources update direct publishes a new Git revision and retains its old sna
     scanSpy.mock.restore();
     syncBuiltinESMExports();
   }
-  assert.equal(scans, 4);
+  assert.equal(scans, 3);
   assert.equal(removals.length, 1);
   assert.deepEqual(removals[0]!.options, { recursive: true, force: true });
   const clone = path.dirname(removals[0]!.path);
@@ -363,11 +364,16 @@ test("sources update direct keeps the installed Git revision when the new scan i
   const nativeOpen = fsp.open;
   const spy = mock.method(fsp, "open", ((p: string, ...args: unknown[]) =>
     p.startsWith(path.join(home, "staging") + path.sep) && p.endsWith(`${path.sep}alpha${path.sep}SKILL.md`)
-      ? Promise.reject(failure)
+      ? // A system error carries the path it failed on.
+        Promise.reject(Object.assign(failure, { path: p }))
       : (nativeOpen as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.open);
   syncBuiltinESMExports();
   try {
-    await assert.rejects(updateSources(installed.id, quiet), (error) => error === failure);
+    // The tree hash reads the staged files before the scan does, and reports the entry the same way.
+    await assert.rejects(updateSources(installed.id, quiet), {
+      message: "skills/alpha/SKILL.md cannot be read (EACCES). Make it readable.",
+      cause: failure,
+    });
   } finally {
     spy.mock.restore();
     syncBuiltinESMExports();

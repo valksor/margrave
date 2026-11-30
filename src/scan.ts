@@ -5,9 +5,8 @@ import path from "node:path";
 import YAML from "yaml";
 import { buildFieldTokens } from "./bm25.ts";
 import { READ_NO_FOLLOW, listFiles, readSkillFileBytes } from "./skill-files.ts";
+import { MargraveError } from "./store-files.ts";
 import type { TokenStrings } from "./bm25.ts";
-
-const SKIP_DIRS = new Set(["node_modules"]);
 
 export { READ_NO_FOLLOW } from "./skill-files.ts";
 
@@ -29,21 +28,10 @@ export interface ManifestEntry {
   size: number;
 }
 
-export interface ScanResult {
+interface ScanResult {
   skills: ScannedSkill[];
   warnings: string[];
   duplicates: string[];
-}
-
-export interface ScanOptions {
-  /** Local sources follow directory symlinks. Git sources follow none. */
-  followSymlinks: boolean;
-  /**
-   * Git sources only: the directory that every skill must stay inside, by realpath.
-   * Defaults to the scan root. A git source with a subpath passes the clone root.
-   */
-  boundary?: string;
-  strict?: boolean;
 }
 
 /** True when `child` is `parent` or inside it. Compares with a trailing separator. */
@@ -52,7 +40,7 @@ export function isInside(child: string, parent: string): boolean {
   return child === parent || child.startsWith(prefix);
 }
 
-export interface ParsedSkillMd {
+interface ParsedSkillMd {
   /** Raw frontmatter text between the fences, or null when there is none. */
   rawFrontmatter: string | null;
   body: string;
@@ -97,8 +85,12 @@ export function parseFrontmatter(raw: string): unknown {
   return YAML.parse(raw);
 }
 
+/** Parse the text of a SKILL.md. The parser's tests use this entry; the scan itself parses parts it has already split. */
 export function parseSkillMd(text: string): Parsed {
-  const { rawFrontmatter, body } = splitSkillMd(text);
+  return parseParts(splitSkillMd(text));
+}
+
+function parseParts({ rawFrontmatter, body }: ParsedSkillMd): Parsed {
   if (rawFrontmatter === null) return { ok: false, reason: "no frontmatter" };
   let fm: unknown;
   try {
@@ -128,7 +120,7 @@ export function parseSkillMd(text: string): Parsed {
 }
 
 interface ScanState {
-  opts: ScanOptions;
+  followSymlinks: boolean;
   boundary: string;
   visited: Set<string>;
   duplicates: Set<string>;
@@ -156,29 +148,24 @@ async function ingestSkill(state: ScanState, dir: string, skillMdIsSymlink: bool
     return;
   }
   const realDir = await realpath(dir);
-  if (!state.opts.followSymlinks && !isInside(realDir, state.boundary)) {
+  if (!state.followSymlinks && !isInside(realDir, state.boundary)) {
     state.warnings.push(`skipped ${dir}: resolves outside the source`);
     return;
   }
   let bytes: Buffer;
+  const fh = await open(file, READ_NO_FOLLOW);
   try {
-    const fh = await open(file, READ_NO_FOLLOW);
-    try {
-      if (!(await fh.stat()).isFile()) {
-        state.warnings.push(`skipped ${file}: not a regular file`);
-        return;
-      }
-      bytes = await fh.readFile();
-    } finally {
-      await fh.close();
+    if (!(await fh.stat()).isFile()) {
+      state.warnings.push(`skipped ${file}: not a regular file`);
+      return;
     }
-  } catch (err) {
-    if (state.opts.strict) throw err;
-    state.warnings.push(`skipped ${file}: ${(err as Error).message}`);
-    return;
+    bytes = await fh.readFile();
+  } finally {
+    await fh.close();
   }
   const text = bytes.toString("utf8");
-  const parsed = parseSkillMd(text);
+  const parts = splitSkillMd(text);
+  const parsed = parseParts(parts);
   if (!parsed.ok) {
     state.warnings.push(`skipped ${file}: ${parsed.reason}`);
     return;
@@ -188,32 +175,15 @@ async function ingestSkill(state: ScanState, dir: string, skillMdIsSymlink: bool
     state.warnings.push(`skipped ${file}: duplicate skill name "${parsed.skill.name}" in this source`);
     return;
   }
-  let collected: { manifest: ManifestEntry[]; revision: string };
-  try {
-    collected = await buildSkillManifest(dir, bytes);
-  } catch (err) {
-    if (state.opts.strict) throw err;
-    state.warnings.push(`skipped ${file}: ${(err as Error).message}`);
-    return;
-  }
-  state.skills.set(parsed.skill.name, { ...parsed.skill, ...collected, frontmatter: splitSkillMd(text).rawFrontmatter as string, dir });
+  const collected = await buildSkillManifest(dir, bytes);
+  state.skills.set(parsed.skill.name, { ...parsed.skill, ...collected, frontmatter: parts.rawFrontmatter as string, dir });
 }
 
 async function walkSource(state: ScanState, dir: string): Promise<void> {
-  const realDir = await realpath(dir).catch((err: NodeJS.ErrnoException) => {
-    if (state.opts.strict) throw err;
-    return null;
-  });
-  if (realDir === null || state.visited.has(realDir)) return;
+  const realDir = await realpath(dir);
+  if (state.visited.has(realDir)) return;
   state.visited.add(realDir);
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (err) {
-    if (state.opts.strict) throw err;
-    state.warnings.push(`cannot read ${dir}: ${(err as Error).message}`);
-    return;
-  }
+  const entries = await readdir(dir, { withFileTypes: true });
   const entriesByName = new Map(entries.map((entry) => [entry.name, entry]));
   const skillMd = entriesByName.get("SKILL.md");
   if (skillMd !== undefined) {
@@ -222,34 +192,71 @@ async function walkSource(state: ScanState, dir: string): Promise<void> {
   }
   for (const name of [...entriesByName.keys()].sort()) {
     const entry = entriesByName.get(name)!;
-    if (name.toLowerCase() === ".git" || SKIP_DIRS.has(name)) continue;
+    if (name.toLowerCase() === ".git" || name === "node_modules") continue;
     const child = path.join(dir, name);
     if (entry.isDirectory()) {
       await walkSource(state, child);
     } else if (entry.isSymbolicLink()) {
       const st = await stat(child).catch((err: NodeJS.ErrnoException) => {
-        if (state.opts.strict && err.code !== "ENOENT") throw err;
+        if (err.code !== "ENOENT") throw err;
         return null;
       });
       if (st === null || !st.isDirectory()) continue;
-      if (state.opts.followSymlinks) await walkSource(state, child);
+      if (state.followSymlinks) await walkSource(state, child);
       else state.warnings.push(`skipped symlink ${child} (git sources follow no symlinks)`);
     }
   }
 }
 
-/** Walk `root` for skill directories (a directory that holds a SKILL.md). */
-export async function scanSource(root: string, opts: ScanOptions): Promise<ScanResult> {
-  const realRoot = await realpath(root);
-  const state: ScanState = {
-    opts,
-    boundary: opts.boundary !== undefined ? await realpath(opts.boundary) : realRoot,
-    visited: new Set(),
-    duplicates: new Set(),
-    skills: new Map(),
-    warnings: [],
-  };
-  await walkSource(state, root);
-  const skills = [...state.skills.keys()].sort().map((name) => state.skills.get(name)!);
-  return { skills, warnings: state.warnings, duplicates: [...state.duplicates].sort() };
+/**
+ * Walk `root` for skill directories (a directory that holds a SKILL.md). Local sources follow directory
+ * symlinks, Git sources follow none. `boundary`, Git sources only, is the directory that every skill must
+ * stay inside, by realpath. Defaults to the scan root. A git source with a subpath passes the clone root.
+ * It cannot fire today: for Git sources the walk descends real directories only, and `resolveScanRoot`
+ * keeps the root inside the clone. It stays as a second guard for Git sources.
+ * An entry that exists but cannot be read rejects the scan with a MargraveError that names the entry
+ * and the way out. The system error is its `cause`.
+ */
+export async function scanSource(root: string, followSymlinks: boolean, boundary?: string): Promise<ScanResult> {
+  try {
+    const realRoot = await realpath(root);
+    const state: ScanState = {
+      followSymlinks,
+      boundary: boundary !== undefined ? await realpath(boundary) : realRoot,
+      visited: new Set(),
+      duplicates: new Set(),
+      skills: new Map(),
+      warnings: [],
+    };
+    await walkSource(state, root);
+    const skills = [...state.skills.keys()].sort().map((name) => state.skills.get(name)!);
+    return { skills, warnings: state.warnings, duplicates: [...state.duplicates].sort() };
+  } catch (err) {
+    throw unreadable(root, err);
+  }
+}
+
+/** The scan's failure with its source named in front of it. The failure itself is kept as the cause. */
+export function scanFailure(id: string, err: unknown): MargraveError {
+  return new MargraveError(`${id}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+}
+
+/**
+ * The start of the report for an entry that cannot be read: the entry, by its path inside `root`, and the code.
+ * Null for anything else. A missing `root` passes on as the system error: `reindex` tells a missing snapshot by it.
+ */
+export function cannotBeRead(root: string, err: unknown): string | null {
+  const failure = err as NodeJS.ErrnoException | null | undefined;
+  const code = failure?.code;
+  if (typeof code !== "string") return null;
+  if ((code === "ENOENT" || code === "ENOTDIR") && (failure as NodeJS.ErrnoException).path === root) return null;
+  const entry = path.relative(root, (failure as NodeJS.ErrnoException).path ?? root) || ".";
+  return `${entry} cannot be read (${code}).`;
+}
+
+/** The scan's failure as the user needs it. Anything that is not an unreadable entry passes unchanged. */
+function unreadable(root: string, err: unknown): unknown {
+  const report = cannotBeRead(root, err);
+  if (report === null) return err;
+  return new MargraveError(`${report} Make it readable or remove it from the source.`, { cause: err });
 }
