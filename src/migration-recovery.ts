@@ -14,10 +14,9 @@ import {
   hashLiveCatalog,
   migrationRecordSchema,
   sameFileIdentity,
-  sha256,
   verifyBackupFiles,
 } from "./migration-backup.ts";
-import { MargraveError, home, indexDbFile, isRecord, lstatIfExists, readIfExists, sourcesFile } from "./store-files.ts";
+import { MargraveError, home, indexDbFile, isRecord, lstatIfExists, readIfExists, sha256, sourcesFile } from "./store-files.ts";
 function recoveryVerificationError(subject: string): MargraveError {
   return new MargraveError(`cannot verify ${subject}. Restore a complete backup. See Upgrading in the README.`);
 }

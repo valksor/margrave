@@ -15,11 +15,11 @@ import {
   hashFile,
   hashLiveCatalog,
   migrationRecordSchema,
-  sha256,
   verifyBackupFiles,
   verifyBackupChild,
   sameFileIdentity,
 } from "../src/migration-backup.ts";
+import { sha256 } from "../src/store-files.ts";
 import { hasDirectoryAcl, hostedUseHome, mkfifo, stdioTestEnv, tmp } from "./helpers.ts";
 
 const digest = (value: string | Buffer): string => createHash("sha256").update(value).digest("hex");

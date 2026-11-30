@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { esc } from "./safety.ts";
@@ -7,7 +7,7 @@ import type { ScannedSkill } from "./scan.ts";
 import { isInside, scanSource } from "./scan.ts";
 import { checkId } from "./source-git.ts";
 import type { NewEntry, SourceRecord } from "./store-files.ts";
-import { MargraveError, ensureDirs, home, sourcesRoot, stagingRoot } from "./store-files.ts";
+import { MargraveError, SNAPSHOT_KEY, ensureDirs, home, lstatOrMissing, sourcesRoot, stagingRoot, syncPath } from "./store-files.ts";
 import {
   catalogSources,
   cleanupCatalogTemps,
@@ -103,10 +103,7 @@ async function cleanupStages(): Promise<void> {
     if (!entry.isDirectory() || !/^(?:s-|restore-)[A-Za-z0-9]{6}$/u.test(entry.name)) continue;
     const dir = path.join(stagingRoot(), entry.name);
     const file = path.join(dir, ".margrave-owner.db");
-    const st = await lstat(file).catch((err: NodeJS.ErrnoException) => {
-      if (err.code === "ENOENT") return null;
-      throw err;
-    });
+    const st = await lstatOrMissing(file);
     if (st === null || !st.isFile()) continue;
     let owner: DatabaseSync | undefined;
     let abandoned = false;
@@ -191,31 +188,16 @@ async function syncTree(dir: string): Promise<void> {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory()) await syncTree(file);
     else if (entry.isFile()) {
-      const handle = await open(file, "r");
-      try {
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
+      await syncPath(file);
     }
   }
-  const handle = await open(dir, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
+  await syncPath(dir);
 }
 
 export async function syncSnapshot(destination: string): Promise<void> {
   await syncTree(destination);
   for (const dir of [path.dirname(destination), path.dirname(path.dirname(destination)), home()]) {
-    const handle = await open(dir, "r");
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
+    await syncPath(dir);
   }
 }
 
@@ -227,17 +209,14 @@ export async function repairAliases(before: readonly SourceRecord[], after: read
       const target = await readlink(path.join(sourcesRoot(), entry.name));
       const root = path.join(home(), "snapshots", entry.name);
       const rel = path.relative(root, path.resolve(sourcesRoot(), target));
-      if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})-[0-9a-f]{16}$/u.test(rel)) ids.add(entry.name);
+      if (SNAPSHOT_KEY.test(rel)) ids.add(entry.name);
     }
   }
   for (const id of ids) {
     const alias = sourceDir(id);
     const desired = after.find((s) => s.id === id && s.kind === "git");
     try {
-      const existing = await lstat(alias).catch((err: NodeJS.ErrnoException) => {
-        if (err.code === "ENOENT") return null;
-        throw err;
-      });
+      const existing = await lstatOrMissing(alias);
       const target = desired === undefined ? null : path.relative(path.dirname(alias), gitDir(desired));
       if (existing !== null) {
         if (!existing.isSymbolicLink()) throw new Error("unexpected path");
@@ -245,7 +224,7 @@ export async function repairAliases(before: readonly SourceRecord[], after: read
         if (old === target) continue;
         const root = path.join(home(), "snapshots", id);
         const relative = path.relative(root, path.resolve(path.dirname(alias), old));
-        if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})-[0-9a-f]{16}$/u.test(relative)) throw new Error("unexpected link");
+        if (!SNAPSHOT_KEY.test(relative)) throw new Error("unexpected link");
       }
       if (target === null) {
         if (existing !== null) await rm(alias);
@@ -356,7 +335,7 @@ export async function scanLocal(rec: SourceRecord, ctx: Pick<Ctx, "log">): Promi
     if (err.code === "ENOENT") throw new MargraveError(`${rec.path} is not readable; remove the source or restore the directory`);
     throw err;
   });
-  const scan = await scanSource(root, { followSymlinks: true, strict: true });
+  const scan = await scanSource(root, true);
   logWarnings(ctx, scan.warnings);
   return toEntries(rec.id, selectSkills(rec.id, scan, rec.selection, true), (d) => d);
 }
@@ -365,7 +344,7 @@ export async function scanInstalledSource(rec: SourceRecord, ctx: Pick<Ctx, "log
   if (rec.kind === "local") return scanLocal(rec, ctx);
   const dir = gitDir(rec);
   const root = await resolveScanRoot(dir, rec.subpath);
-  const scan = await scanSource(root, { followSymlinks: false, boundary: dir, strict: true });
+  const scan = await scanSource(root, false, dir);
   logWarnings(ctx, scan.warnings);
   return toEntries(rec.id, selectSkills(rec.id, scan, rec.selection, true), (d) => path.relative(dir, d));
 }

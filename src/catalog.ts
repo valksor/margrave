@@ -14,10 +14,11 @@ import {
   publishedMarker,
   readIfExists,
   sourcesFile,
+  syncPath,
   validSource,
 } from "./store-files.ts";
 export const SCHEMA_VERSION = 4;
-export const FTS_SCHEMA =
+const FTS_SCHEMA =
   "CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(name, description, headings, body, content='', contentless_delete=1, tokenize='ascii')";
 export const MIGRATION_FTS_SQL = `DROP TABLE fts; ${FTS_SCHEMA}`;
 export const MIGRATION_COMMIT_SQL = `PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT`;
@@ -57,7 +58,6 @@ const foreignMessage = (file: string): string => `${file} is not a supported mar
 export const unfinishedWriteMessage = (file: string): string =>
   `${file} has an unfinished v0.2.1 write. Restore a complete backup before migrating`;
 
-/** lstat that reads only ENOENT as "not there". Any other error (EACCES, EIO) is reported, never taken as absence. */
 /** lstat of index.db: null when missing. Anything that is not a regular file (a planted symlink, a directory) is refused. */
 export async function statIndexDb(file: string): Promise<Stats | null> {
   const st = await lstatIfExists(file);
@@ -81,8 +81,8 @@ interface Probe {
 }
 
 /**
- * Reads the version and schema of an open database. Recognizes empty, legacy, and current catalogs.
- * So is user_version 0 with any schema object: margrave creates its schema in one transaction, so another program wrote it.
+ * Reads the version and schema of an open database and recognizes empty, legacy, and current catalogs.
+ * user_version 0 with any schema object is foreign: margrave creates its schema in one transaction, so another program wrote it.
  */
 export function readProbe(db: DatabaseSync, file: string): Probe {
   const counts = db
@@ -237,12 +237,7 @@ export async function catalogTempPath(): Promise<string> {
   } finally {
     await marker.close();
   }
-  const dir = await open(home(), "r");
-  try {
-    await dir.sync();
-  } finally {
-    await dir.close();
-  }
+  await syncPath(home());
   return file;
 }
 
@@ -259,12 +254,7 @@ export async function cleanupCatalogTemps(): Promise<void> {
     if ((await readIfExists(publishedMarker())) === `pending ${path.basename(file)}\n` && stats[0] !== null) {
       if ((await statIndexDb(indexDbFile())) !== null) continue;
       await rm(publishedMarker());
-      const dir = await open(home(), "r");
-      try {
-        await dir.sync();
-      } finally {
-        await dir.close();
-      }
+      await syncPath(home());
     }
     for (const item of files) await rm(item, { force: true });
     await rm(marker);
@@ -299,35 +289,15 @@ export async function temporaryCatalog(): Promise<{ db: DatabaseSync; file: stri
 }
 
 export async function publishCatalog(file: string): Promise<void> {
-  const fh = await open(file, "r");
-  try {
-    await fh.sync();
-  } finally {
-    await fh.close();
-  }
+  await syncPath(file);
   if ((await statIndexDb(indexDbFile())) === null) {
     await atomicWrite(publishedMarker(), `pending ${path.basename(file)}\n`);
-    const pendingDir = await open(home(), "r");
-    try {
-      await pendingDir.sync();
-    } finally {
-      await pendingDir.close();
-    }
+    await syncPath(home());
   }
   await rename(file, indexDbFile());
-  const dir = await open(home(), "r");
-  try {
-    await dir.sync();
-  } finally {
-    await dir.close();
-  }
+  await syncPath(home());
   await atomicWrite(publishedMarker(), "published\n");
-  const markerDir = await open(home(), "r");
-  try {
-    await markerDir.sync();
-  } finally {
-    await markerDir.close();
-  }
+  await syncPath(home());
 }
 
 /**

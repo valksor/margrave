@@ -10,11 +10,21 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { SourceRecord } from "./store-files.ts";
-import { MargraveError, atomicWrite, home, indexDbFile, isSha256, lstatIfExists, sourcesFile, validSource } from "./store-files.ts";
+import {
+  MargraveError,
+  atomicWrite,
+  home,
+  indexDbFile,
+  isSha256,
+  lstatIfExists,
+  sha256,
+  sourcesFile,
+  syncPath,
+  validSource,
+} from "./store-files.ts";
 import { READ_NO_FOLLOW } from "./skill-files.ts";
 import { directoryAclInventory } from "./migration-backup-acl.ts";
 export const execFileAsync = promisify(execFile);
-export const sha256 = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 const sha256Schema = z.string().refine(isSha256);
 const backupManifestSchema = z.strictObject({
@@ -215,15 +225,6 @@ export async function hashLiveCatalog(file: string): Promise<string> {
     child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(error))));
   });
   return digest.digest("hex");
-}
-
-async function syncPath(file: string): Promise<void> {
-  const handle = await open(file, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
 }
 
 /** Build an explicit inventory without following managed snapshot symlinks. */

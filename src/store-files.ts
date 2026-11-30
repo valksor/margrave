@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, lstat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
@@ -13,7 +13,7 @@ export class UsageError extends Error {}
 /** An error caused by the caller's input. Its message holds no server path, so a remote client may see it. */
 export class RequestError extends MargraveError {}
 
-export type SourceKind = "git" | "local";
+type SourceKind = "git" | "local";
 
 export interface SourceRecord {
   id: string;
@@ -86,6 +86,16 @@ export async function atomicWrite(file: string, data: string): Promise<void> {
   }
 }
 
+/** Open a file or a directory and flush it to durable storage. */
+export async function syncPath(file: string): Promise<void> {
+  const handle = await open(file, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function readIfExists(file: string): Promise<string | null> {
   try {
     return await readFile(file, "utf8");
@@ -95,6 +105,9 @@ export async function readIfExists(file: string): Promise<string | null> {
   }
 }
 
+/** The SHA-256 of `bytes` as lowercase hex. */
+export const sha256 = (bytes: string | Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -103,13 +116,16 @@ export function isSha256(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
 }
 
+/** A managed snapshot directory is named `<commit>-<16 hex>`. */
+export const SNAPSHOT_KEY = /^(?:[0-9a-f]{40}|[0-9a-f]{64})-[0-9a-f]{16}$/u;
+
 function validSourceLocation(v: Record<string, unknown>): boolean {
   if (typeof v["id"] !== "string" || !/^(?!\.{1,2}$)[A-Za-z0-9._-]+$/u.test(v["id"])) return false;
   if (v["kind"] === "local") return v["snapshot"] === undefined && typeof v["path"] === "string" && path.isAbsolute(v["path"]);
   return (
     v["kind"] === "git" &&
     typeof v["snapshot"] === "string" &&
-    /^(?:[0-9a-f]{40}|[0-9a-f]{64})-[0-9a-f]{16}$/u.test(v["snapshot"]) &&
+    SNAPSHOT_KEY.test(v["snapshot"]) &&
     v["snapshot"].startsWith(`${String(v["commit"])}-`)
   );
 }
@@ -203,9 +219,17 @@ export async function readLegacySources(raw?: string): Promise<SourceRecord[]> {
   return parsed;
 }
 
+/** lstat, or null when the path is missing. Any other error is reported as a MargraveError, never taken as absence. */
 export async function lstatIfExists(file: string): Promise<Stats | null> {
   return lstat(file).catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return null;
     throw new MargraveError(`cannot read ${file}: ${err.message}`);
+  });
+}
+/** lstat, or null when the path is missing. Any other error is thrown as is. */
+export async function lstatOrMissing(file: string): Promise<Stats | null> {
+  return lstat(file).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
   });
 }

@@ -5,7 +5,10 @@ import fs, { chmod, link as hardlink, lstat, mkdir, readFile, readdir, readlink,
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test, { mock } from "node:test";
-import { backupMigrationStore, writeMigrationRecord, lockLegacyCatalog, readLegacySources } from "../src/store.ts";
+import { backupMigrationStore, writeMigrationRecord } from "../src/migration-backup.ts";
+import { lockLegacyCatalog } from "../src/catalog-legacy.ts";
+import { readLegacySources } from "../src/store-files.ts";
+
 import { READ_NO_FOLLOW } from "../src/skill-files.ts";
 import { copyLegacyStoreFixture, tmp, hostedUseHome as useHome, runCli } from "./helpers.ts";
 

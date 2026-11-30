@@ -16,6 +16,9 @@ import {
   publishedMarker,
   ensureDirs,
   readIfExists,
+  lstatOrMissing,
+  sha256,
+  syncPath,
   lstatIfExists,
   MargraveError,
   isRecord,
@@ -24,7 +27,8 @@ import {
   validSource,
   validScan,
 } from "../src/store-files.ts";
-import { readSources } from "../src/store.ts";
+import { readSources } from "../src/catalog.ts";
+
 import { fakeRipwire, runCli, tmp, writeSkill, useHome, cliSetup as setup, cliMg as mg, installLocalDir } from "./helpers.ts";
 import { DatabaseSync } from "node:sqlite";
 
@@ -185,6 +189,62 @@ test("a sources.json record with no url, no path, or an unknown kind stops every
   }
 });
 
+test("store files syncPath syncs once and closes after a successful or a failed sync", async (t) => {
+  const dir = await tmp("mg-sync-");
+  t.after(() => fsPromises.rm(dir, { recursive: true, force: true }));
+  for (const fails of [false, true]) {
+    const events: string[] = [];
+    const open = fsPromises.open.bind(fsPromises);
+    const spy = t.mock.method(fsPromises, "open", (async (...args: Parameters<typeof fsPromises.open>) => {
+      const handle = await open(...args);
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        events.push("sync");
+        if (fails) throw new Error("sync failed");
+        await sync();
+      };
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        events.push("close");
+        await close();
+      };
+      return handle;
+    }) as typeof fsPromises.open);
+    syncBuiltinESMExports();
+    try {
+      if (fails) await assert.rejects(syncPath(dir), /sync failed/u);
+      else await syncPath(dir);
+    } finally {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(events, ["sync", "close"], fails ? "failed sync" : "successful sync");
+  }
+});
+
+test("store files lstatOrMissing distinguishes a missing path and rethrows other errors", async (t) => {
+  const base = await tmp("mg-lstat-");
+  t.after(() => fsPromises.rm(base, { recursive: true, force: true }));
+  assert.equal(await lstatOrMissing(path.join(base, "absent")), null);
+  assert.ok((await lstatOrMissing(base))?.isDirectory());
+  const denied = Object.assign(new Error("injected"), { code: "EACCES" });
+  const original = fsPromises.lstat.bind(fsPromises);
+  const spy = t.mock.method(fsPromises, "lstat", ((p: string, ...args: unknown[]) =>
+    p === base ? Promise.reject(denied) : (original as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsPromises.lstat);
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(lstatOrMissing(base), (err) => err === denied);
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("store files sha256 returns the known digest of a fixed input", () => {
+  assert.equal(sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assert.equal(sha256(Buffer.from("abc")), sha256("abc"));
+});
+
 test("store files paths resolve each home and create both directories", async (t) => {
   const base = await tmp("mg-paths-");
   const homes = [path.join(base, "nested", "one"), path.join(base, "two")];
@@ -272,7 +332,7 @@ test("store files selection requires sorted nonempty trimmed strings", () => {
 
 test("store files sources validate location selection refs and scans", () => {
   const sha1 = "a".repeat(40);
-  const sha256 = "b".repeat(64);
+  const sha256Commit = "b".repeat(64);
   const git = {
     id: "valid.id",
     kind: "git",
@@ -294,7 +354,7 @@ test("store files sources validate location selection refs and scans", () => {
     { ...git, selection: ["a", "b"] },
     { ...local, selection: ["a"] },
     { ...git, ref: "refs/tags/v1" },
-    { ...git, commit: sha256, snapshot: `${sha256}-${"c".repeat(16)}` },
+    { ...git, commit: sha256Commit, snapshot: `${sha256Commit}-${"c".repeat(16)}` },
     { ...git, scan },
     { ...local, ref: "x", commit: "x" },
   ])
