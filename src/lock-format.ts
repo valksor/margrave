@@ -6,7 +6,7 @@ import { MargraveError, isRecord, isSha256, validSelection } from "./store-files
 import { catalogSources, openCatalogReadOptional } from "./catalog.ts";
 import type { SourceRecord } from "./store-files.ts";
 
-export interface LockedSkill {
+interface LockedSkill {
   id: string;
   revision: string;
 }

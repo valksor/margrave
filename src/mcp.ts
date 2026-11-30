@@ -53,7 +53,7 @@ const fail = (err: unknown): ToolResult => ({
 });
 
 /** What differs between the stdio server and the hosted one. The tools themselves are registered once, in createServer. */
-export interface Variant {
+interface Variant {
   loadDescription: string;
   readDescription: string;
   noSources: string;
@@ -114,20 +114,6 @@ function resolveEntry(
   } finally {
     ctx.db.close();
   }
-}
-
-async function loadForMcp(
-  ctx: Context,
-  selected: ReturnType<typeof resolveEntry>,
-  showHostPaths: boolean,
-  limit?: number,
-): Promise<string> {
-  const result = await loadSkill(selected.entry, ctx.sources, selected.revision, selected.gitDrift, limit);
-  return formatLoad(result, { hostPaths: showHostPaths });
-}
-
-function readForMcp(selected: ReturnType<typeof resolveEntry>, file: string, limit?: number): Promise<string> {
-  return readSelectedFile(selected.entry, file, selected.revision, selected.gitDrift, limit);
 }
 
 export interface ServerOptions {
@@ -268,7 +254,8 @@ function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | und
         if (ctx === null)
           return variant.fail(new RequestError(revision === undefined ? variant.noSources : "skill revision changed; search again"));
         const selected = resolveEntry(ctx, id, revision, allowedSources);
-        return ok(await loadForMcp(ctx, selected, variant.showHostPaths, variant.readLimit));
+        const result = await loadSkill(selected.entry, ctx.sources, selected.revision, selected.gitDrift, variant.readLimit);
+        return ok(formatLoad(result, { hostPaths: variant.showHostPaths }));
       } catch (err) {
         return variant.fail(err);
       }
@@ -285,7 +272,7 @@ function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | und
         if (ctx === null)
           return variant.fail(new RequestError(revision === undefined ? variant.noSources : "skill revision changed; search again"));
         const selected = resolveEntry(ctx, id, revision, allowedSources);
-        return ok(await readForMcp(selected, path, variant.readLimit));
+        return ok(await readSelectedFile(selected.entry, path, selected.revision, selected.gitDrift, variant.readLimit));
       } catch (err) {
         return variant.fail(err);
       }

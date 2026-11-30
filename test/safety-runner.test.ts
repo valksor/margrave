@@ -3,7 +3,8 @@ import { chmod, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { PINNED_RIPWIRE, esc } from "../src/safety-runner.ts";
-import { VERSION_TIMEOUT_MS, parseScanXml, runRipwire } from "../src/safety.ts";
+import { VERSION_TIMEOUT_MS, parseScanXml, runRipwire } from "../src/safety-runner.ts";
+
 import { MargraveError } from "../src/store.ts";
 import {
   ROOT,
@@ -21,7 +22,7 @@ import {
   xml,
 } from "./helpers.ts";
 
-export const ENSURE = path.join(ROOT, "scripts", "ensure-ripwire.mjs");
+const ENSURE = path.join(ROOT, "scripts", "ensure-ripwire.mjs");
 
 test("parser reads attributes in any order and unescapes named and numeric entities", () => {
   const out = parseScanXml(

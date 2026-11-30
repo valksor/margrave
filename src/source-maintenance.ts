@@ -15,7 +15,7 @@ import {
 } from "./catalog.ts";
 import { MargraveError } from "./store-files.ts";
 
-export interface CheckResult {
+interface CheckResult {
   id: string;
   updateAvailable: boolean;
   added: string[];
@@ -157,7 +157,7 @@ export async function reindexAll(ctx: Ctx): Promise<{ skills: number; sources: n
   return { skills: scan.entries.filter((entry) => !scan.failed.has(entry.source)).length, sources: sources.length };
 }
 
-export type ListedSkill = {
+type ListedSkill = {
   id: string;
   name: string;
   description: string;

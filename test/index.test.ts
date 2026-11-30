@@ -26,7 +26,6 @@ import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
 import { MAX_QUERY_TERMS } from "../src/bm25.ts";
 import {
-  findSkills,
   findSkillsWithCount,
   formatFind,
   loadContext,
@@ -35,12 +34,15 @@ import {
   resolveSkill,
   validateRevision,
 } from "../src/skills.ts";
-import { installSource, localId, updateSources } from "../src/sources.ts";
-import { insertSkills, openIndexRead } from "../src/store.ts";
-import type { NewEntry } from "../src/store.ts";
+import { installSource, updateSources } from "../src/sources.ts";
+import { localId } from "../src/source-git.ts";
+
+import { insertSkills, openIndexRead } from "../src/catalog.ts";
+
+import type { NewEntry } from "../src/store-files.ts";
 
 /** Put the fake ripwire first on PATH for this test, so an in-process install can scan. */
-export async function useFakeRipwire(t: { after: (fn: () => void) => void }): Promise<void> {
+async function useFakeRipwire(t: { after: (fn: () => void) => void }): Promise<void> {
   const prev = process.env["PATH"] ?? "";
   process.env["PATH"] = `${await fakeRipwire()}:${prev}`;
   t.after(() => {
@@ -56,7 +58,7 @@ async function ranked(entries: NewEntry[], task: string, limit?: number, explain
   await seedIndex(entries);
   const db = await openIndexRead();
   try {
-    return findSkills(db, task, limit, explain).map((h) => ({ id: h.id, score: h.score }));
+    return findSkillsWithCount(db, task, limit, explain).hits.map((h) => ({ id: h.id, score: h.score }));
   } finally {
     db.close();
   }
@@ -230,12 +232,12 @@ test("recommendation evidence and SQL scope use only visible hits", async (t) =>
       Object.fromEntries(one.slice(1).map((h) => [h.id, [h.recommended, h.matchedTerms]])),
       Object.fromEntries(["a/extra", "a/other"].map((id) => [id, [false, { name: [], description: [], headings: [], body: ["comet"] }]])),
     );
-    const two = findSkills(db, "nebula", 10, true, scope);
+    const two = findSkillsWithCount(db, "nebula", 10, true, scope).hits;
     assert.deepEqual(
       Object.fromEntries(two.map((h) => [h.id, [h.recommended, h.matchedTerms]])),
       Object.fromEntries(["a/three", "a/two"].map((id) => [id, [false, { name: [], description: ["nebula"], headings: [], body: [] }]])),
     );
-    const multi = findSkills(db, "orbit planet", 10, true, scope);
+    const multi = findSkillsWithCount(db, "orbit planet", 10, true, scope).hits;
     assert.deepEqual(
       multi.map((h) => [h.id, h.recommended, h.matchedTerms]),
       [
@@ -243,14 +245,14 @@ test("recommendation evidence and SQL scope use only visible hits", async (t) =>
         ["a/other", false, { name: [], description: [], headings: [], body: ["orbit"] }],
       ],
     );
-    const partial = findSkills(db, "orbit unknown", 10, true, scope);
+    const partial = findSkillsWithCount(db, "orbit unknown", 10, true, scope).hits;
     assert.deepEqual(Object.fromEntries(partial.map((h) => [h.id, [h.recommended, h.matchedTerms]])), {
       "a/four": [false, { name: [], description: ["orbit"], headings: [], body: [] }],
       "a/other": [false, { name: [], description: [], headings: [], body: ["orbit"] }],
     });
-    assert.deepEqual(findSkills(db, "comet", 10, true, new Set()), []);
-    assert.deepEqual(ids(findSkills(db, "comet", 1, true, scope)), ["a/one"]);
-    assert.deepEqual(ids(findSkills(db, "orbit planet", 1, true, scope)), ["a/four"]);
+    assert.deepEqual(findSkillsWithCount(db, "comet", 10, true, new Set()).hits, []);
+    assert.deepEqual(ids(findSkillsWithCount(db, "comet", 1, true, scope).hits), ["a/one"]);
+    assert.deepEqual(ids(findSkillsWithCount(db, "orbit planet", 1, true, scope).hits), ["a/four"]);
   } finally {
     db.close();
   }
@@ -288,15 +290,15 @@ test("BM25 ranks the document that matches the query best first", async (t) => {
   await seedIndex(entries);
   const db = await openIndexRead();
   try {
-    assert.equal(findSkills(db, "react performance", undefined)[0]?.id, "s/react-perf");
-    assert.equal(findSkills(db, "postgresql index", undefined)[0]?.id, "s/postgres");
-    assert.deepEqual(findSkills(db, "kubernetes", undefined), []);
-    assert.deepEqual(findSkills(db, "docker", undefined)[0], {
+    assert.equal(findSkillsWithCount(db, "react performance", undefined).hits[0]?.id, "s/react-perf");
+    assert.equal(findSkillsWithCount(db, "postgresql index", undefined).hits[0]?.id, "s/postgres");
+    assert.deepEqual(findSkillsWithCount(db, "kubernetes", undefined).hits, []);
+    assert.deepEqual(findSkillsWithCount(db, "docker", undefined).hits[0], {
       id: "s/docker",
       name: "docker",
       description: "Write Docker Compose files",
       revision: "h",
-      score: findSkills(db, "docker", undefined)[0]?.score,
+      score: findSkillsWithCount(db, "docker", undefined).hits[0]?.score,
     });
   } finally {
     db.close();
@@ -342,11 +344,11 @@ test("a query with no tokens skips the text search; only an exact name or id mat
   assert.deepEqual(ids(await ranked(entries, "of")), ["s/of"]);
   const db = await openIndexRead();
   try {
-    const hit = findSkills(db, "of", undefined, true)[0];
+    const hit = findSkillsWithCount(db, "of", undefined, true).hits[0];
     assert.equal(hit?.exact, true);
     assert.equal(hit?.recommended, true);
     assert.deepEqual(hit?.matchedTerms, { name: [], description: [], headings: [], body: [] });
-    const exactId = findSkills(db, "S/OF", undefined, true);
+    const exactId = findSkillsWithCount(db, "S/OF", undefined, true).hits;
     assert.equal(exactId[0]?.id, "s/of");
     const text = formatFind(exactId);
     assert.match(text, /exact name or id/u);
@@ -397,13 +399,13 @@ test("a recommendation below a higher-scoring weak match survives the limit", as
   await seedIndex(entries);
   const db = await openIndexRead();
   try {
-    const hits = findSkills(db, "rare common extra", 25, true);
+    const hits = findSkillsWithCount(db, "rare common extra", 25, true).hits;
     const weak = hits.find((hit) => hit.id === "s/rare");
     const recommended = hits.find((hit) => hit.id === "s/target");
     assert.equal(weak?.recommended, false);
     assert.equal(recommended?.recommended, true);
     assert.ok((weak?.score ?? 0) > (recommended?.score ?? 0));
-    assert.equal(findSkills(db, "rare common extra", 1)[0]?.id, "s/target");
+    assert.equal(findSkillsWithCount(db, "rare common extra", 1).hits[0]?.id, "s/target");
   } finally {
     db.close();
   }
@@ -433,7 +435,7 @@ test("a 10,000-term task uses at most 32 terms and returns fast", async (t) => {
   const db = await openIndexRead();
   try {
     const started = performance.now();
-    const hits = findSkills(db, task, undefined, true);
+    const hits = findSkillsWithCount(db, task, undefined, true).hits;
     const ms = performance.now() - started;
     assert.deepEqual(ids(hits), ["s/first"], "terms after the 32nd are dropped");
     assert.ok(ms < 1000, `took ${ms} ms`);

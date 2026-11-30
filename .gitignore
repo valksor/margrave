@@ -18,7 +18,6 @@ vendor/
 # Build and tool caches
 *.tgz
 *.tsbuildinfo
-.eslintcache
 
 # Only pnpm-lock.yaml is supported
 package-lock.json

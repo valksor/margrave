@@ -18,7 +18,7 @@ export function formatClarification(clarification: Clarification, frontend: "cli
   return `${clarification.question}\n${clarification.matchCount} installed skills match.\n${BROWSE_HINT[frontend]} to see ranked results for this task.`;
 }
 
-export interface Recommendation extends FindHit {
+interface Recommendation extends FindHit {
   source: string;
   commit: string | null;
   license: string | null;
@@ -26,7 +26,7 @@ export interface Recommendation extends FindHit {
   scanOverridden: boolean | null;
 }
 
-export interface Suggestion {
+interface Suggestion {
   id: string;
   source: string;
   url: string;

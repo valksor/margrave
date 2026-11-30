@@ -26,7 +26,9 @@ import {
   READ_TIMEOUT_MS,
 } from "../src/catalog.ts";
 import { MargraveError } from "../src/store-files.ts";
-import { writerLock, home as storeHome } from "../src/store.ts";
+import { home as storeHome } from "../src/store.ts";
+import { writerLock } from "../src/catalog.ts";
+
 import {
   makeRepo,
   writeCatalogRecords,
@@ -65,9 +67,9 @@ import { loadContext } from "../src/skills.ts";
 import type { Run } from "./helpers.ts";
 
 /** How long a child process needs to finish its work before the lock, and reach the wait for it. */
-export const CHILD_HEAD_START_MS = 2500;
+const CHILD_HEAD_START_MS = 2500;
 
-export const installedId = (r: Run): string => /^installed (\S+)/mu.exec(r.stdout)?.[1] ?? "";
+const installedId = (r: Run): string => /^installed (\S+)/mu.exec(r.stdout)?.[1] ?? "";
 
 /** Read a file's bytes and inode through one handle, so the pair cannot straddle a replace (js/file-system-race). */
 async function catalogSnapshot(file: string): Promise<{ data: Buffer; ino: number }> {

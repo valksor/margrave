@@ -7,7 +7,9 @@ import path from "node:path";
 import test, { mock } from "node:test";
 import { MargraveError, RequestError } from "../src/store.ts";
 import { HostedSizeError, readSkillFileBytes } from "../src/skill-files.ts";
-import { listFiles, loadSkill, readSelectedFile, readSelectedFileBytes, readSkillFile } from "../src/skills.ts";
+import { loadSkill, readSelectedFile, readSelectedFileBytes } from "../src/skills.ts";
+import { listFiles, readSkillFile } from "../src/skill-files.ts";
+
 import type { IndexEntry, SourceRecord } from "../src/store.ts";
 import { link, mkfifo, releaseFifo, tmp, writeSkill } from "./helpers.ts";
 
@@ -78,14 +80,8 @@ test("selected reads verify revision, manifest, bytes, and operational errors", 
   await assert.rejects(readSelectedFileBytes(entry, "ref.md", revision), (err) => err === denied);
 });
 
-test("load selects commits only from valid Git snapshot keys", async (t) => {
+test("load reports the record's commit, whatever the snapshot directory is named", async () => {
   const root = await tmp();
-  const oldHome = process.env["MARGRAVE_HOME"];
-  process.env["MARGRAVE_HOME"] = root;
-  t.after(() => {
-    if (oldHome === undefined) delete process.env["MARGRAVE_HOME"];
-    else process.env["MARGRAVE_HOME"] = oldHome;
-  });
   const revision = `sha256:${"c".repeat(64)}`;
   const content = "---\nname: example\ndescription: test\n---\n# Body\n";
   const digest = `sha256:${createHash("sha256").update(content).digest("hex")}`;
@@ -95,68 +91,49 @@ test("load selects commits only from valid Git snapshot keys", async (t) => {
   ];
   const source: SourceRecord = { id: "s", kind: "git", spec: "owner/repo", subpath: "", ref: null, commit: "fallback", installedAt: "now" };
   const other: SourceRecord = { ...source, id: "other", spec: "wrong", commit: "wrong" };
-  const a40 = "a".repeat(40);
-  const b64 = "b".repeat(64);
-  const suffix = "c".repeat(16);
-  const cases: [string, string][] = [
-    [`${a40}-${suffix}`, a40],
-    [`${b64}-${suffix}`, b64],
-    [`a-${suffix}`, "fallback"],
-    [`b-${suffix}`, "fallback"],
-    [`${"G".repeat(40)}-${suffix}`, "fallback"],
-    [`${"G".repeat(64)}-${suffix}`, "fallback"],
-    [`${a40}-c`, "fallback"],
-    [`${a40}-${"G".repeat(16)}`, "fallback"],
-    [`${a40}-${"c".repeat(15)}`, "fallback"],
-    [`x${a40}-${suffix}`, "fallback"],
-    [`${a40}-${suffix}x`, "fallback"],
-  ];
-  for (const [key, commit] of cases) {
-    const dir = path.join(root, "snapshots", "s", key, "nested", "skill");
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "SKILL.md"), content);
-    await writeFile(path.join(dir, "z.md"), "z");
-    const entry: IndexEntry = {
-      id: "s/example",
-      name: "example",
-      description: "test",
-      source: "s",
-      dir,
-      revision,
-      manifest: JSON.stringify(manifest),
-      frontmatter: "",
-    };
-    const expected = {
-      id: entry.id,
-      source: "s",
-      spec: "owner/repo",
-      commit,
-      base: dir,
-      frontmatter: "name: example\ndescription: test",
-      files: ["z.md", "SKILL.md"],
-      body: "# Body\n",
-    };
-    assert.deepEqual(await loadSkill(entry, [other, source], revision), expected, key);
-    if (commit === a40) {
-      assert.deepEqual(await loadSkill(entry, [], revision), { ...expected, spec: "", commit: null });
-      assert.deepEqual(await loadSkill(entry, [{ ...source, kind: "local", commit: null }], revision), { ...expected, commit: null });
-      assert.deepEqual(await loadSkill(entry, [source]), { ...expected, files: ["SKILL.md", "z.md"] });
-      const original = fsp.lstat;
-      const denied = Object.assign(new Error("injected lstat"), { code: "EACCES" });
-      mock.method(fsp, "lstat", ((p: string, ...args: unknown[]) =>
-        p === dir ? Promise.reject(denied) : (original as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.lstat);
-      syncBuiltinESMExports();
-      try {
-        await assert.rejects(loadSkill(entry, [source]), {
-          constructor: MargraveError,
-          message: `skill directory ${dir} is gone; run: margrave reindex`,
-        });
-        assert.deepEqual(await loadSkill(entry, [source], revision), expected);
-      } finally {
-        mock.restoreAll();
-        syncBuiltinESMExports();
-      }
-    }
+  // The directory is named after another commit: the record decides which commit is reported.
+  const dir = path.join(root, "snapshots", "s", `${"a".repeat(40)}-${"c".repeat(16)}`, "nested", "skill");
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, "SKILL.md"), content);
+  await writeFile(path.join(dir, "z.md"), "z");
+  const entry: IndexEntry = {
+    id: "s/example",
+    name: "example",
+    description: "test",
+    source: "s",
+    dir,
+    revision,
+    manifest: JSON.stringify(manifest),
+    frontmatter: "",
+  };
+  const expected = {
+    id: entry.id,
+    source: "s",
+    spec: "owner/repo",
+    commit: "fallback",
+    base: dir,
+    frontmatter: "name: example\ndescription: test",
+    files: ["z.md", "SKILL.md"],
+    body: "# Body\n",
+  };
+  assert.deepEqual(await loadSkill(entry, [other, source], revision), expected);
+  assert.deepEqual(await loadSkill(entry, [], revision), { ...expected, spec: "", commit: null });
+  assert.deepEqual(await loadSkill(entry, [{ ...source, kind: "local", commit: null }], revision), { ...expected, commit: null });
+  assert.deepEqual(await loadSkill(entry, [source]), { ...expected, files: ["SKILL.md", "z.md"] });
+  const original = fsp.lstat;
+  const denied = Object.assign(new Error("injected lstat"), { code: "EACCES" });
+  mock.method(fsp, "lstat", ((p: string, ...args: unknown[]) =>
+    p === dir ? Promise.reject(denied) : (original as (...a: unknown[]) => unknown)(p, ...args)) as typeof fsp.lstat);
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(loadSkill(entry, [source]), {
+      constructor: MargraveError,
+      message: `skill directory ${dir} is gone; run: margrave reindex`,
+    });
+    assert.deepEqual(await loadSkill(entry, [source], revision), expected);
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
   }
 });
 

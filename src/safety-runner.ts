@@ -156,7 +156,7 @@ function normSev(sev: string | undefined): Sev {
   return sev === "warn" ? "warn" : "critical";
 }
 
-export type Parsed = { ok: true; rows: Row[] } | { ok: false; reason: string };
+type Parsed = { ok: true; rows: Row[] } | { ok: false; reason: string };
 
 /** Parse ripwire's XML. Fails closed: output that does not add up is not trusted. */
 export function parseScanXml(xml: string, code: number): Parsed {

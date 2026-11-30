@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { VENDORED_RIPWIRE } from "../src/safety.ts";
+import { VENDORED_RIPWIRE } from "../src/safety-runner.ts";
+
 import { runCli, tmp } from "./helpers.ts";
 
 // These tests prove that the preload (test/no-vendored-ripwire.ts) is active, whether or not vendor/ exists.

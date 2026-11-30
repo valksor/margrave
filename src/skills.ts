@@ -10,7 +10,6 @@ import { splitSkillMd } from "./scan.ts";
 import { HostedSizeError, listFiles, readSkillFile, readSkillFileBytes } from "./skill-files.ts";
 import type { ManifestEntry } from "./scan.ts";
 import { clean, cleanBlock, shellQuote } from "./text.ts";
-export { listFiles, readSkillFile } from "./skill-files.ts";
 export { clean, cleanBlock, shellQuote } from "./text.ts";
 import { MargraveError, RequestError, catalogSources, home, openCatalogReadOptional } from "./store.ts";
 import type { IndexEntry, SourceRecord } from "./store.ts";
@@ -120,9 +119,9 @@ FROM cand c JOIN skills k ON k.rowid = c.rowid
 WHERE (? IS NULL OR k.source IN (SELECT value FROM json_each(?)))
   AND (? IS NULL OR k.rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?))`;
 
-export type FindCandidate = FindHit & { exact: boolean; matchedTerms: MatchedTerms };
+type FindCandidate = FindHit & { exact: boolean; matchedTerms: MatchedTerms };
 
-export function classifyCandidates(ranked: FindCandidate[], terms: string[]): FindCandidate[] {
+function classifyCandidates(ranked: FindCandidate[], terms: string[]): FindCandidate[] {
   const uniqueDescription =
     terms.length === 1 &&
     !ranked.some((hit) => hit.matchedTerms.name.length > 0) &&
@@ -133,7 +132,7 @@ export function classifyCandidates(ranked: FindCandidate[], terms: string[]): Fi
   return ranked;
 }
 
-export function selectCandidates(ranked: FindCandidate[], limit: unknown, explain: boolean): FindHit[] {
+function selectCandidates(ranked: FindCandidate[], limit: unknown, explain: boolean): FindHit[] {
   const selected = [...ranked.filter((hit) => hit.recommended), ...(explain ? ranked.filter((hit) => !hit.recommended) : [])].slice(
     0,
     clampLimit(limit),
@@ -142,7 +141,7 @@ export function selectCandidates(ranked: FindCandidate[], limit: unknown, explai
 }
 
 /** BM25 over the FTS columns. An exact name or id match ranks first. Ties break by id in byte order. */
-export function findCandidates(
+function findCandidates(
   db: DatabaseSync,
   task: string,
   terms: string[],
@@ -201,10 +200,6 @@ export function findCandidates(
     }
   }
   return [...hits.values()];
-}
-
-export function findSkills(db: DatabaseSync, task: string, limit: unknown, explain = false, scope?: ReadonlySet<string>): FindHit[] {
-  return findSkillsWithCount(db, task, limit, explain, scope).hits;
 }
 
 export function findSkillsWithCount(
@@ -325,14 +320,11 @@ export async function loadSkill(
   const text = await readSelectedFile(entry, "SKILL.md", revision, gitDrift, limit);
   const { rawFrontmatter, body } = splitSkillMd(text);
   const src = sources.find((s) => s.id === entry.source);
-  const snapshotRoot = path.join(home(), "snapshots", entry.source);
-  const key = path.relative(snapshotRoot, entry.dir).split(path.sep)[0]!;
-  const selectedCommit = /^([0-9a-f]{40}|[0-9a-f]{64})-[0-9a-f]{16}$/u.exec(key)?.[1];
   return {
     id: entry.id,
     source: entry.source,
     spec: src?.spec ?? "",
-    commit: (src?.kind === "git" ? selectedCommit : undefined) ?? src?.commit ?? null,
+    commit: src?.commit ?? null,
     base: entry.dir,
     frontmatter: rawFrontmatter ?? "",
     files: revision === undefined ? await listFiles(entry.dir) : (JSON.parse(entry.manifest) as ManifestEntry[]).map((f) => f.path),

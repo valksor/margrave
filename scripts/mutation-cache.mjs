@@ -55,6 +55,12 @@ export function readStamp(file) {
 // so a parseable but malformed report is treated as unusable and never read by Stryker.
 // Stryker's writer always emits testFiles (the command runner writes a "" entry), so requiring it
 // fails safe: a report that lacks it forces a full run instead of reaching Stryker's differ.
+const isObject = (value) => typeof value === "object" && value !== null;
+const hasLocation = (item) => isObject(item) && isObject(item.location) && isObject(item.location.start) && isObject(item.location.end);
+const hasTestLocation = (test) =>
+  test.location === undefined || test.location === null || (isObject(test.location) && isObject(test.location.start));
+const hasEntries = (section, check) => isObject(section) && Object.values(section).every((entry) => isObject(entry) && check(entry));
+
 export function isUsableReport(file) {
   let report;
   try {
@@ -63,29 +69,17 @@ export function isUsableReport(file) {
     if (error.code === "ENOENT" || error instanceof SyntaxError) return false;
     throw error;
   }
-  if (typeof report !== "object" || report === null) return false;
-  if (typeof report.files !== "object" || report.files === null) return false;
-  for (const entry of Object.values(report.files)) {
-    if (typeof entry !== "object" || entry === null || typeof entry.source !== "string" || !Array.isArray(entry.mutants)) return false;
-    for (const mutant of entry.mutants) {
-      if (typeof mutant !== "object" || mutant === null) return false;
-      if (typeof mutant.location !== "object" || mutant.location === null) return false;
-      if (typeof mutant.location.start !== "object" || mutant.location.start === null) return false;
-      if (typeof mutant.location.end !== "object" || mutant.location.end === null) return false;
-    }
-  }
-  if (typeof report.testFiles !== "object" || report.testFiles === null) return false;
-  for (const entry of Object.values(report.testFiles)) {
-    if (typeof entry !== "object" || entry === null || !Array.isArray(entry.tests)) return false;
-    for (const test of entry.tests) {
-      if (typeof test !== "object" || test === null) return false;
-      if (test.location !== undefined && test.location !== null) {
-        if (typeof test.location !== "object") return false;
-        if (typeof test.location.start !== "object" || test.location.start === null) return false;
-      }
-    }
-  }
-  return true;
+  return (
+    isObject(report) &&
+    hasEntries(
+      report.files,
+      (entry) => typeof entry.source === "string" && Array.isArray(entry.mutants) && entry.mutants.every(hasLocation),
+    ) &&
+    hasEntries(
+      report.testFiles,
+      (entry) => Array.isArray(entry.tests) && entry.tests.every((test) => isObject(test) && hasTestLocation(test)),
+    )
+  );
 }
 
 function inputFiles(root) {

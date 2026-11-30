@@ -79,16 +79,18 @@ function selected(
   input: string,
   scope: ReadonlySet<string> | undefined,
   limit?: number,
-): { entry: IndexEntry; file: string } | undefined {
+): { entry: IndexEntry; file: string; skill: Skill } | undefined {
   const parts = decodeUri(input);
   if (parts === undefined || (scope !== undefined && !scope.has(parts.source))) return undefined;
   const id = `${parts.source}/${parts.name}`;
   const row = ctx.db.prepare(`SELECT ${columns} FROM skills WHERE id = ? AND source = ?`).get(id, parts.source) as IndexEntry | undefined;
-  if (row === undefined || entrySkill(row, limit) === undefined) return undefined;
+  if (row === undefined) return undefined;
+  const skill = entrySkill(row, limit);
+  if (skill === undefined) return undefined;
   if (row.revision !== parts.revision) throw new RequestError("skill revision changed; search again");
   if (uri(row, parts.file) !== input || !(JSON.parse(row.manifest) as ManifestEntry[]).some((item) => item.path === parts.file))
     return undefined;
-  return { entry: resolveSkill(ctx.db, id, parts.revision, scope, true), file: parts.file };
+  return { entry: resolveSkill(ctx.db, id, parts.revision, scope, true), file: parts.file, skill };
 }
 
 export function attachMargraveSkills(
@@ -147,7 +149,7 @@ export function attachMargraveSkills(
       withContext((ctx) => {
         if (ctx === null) return undefined;
         const item = selected(ctx, input, scope, limit);
-        return item?.file === "SKILL.md" ? entrySkill(item.entry, limit) : undefined;
+        return item?.file === "SKILL.md" ? item.skill : undefined;
       }),
     read: async (input) =>
       withContext(async (ctx) => {

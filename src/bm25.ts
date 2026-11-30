@@ -13,7 +13,7 @@ export const FIELD_WEIGHTS: Readonly<Record<Field, number>> = {
 
 export const BODY_TOKEN_LIMIT = 2000;
 export const NAME_BONUS = 10;
-export const DEFAULT_LIMIT = 5;
+const DEFAULT_LIMIT = 5;
 export const MAX_LIMIT = 25;
 /** Cap on OR terms in one FTS query: 20k terms took 33 s, which would block a hosted event loop. */
 export const MAX_QUERY_TERMS = 32;

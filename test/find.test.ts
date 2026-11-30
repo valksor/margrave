@@ -6,8 +6,9 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { BODY_TOKEN_LIMIT, FIELD_WEIGHTS, NAME_BONUS, buildFieldTokens, queryTerms } from "../src/bm25.ts";
-import { findSkills } from "../src/skills.ts";
-import { insertSkills, temporaryCatalog } from "../src/store.ts";
+import { findSkillsWithCount } from "../src/skills.ts";
+import { insertSkills, temporaryCatalog } from "../src/catalog.ts";
+
 import { CLI, fakeRipwire, runCli, stdioTestEnv, tmp, writeSkill } from "./helpers.ts";
 
 test("frozen search benchmark", async (t) => {
@@ -73,7 +74,7 @@ test("frozen search benchmark", async (t) => {
     recall = 0,
     falseRecommendations = 0;
   for (const [query, expected] of cases) {
-    const ids = findSkills(db, query, 5).map((hit) => hit.id);
+    const ids = findSkillsWithCount(db, query, 5).hits.map((hit) => hit.id);
     if (expected.length === 0) falseRecommendations += Number(ids.length > 0);
     else {
       top += Number(expected.includes(ids[0] ?? ""));
@@ -92,8 +93,8 @@ test("frozen search benchmark", async (t) => {
   assert.ok(falseRecommendations <= 0);
   assert.equal(top, 10);
   assert.equal(recall, 11);
-  assert.deepEqual(findSkills(db, "summaries", 5), []);
-  assert.equal(findSkills(db, "summaries", 5, false, new Set(["benchmark-extra"]))[0]?.id, "benchmark-extra/release-notes");
+  assert.deepEqual(findSkillsWithCount(db, "summaries", 5).hits, []);
+  assert.equal(findSkillsWithCount(db, "summaries", 5, false, new Set(["benchmark-extra"])).hits[0]?.id, "benchmark-extra/release-notes");
   db.exec("CREATE VIRTUAL TABLE temp.benchmark_vocab USING fts5vocab(main, fts, instance)");
   for (const term of ["pieturzīmes", "हिन्दी", "資料"]) {
     assert.equal(queryTerms(term)[0], term);
@@ -172,7 +173,7 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
       c.s + CASE WHEN k.name_lc = ? OR k.id_lc = ? THEN ${NAME_BONUS} ELSE 0 END AS score
       FROM cand c JOIN skills k ON k.rowid = c.rowid ORDER BY exact DESC, score DESC, k.id LIMIT 3`);
     for (const [query, expected] of heldOut) {
-      const hits = findSkills(index, query, 3);
+      const hits = findSkillsWithCount(index, query, 3).hits;
       const q = query.trim().toLowerCase();
       const oldHits = baseline.all(
         queryTerms(query)
@@ -206,8 +207,8 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
       .prepare("SELECT skills.id FROM fts JOIN skills ON skills.rowid = fts.rowid WHERE fts MATCH ? ORDER BY bm25(fts)")
       .all('"repair" OR "toaster" OR "docker"') as unknown as { id: string }[];
     assert.ok(baseline.some((hit) => hit.id === `${source}/body-evidence`));
-    assert.deepEqual(findSkills(index, query, undefined), []);
-    const hits = findSkills(index, query, 25, true);
+    assert.deepEqual(findSkillsWithCount(index, query, undefined).hits, []);
+    const hits = findSkillsWithCount(index, query, 25, true).hits;
     const weak = hits.find((hit) => hit.id === `${source}/body-evidence`);
     assert.equal(weak?.recommended, false);
     assert.deepEqual(weak?.matchedTerms?.body, ["docker"]);
@@ -224,7 +225,7 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
     );
   });
   await t.test("recommendations precede weak matches before the limit", () => {
-    const hits = findSkills(index, "Investigate elusive semaphore contention Docker", 1, true);
+    const hits = findSkillsWithCount(index, "Investigate elusive semaphore contention Docker", 1, true).hits;
     assert.equal(hits[0]?.id, `${source}/body-evidence`);
     assert.equal(hits[0]?.recommended, true);
     assert.deepEqual(hits[0]?.matchedTerms?.body, ["content", "docker", "elus", "investig", "semaphor"]);
@@ -254,7 +255,7 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
   ];
   for (const [name, query, expected, kind] of cases) {
     await t.test(name, () => {
-      const ids = findSkills(index, query, undefined).map((hit) => hit.id);
+      const ids = findSkillsWithCount(index, query, undefined).hits.map((hit) => hit.id);
       if (kind === "empty") assert.deepEqual(ids, []);
       else if (kind === "first") assert.equal(ids[0], `${source}/${expected}`);
       else if (kind === "top-three") assert.ok(ids.slice(0, 3).includes(`${source}/${expected}`), ids.join(", "));
@@ -262,7 +263,7 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
     });
   }
   await t.test("YAML anchors rank the real heading while retaining the example", () => {
-    const ids = findSkills(index, "YAML anchors", 50).map((hit) => hit.id);
+    const ids = findSkillsWithCount(index, "YAML anchors", 50).hits.map((hit) => hit.id);
     assert.ok(ids.includes(`${source}/markdown-samples`));
     assert.equal(ids[0], `${source}/config-reuse`);
   });

@@ -140,7 +140,7 @@ test("mutationCacheDecision forces a full run unless the stamp matches and the r
   assert.equal(mutationCacheDecision(input).force, true);
 });
 
-test("prepareMutationRun removes the stamp and only a forced report", (t) => {
+test("prepareMutationRun removes the stamp and keeps a usable report", (t) => {
   const root = fixture(t);
   const stampFile = join(root, "target.stamp");
   const incrementalFile = join(root, "target.incremental");
@@ -151,8 +151,16 @@ test("prepareMutationRun removes the stamp and only a forced report", (t) => {
   assert.deepEqual(prepareMutationRun(input), { fingerprint, force: false });
   assert.equal(existsSync(stampFile), false);
   assert.equal(existsSync(incrementalFile), true);
-  writeFileSync(stampFile, fingerprint);
+});
+
+test("prepareMutationRun removes the stamp and an unusable report", (t) => {
+  const root = fixture(t);
+  const stampFile = join(root, "target.stamp");
+  const incrementalFile = join(root, "target.incremental");
+  const input = { command: "cmd", overrides: {}, stampFile, incrementalFile, root };
+  const fingerprint = testInputsFingerprint("cmd", {}, root);
   writeFileSync(incrementalFile, '{"files":');
+  writeFileSync(stampFile, fingerprint);
   assert.deepEqual(prepareMutationRun(input), { fingerprint, force: true });
   assert.equal(existsSync(stampFile), false);
   assert.equal(existsSync(incrementalFile), false);

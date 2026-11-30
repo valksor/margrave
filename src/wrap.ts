@@ -7,12 +7,12 @@ import { UsageError } from "./store.ts";
 import { shellQuote } from "./skills.ts";
 
 export const AGENTS = ["claude", "codex", "bb", "generic"] as const;
-export type Agent = (typeof AGENTS)[number];
+type Agent = (typeof AGENTS)[number];
 
 export const SNIPPET =
   'Installed skills are available on demand through margrave. Before an unfamiliar task, search for a skill. Run `margrave find "<task in plain words>" --category general` or call the find_skills MCP tool. Use a technology such as react as the category for a focused search. Use general for a broad search. Run `margrave load <id>` or call load_skill only for a recommended result.';
 
-export interface WrapInput {
+interface WrapInput {
   /** Executable to run: the margrave binary, or node. */
   command: string;
   /** Arguments before `mcp`: empty for the binary, the dist/cli.js path for node. */
