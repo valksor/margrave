@@ -30,7 +30,7 @@ interface Execed {
 export const VENDORED_RIPWIRE = fileURLToPath(new URL("../vendor/ripwire/ripwire", import.meta.url));
 
 /** The ripwire version that scripts/ensure-ripwire.mjs vendors. The vendored copy's VERSION stamp must equal it. */
-export const PINNED_RIPWIRE = "0.6.10";
+export const PINNED_RIPWIRE = "0.7.0";
 
 export const ENSURE_RIPWIRE = fileURLToPath(new URL("../scripts/ensure-ripwire.mjs", import.meta.url));
 const execFileAsync = promisify(execFile);

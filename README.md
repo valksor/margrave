@@ -242,7 +242,7 @@ This syntax was checked against `ripwire --help` and against a clean directory (
 
 ### Where ripwire comes from
 
-margrave runs only the ripwire in `vendor/ripwire/` in the package root, never one installed elsewhere. `pnpm run build` and `node scripts/ensure-ripwire.mjs` always make sure `vendor/ripwire/` holds the pinned version. The script does nothing when `vendor/ripwire/` already holds it. Otherwise it downloads the pinned ripwire release (0.6.10 from [redhat-et/ripwire](https://github.com/redhat-et/ripwire)), checks the SHA-256 that is hard-coded in the script, and unpacks only the binary and its `LICENSE` into `vendor/ripwire/` (git-ignored). A failed download or checksum fails the build.
+margrave runs only the ripwire in `vendor/ripwire/` in the package root, never one installed elsewhere. `pnpm run build` and `node scripts/ensure-ripwire.mjs` always make sure `vendor/ripwire/` holds the pinned version. The script does nothing when `vendor/ripwire/` already holds it. Otherwise it downloads the pinned ripwire release (0.7.0 from [redhat-et/ripwire](https://github.com/redhat-et/ripwire)), checks the SHA-256 that is hard-coded in the script, and unpacks only the binary and its `LICENSE` into `vendor/ripwire/` (git-ignored). A failed download or checksum fails the build.
 
 The npm package has no vendored copy. Run `node <package dir>/scripts/ensure-ripwire.mjs` once. Without a vendored copy, or when its `vendor/ripwire/VERSION` does not match the pinned version, `install` and `update` refuse and name that script. `--allow-unsafe` overrides these refusals like any other.
 
@@ -435,4 +435,4 @@ See [contributor instructions](CONTRIBUTING.md) for the test commands and prereq
 
 margrave is licensed under the [BSD-3-Clause license](LICENSE).
 
-The release bundles also contain ripwire (`vendor/ripwire/`), which is a separate project under the Apache-2.0 license: [redhat-et/ripwire](https://github.com/redhat-et/ripwire). Its license text is in `vendor/ripwire/LICENSE`. For the licenses of the code inside the ripwire binary, see its [THIRD_PARTY.md at v0.6.10](https://github.com/redhat-et/ripwire/blob/v0.6.10/THIRD_PARTY.md).
+The release bundles also contain ripwire (`vendor/ripwire/`), which is a separate project under the Apache-2.0 license: [redhat-et/ripwire](https://github.com/redhat-et/ripwire). Its license text is in `vendor/ripwire/LICENSE`. For the licenses of the code inside the ripwire binary, see its [THIRD_PARTY.md at v0.7.0](https://github.com/redhat-et/ripwire/blob/v0.7.0/THIRD_PARTY.md).
