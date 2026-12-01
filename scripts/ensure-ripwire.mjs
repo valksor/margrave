@@ -1,11 +1,11 @@
-// Makes sure vendor/ripwire/ holds the pinned ripwire. margrave runs that copy first for the skill scan
-// of `install` and `update`, and `ripwire` from PATH only when there is none. A ripwire on PATH does not skip this.
+// Makes sure vendor/ripwire/ holds the pinned ripwire, the only one margrave runs for the skill scan of
+// `install` and `update`.
 //
 // 1. vendor/ripwire/ already holds the pinned version: nothing to do.
 // 2. Otherwise download the pinned release, check its SHA-256 before it is unpacked, and vendor the
 //    binary and its LICENSE into vendor/ripwire/. Interrupted runs never leave a half-written vendor/ripwire/.
 //
-// Unsupported platform: warning, exit 0 (PATH is the only scanner there). Download or checksum failure: exit 1.
+// Unsupported platform: warning, exit 0 (install and update refuse there). Download or checksum failure: exit 1.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -43,10 +43,7 @@ if (existsSync(path.join(target, "ripwire")) && existsSync(stamp) && readFileSyn
 
 const platform = PLATFORMS[`${process.platform}-${process.arch}`];
 if (platform === undefined) {
-  console.warn(
-    `ensure-ripwire: no prebuilt ripwire for ${process.platform}-${process.arch}. ` +
-      `Install ripwire yourself (see INSTALL.md at https://github.com/${REPO}) and put it on PATH.`,
-  );
+  console.warn(`ensure-ripwire: no prebuilt ripwire for ${process.platform}-${process.arch}; install and update refuse without one.`);
   process.exit(0);
 }
 

@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { scanInventory, scanWithRipwire as scan } from "../src/safety.ts";
-import { PINNED_RIPWIRE } from "../src/safety-runner.ts";
+import { ENSURE_RIPWIRE, PINNED_RIPWIRE } from "../src/safety-runner.ts";
 
 import { MargraveError } from "../src/store.ts";
 import { validScan } from "../src/store-files.ts";
@@ -121,11 +121,9 @@ test("scans with a tree hash reject changed trees and non-file entries", async (
   const dir = await scanDir({ "a/SKILL.md": "clean\n" });
   const bin = await tmp("mg-mutating-scanner-");
   const executable = path.join(bin, "ripwire");
-  await writeFile(
-    executable,
-    `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 'ripwire ${PINNED_RIPWIRE}'; exit 0; fi\ndir=\${2#--scan-skills=}; printf changed > "$dir/added.txt"; exit 0\n`,
-  );
+  await writeFile(executable, `#!/bin/sh\ndir=\${2#--scan-skills=}; printf changed > "$dir/added.txt"; exit 0\n`);
   await chmod(executable, 0o755);
+  await writeFile(path.join(bin, "VERSION"), PINNED_RIPWIRE);
   await assert.rejects(
     withPath(bin, async () => scan(dir, { ...opts([]), tree: await scanInventory(dir) })),
     /staged skills changed during scan/u,
@@ -217,19 +215,19 @@ test("unparseable output refuses like exit 3, whatever the exit code", async () 
   );
 });
 
-test("ripwire missing from PATH refuses; --allow-unsafe overrides", async () => {
+test("a missing vendored ripwire refuses; --allow-unsafe overrides", async () => {
   const empty = await tmp("mg-emptybin-");
   const home = await tmp("mg-home-");
   const prev = { PATH: process.env["PATH"], HOME: process.env["MARGRAVE_HOME"] };
   process.env["PATH"] = empty;
   process.env["MARGRAVE_HOME"] = home;
   try {
-    await assert.rejects(scanWithRipwire(empty, opts([])), /ripwire was not found on PATH/u);
+    await assert.rejects(scanWithRipwire(empty, opts([])), /ripwire was not found at/u);
     const logs: string[] = [];
     const r = await scanWithRipwire(empty, opts(logs, { allowUnsafe: true }));
     assert.equal(r.overridden, true);
     assert.equal(r.code, null);
-    assert.match(logs.join("\n"), /not found on PATH/u);
+    assert.match(logs.join("\n"), /not found at/u);
   } finally {
     process.env["PATH"] = prev.PATH;
     if (prev.HOME === undefined) delete process.env["MARGRAVE_HOME"];
@@ -237,7 +235,7 @@ test("ripwire missing from PATH refuses; --allow-unsafe overrides", async () => 
   }
 });
 
-// ---- ripwire lookup: the vendored binary first, PATH second ----
+// ---- ripwire lookup: the vendored binary only ----
 
 test("--allow-unsafe overrides a wrong VERSION stamp", async () => {
   const vendored = await stamp(await standIn("from-vendor"), "0.4.0");
@@ -271,7 +269,7 @@ test("the refusal for a missing ripwire names the vendored path", async () => {
   try {
     await assert.rejects(
       withPath(empty, () => scanWithRipwire(empty, opts([], { vendored }))),
-      (err: unknown) => err instanceof MargraveError && err.message.includes(`not found on PATH or at ${vendored}`),
+      (err: unknown) => err instanceof MargraveError && err.message.includes(`not found at ${vendored}`),
     );
   } finally {
     if (prevHome === undefined) delete process.env["MARGRAVE_HOME"];
@@ -282,7 +280,7 @@ test("the refusal for a missing ripwire names the vendored path", async () => {
 test("scanWithRipwire scans with the vendored binary even when PATH has a different ripwire", async () => {
   const onPath = path.dirname(await standIn("from-path"));
   const home = await tmp("mg-home-");
-  const vendored = await stamp(path.join(await fakeRipwire(), "ripwire"));
+  const vendored = path.join(await fakeRipwire(), "ripwire");
   const prevHome = process.env["MARGRAVE_HOME"];
   process.env["MARGRAVE_HOME"] = home;
   try {
@@ -294,7 +292,7 @@ test("scanWithRipwire scans with the vendored binary even when PATH has a differ
   }
 });
 
-test("scanWithRipwire scans with ripwire on PATH when there is no vendored binary", async () => {
+test("scanWithRipwire scans with the vendored ripwire when no path is given", async () => {
   const bin = await fakeRipwire();
   const home = await tmp("mg-home-");
   const dir = await scanDir({ "a/SKILL.md": "x\n" });
@@ -303,32 +301,6 @@ test("scanWithRipwire scans with ripwire on PATH when there is no vendored binar
   try {
     const r = await withPath(bin, () => scanWithRipwire(dir, opts([])));
     assert.equal(r.code, 0);
-  } finally {
-    if (prevHome === undefined) delete process.env["MARGRAVE_HOME"];
-    else process.env["MARGRAVE_HOME"] = prevHome;
-  }
-});
-
-// ---- the PATH fallback refuses a ripwire older than the pinned version ----
-
-test("scanWithRipwire refuses an old PATH ripwire; --allow-unsafe overrides it", async () => {
-  const onPath = path.dirname(await standIn("from-path", "ripwire 0.4.0 (fake)"));
-  const home = await tmp("mg-home-");
-  const prevHome = process.env["MARGRAVE_HOME"];
-  process.env["MARGRAVE_HOME"] = home;
-  try {
-    await assert.rejects(
-      withPath(onPath, () => scanWithRipwire(onPath, opts([]))),
-      (err: unknown) =>
-        err instanceof MargraveError &&
-        err.message.startsWith(`refused: ripwire on PATH reports 0.4.0, older than the pinned ${PINNED_RIPWIRE}; run: node `) &&
-        err.message.includes("re-run with --allow-unsafe"),
-    );
-    const logs: string[] = [];
-    const r = await withPath(onPath, () => scanWithRipwire(onPath, opts(logs, { allowUnsafe: true })));
-    assert.equal(r.overridden, true);
-    assert.equal(r.code, null);
-    assert.match(logs.join("\n"), /--allow-unsafe: overriding refusal \(ripwire on PATH reports 0\.4\.0, older than the pinned/u);
   } finally {
     if (prevHome === undefined) delete process.env["MARGRAVE_HOME"];
     else process.env["MARGRAVE_HOME"] = prevHome;
@@ -472,7 +444,6 @@ test("a finding row that does not point at a readable line of a file in the scan
 
 // The fake ripwire reports only regular files and symlinks, so this ripwire also reports a FIFO: a row for a/SKILL.md, and one for a/pipe.md when it exists.
 const FIFO_RIPWIRE = String.raw`#!/bin/sh
-if [ "$1" = "--version" ]; then echo "ripwire @VERSION@ (fake)"; exit 0; fi
 dir=
 for a in "$@"; do
   case "$a" in --scan-skills=*) dir=$(printf '%s' "$a" | cut -c15-) ;; esac
@@ -489,8 +460,9 @@ exit 1
 
 test("baseline: a flagged FIFO is unreadable and counts as new, and does not block the read", { timeout: 10_000 }, async (t) => {
   const bin = await tmp("mg-fifo-ripwire-");
-  await writeFile(path.join(bin, "ripwire"), FIFO_RIPWIRE.replace("@VERSION@", PINNED_RIPWIRE));
+  await writeFile(path.join(bin, "ripwire"), FIFO_RIPWIRE);
   await chmod(path.join(bin, "ripwire"), 0o755);
+  await writeFile(path.join(bin, "VERSION"), PINNED_RIPWIRE);
   const base = await scanDir({ "a/SKILL.md": "x\n" });
   const next = await scanDir({ "a/SKILL.md": "x\n" });
   const fifo = path.join(next, "a", "pipe.md");
@@ -706,7 +678,7 @@ test("scan failures preserve exact details and write malformed XML", async () =>
   const missingVendor = path.join(noScanner, "missing-vendor");
   await assert.rejects(
     withScripted(empty, () => withPath(noScanner, () => scan(dir, opts([], { vendored: missingVendor })))),
-    { message: `refused: ripwire was not found on PATH or at ${missingVendor}${suffix}` },
+    { message: `refused: ripwire was not found at ${missingVendor}; run: node ${ENSURE_RIPWIRE}${suffix}` },
   );
   await assert.rejects(
     withScripted(empty, () => scan(dir + "/missing", opts([]))),

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { PINNED_RIPWIRE, esc } from "../src/safety-runner.ts";
-import { VERSION_TIMEOUT_MS, parseScanXml, runRipwire } from "../src/safety-runner.ts";
+import { PINNED_RIPWIRE, VENDORED_RIPWIRE, esc } from "../src/safety-runner.ts";
+import { parseScanXml, runRipwire } from "../src/safety-runner.ts";
 
 import { MargraveError } from "../src/store.ts";
 import {
@@ -101,7 +101,11 @@ test("the pinned ripwire version equals the VERSION in scripts/ensure-ripwire.mj
   assert.equal(/^const VERSION = "([^"]+)";$/mu.exec(script)?.[1], PINNED_RIPWIRE);
 });
 
-test("the vendored binary wins over PATH, and --version is never run for it", async () => {
+test("the vendored ripwire is vendor/ripwire/ripwire in the package root, where the script and the bundles put it", () => {
+  assert.equal(VENDORED_RIPWIRE, path.join(ROOT, "vendor", "ripwire", "ripwire"));
+});
+
+test("a vendored binary that is given by path runs, and the stand-in on PATH never does", async () => {
   const onPath = await standIn("from-path");
   const vendored = await stamp(await standIn("from-vendor"));
   const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", vendored));
@@ -113,18 +117,16 @@ test("the vendored binary wins over PATH, and --version is never run for it", as
   assert.deepEqual(await calls(onPath), []);
 });
 
-test("a vendored binary with a missing or wrong VERSION stamp is refused, and neither it nor PATH runs", async () => {
+test("a vendored binary with a missing or wrong VERSION stamp is refused, and it does not run", async () => {
   for (const [label, text] of [
     ["unstamped", null],
     ["0.4.0", "0.4.0"],
     ["0.4\\x1b[2J", "0.4\u001b[2J"],
   ] as const) {
-    const onPath = await standIn("from-path");
     const vendored = await standIn("from-vendor");
     if (text !== null) await stamp(vendored, text);
-    const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", vendored));
     assert.deepEqual(
-      r,
+      await runRipwire("/nonexistent", vendored),
       {
         code: null,
         stdout: "",
@@ -135,7 +137,6 @@ test("a vendored binary with a missing or wrong VERSION stamp is refused, and ne
       label,
     );
     assert.deepEqual(await calls(vendored), [], label);
-    assert.deepEqual(await calls(onPath), [], label);
   }
 });
 
@@ -159,20 +160,9 @@ test("a vendored binary that cannot start fails as ripwire failed, not as not fo
   }
 });
 
-test("ripwire on PATH runs when there is no vendored binary, after its --version", async () => {
-  const onPath = await standIn("from-path");
-  const none = path.join(await tmp("mg-novendor-"), "ripwire");
-  const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", none));
-  assert.equal(r.missing, false);
-  assert.equal(r.refusal, undefined);
-  assert.equal(r.code, 3);
-  assert.match(r.stderr, /from-path/u);
-  assert.deepEqual(await calls(onPath), ["--version", "security --scan-skills=/nonexistent"]);
-});
-
-test("ripwire is missing only when PATH and the vendored path both lack it", async () => {
-  const none = path.join(await tmp("mg-novendor-"), "ripwire");
-  const r = await withPath(await tmp("mg-emptybin-"), () => runRipwire("/nonexistent", none));
+test("ripwire is missing when the vendored path does not exist, and when PATH holds no stand-in", async () => {
+  assert.deepEqual(await runRipwire("/nonexistent", NO_VENDOR), { code: "ENOENT", stdout: "", stderr: "", missing: true });
+  const r = await withPath(await tmp("mg-emptybin-"), () => runRipwire("/nonexistent"));
   assert.deepEqual(r, { code: "ENOENT", stdout: "", stderr: "", missing: true });
 });
 
@@ -180,143 +170,13 @@ test("a successful scan returns complete distinct output beyond the default buff
   const stdout = `scan:${"x".repeat(1024 * 1024 + 100)}`;
   const stderr = "scan warning";
   const bin = await scriptedRipwire({ stdout, stderr });
-  const r = await withScripted(bin, () => runRipwire("/nonexistent", NO_VENDOR));
+  const r = await withScripted(bin, () => runRipwire("/nonexistent"));
   assert.deepEqual(r, { code: 0, stdout, stderr, missing: false, version: PINNED_RIPWIRE });
-});
-
-test("a PATH binary removed after its version reports the scan as missing", async () => {
-  const bin = await tmp("mg-vanishing-");
-  const executable = path.join(bin, "ripwire");
-  await writeFile(executable, `#!/bin/sh\n/bin/mv "$0" "$0.moved"\nprintf 'ripwire ${PINNED_RIPWIRE}\\n'\n`);
-  await chmod(executable, 0o755);
-  const r = await withPath(bin, () => runRipwire("/nonexistent", NO_VENDOR));
-  assert.deepEqual(r, { code: "ENOENT", stdout: "", stderr: "", missing: true, version: PINNED_RIPWIRE });
 });
 
 test("an invalid scan path rejects with the spawn argument error", async () => {
   const bin = await scriptedRipwire({});
-  await assert.rejects(
-    withScripted(bin, () => runRipwire("/synthetic/\0path", NO_VENDOR)),
-    { code: "ERR_INVALID_ARG_VALUE" },
-  );
-});
-
-test("a ripwire on PATH older than the pinned version is refused with the reason, and the scan does not run", async () => {
-  for (const older of ["0.6.9", "0.5.99", "0.4.0", "0.0.1"]) {
-    const onPath = await standIn("from-path", `ripwire ${older} (Release, built_from=abc)`);
-    const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", NO_VENDOR));
-    assert.equal(r.missing, false, older);
-    assert.equal(r.code, null, older);
-    assert.equal(
-      r.refusal,
-      `ripwire on PATH reports ${older}, older than the pinned ${PINNED_RIPWIRE}; run: node ${path.join(ROOT, "scripts", "ensure-ripwire.mjs")}, or update ripwire`,
-    );
-    assert.deepEqual(await calls(onPath), ["--version"], older);
-  }
-});
-
-test("a ripwire on PATH with no parseable version is refused", async () => {
-  const head = `ripwire on PATH reports no version, older than the pinned ${PINNED_RIPWIRE}; run: node `;
-  const tail = "ensure-ripwire.mjs, or update ripwire";
-  for (const line of ["ripwire dev build", "", "ripwire 1.2", "ripwire v0.7.0", "xripwire 0.7.0"]) {
-    const onPath = await standIn("from-path", line);
-    const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", NO_VENDOR));
-    assert.ok(r.refusal?.startsWith(head) === true && r.refusal.endsWith(tail), `${line} -> ${r.refusal}`);
-    assert.deepEqual(await calls(onPath), ["--version"], line);
-  }
-});
-
-test("only the first line of --version counts, and only as `ripwire X.Y.Z`", async () => {
-  const cases: [string, string][] = [
-    ["wrapper 9.9.9 runs ripwire 0.4.0", "no version"],
-    ["ripwire 0.4.0 (built with tool 9.9.9)", "0.4.0"],
-    ["banner\nripwire 0.6.10", "no version"],
-  ];
-  for (const [text, shown] of cases) {
-    const onPath = await standIn("from-path", text);
-    const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", NO_VENDOR));
-    assert.match(
-      r.refusal ?? "",
-      new RegExp(`^ripwire on PATH reports ${shown.replaceAll(".", "\\.")}, older than the pinned `, "u"),
-      text,
-    );
-    assert.deepEqual(await calls(onPath), ["--version"], text);
-  }
-  const real = await standIn("from-path", "ripwire 0.6.10 (Release, AppleClang 21.0.0.21000101, emit=std::print, built_from=ac869640e)");
-  const r = await withPath(path.dirname(real), () => runRipwire("/nonexistent", NO_VENDOR));
-  assert.equal(r.refusal, undefined);
-  assert.equal(r.code, 3);
-});
-
-test("a pre-release of the pinned version is older, and a pre-release of a newer version is not", async () => {
-  for (const pre of [`${PINNED_RIPWIRE}-rc.1`, `${PINNED_RIPWIRE}-dev`]) {
-    const onPath = await standIn("from-path", `ripwire ${pre} (fake)`);
-    const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", NO_VENDOR));
-    assert.ok(r.refusal?.startsWith(`ripwire on PATH reports ${pre}, older than the pinned ${PINNED_RIPWIRE}; run: node `), pre);
-    assert.deepEqual(await calls(onPath), ["--version"], pre);
-  }
-  const newer = await standIn("from-path", "ripwire 0.7.0-rc.1 (fake)");
-  const r = await withPath(path.dirname(newer), () => runRipwire("/nonexistent", NO_VENDOR));
-  assert.equal(r.refusal, undefined);
-  assert.equal(r.code, 3);
-});
-
-test("a --version that cannot run is refused with the cause", async () => {
-  const head = (why: string): string => `ripwire on PATH could not report its version (${why}); run: node `;
-  const tail = "ensure-ripwire.mjs, or update ripwire";
-  const check = async (onPath: string, why: string, timeoutMs?: number): Promise<void> => {
-    const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", NO_VENDOR, timeoutMs));
-    assert.ok(r.refusal?.startsWith(head(why)) === true && r.refusal.endsWith(tail), `${why} -> ${r.refusal}`);
-    assert.equal(r.missing, false, why);
-    assert.equal(r.code, null, why);
-  };
-
-  const exits = await standIn("from-path", `ripwire ${PINNED_RIPWIRE}`, 1);
-  await check(exits, "exit 1");
-  assert.deepEqual(await calls(exits), ["--version"]);
-
-  const noExec = await standIn("from-path");
-  await chmod(noExec, 0o644);
-  await check(noExec, "EACCES");
-
-  const killed = await standIn("from-path");
-  await writeFile(killed, "#!/bin/sh\nkill -9 $$\n");
-  await check(killed, "SIGKILL");
-
-  // More than Node's 1 MiB maxBuffer: execFile kills the child, which is not a timeout.
-  const loud = await standIn("from-path");
-  await writeFile(loud, "#!/bin/sh\nexec /usr/bin/head -c 2000000 /dev/zero\n");
-  await check(loud, "output too large");
-});
-
-test("the --version time limit is 10 seconds by default", () => {
-  assert.equal(VERSION_TIMEOUT_MS, 10_000);
-});
-
-test("a --version that hangs is killed at the time limit and refused", async () => {
-  const slow = await standIn("from-path");
-  // exec, so the SIGKILL at the time limit reaches the sleeping process itself.
-  await writeFile(slow, '#!/bin/sh\n[ "$*" = "--version" ] || exit 2\nexec /bin/sleep 1\n');
-  const started = Date.now();
-  const r = await withPath(path.dirname(slow), () => runRipwire("/nonexistent", NO_VENDOR, 200));
-  assert.ok(Date.now() - started < 10_000);
-  assert.ok(r.refusal?.startsWith("ripwire on PATH could not report its version (timed out); run: node ") === true, String(r.refusal));
-  assert.equal(r.code, null);
-  assert.equal(r.missing, false);
-});
-
-test("a ripwire on PATH at the pinned version or newer is accepted and runs the scan", async () => {
-  for (const ok of [PINNED_RIPWIRE, "0.6.11", "0.7.0", "0.10.0", "1.0.0"]) {
-    const onPath = await standIn("from-path", `ripwire ${ok} (fake)`);
-    const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", NO_VENDOR));
-    assert.equal(r.refusal, undefined, ok);
-    assert.equal(r.code, 3, ok);
-    assert.match(r.stderr, /from-path/u, ok);
-  }
-  const onPath = await standIn("from-path", "ripwire 12.0.0");
-  const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", NO_VENDOR));
-  assert.equal(r.version, "12.0.0");
-  assert.equal(r.code, 3);
+  await assert.rejects(runRipwire("/synthetic/\0path", path.join(bin, "ripwire")), { code: "ERR_INVALID_ARG_VALUE" });
 });
 
 test("parser reads single-quoted attributes and leaves a code point that does not exist as written", () => {
@@ -328,7 +188,7 @@ test("parser reads single-quoted attributes and leaves a code point that does no
 
 test("a ripwire killed by a signal has no exit code and refuses", async () => {
   const bin = await scriptedRipwire({ signal: true });
-  const r = await withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => runRipwire("/nonexistent", NO_VENDOR));
+  const r = await withScripted(bin, () => runRipwire("/nonexistent"));
   assert.equal(r.code, null);
   assert.equal(r.missing, false);
   const dir = await scanDir({ "a/SKILL.md": "x\n" });

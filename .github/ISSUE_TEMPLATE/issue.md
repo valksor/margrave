@@ -21,7 +21,7 @@ Describe the problem or suggestion and the task you want to complete.
 - How you installed it (release bundle, release tgz, built from source):
 - Node version:
 - Operating system and version:
-- ripwire version (`ripwire --version`), if the problem is about a scan:
+- ripwire version (`vendor/ripwire/ripwire --version` in the package directory), if the problem is about a scan:
 
 ## Steps to reproduce
 

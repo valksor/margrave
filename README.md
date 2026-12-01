@@ -36,10 +36,10 @@ If an older install from this checkout with `pnpm add -g "$PWD"` still shadows H
 
 Every push to `master` publishes a release at https://github.com/valksor/margrave/releases with these assets. The bundles need no Node. The npm package needs Node 26 or newer.
 
-| Asset                                                                                | Contents                                                                                                                                                                                                                         |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `margrave-v<version>-linux-x64.tar.gz`, `-linux-arm64.tar.gz`, `-macos-arm64.tar.gz` | A `margrave/` directory with the standalone binary `bin/margrave` (it embeds Node 26), ripwire in `vendor/ripwire/`, `package.json`, and the license files. Nothing else to install.                                             |
-| `margrave-v<version>.tgz`                                                            | The npm package. It does not carry ripwire: run `node <package dir>/scripts/ensure-ripwire.mjs` once to fetch the pinned one. Without it, margrave falls back to `ripwire` on `PATH`, which must be at least the pinned version. |
+| Asset                                                                                | Contents                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `margrave-v<version>-linux-x64.tar.gz`, `-linux-arm64.tar.gz`, `-macos-arm64.tar.gz` | A `margrave/` directory with the standalone binary `bin/margrave` (it embeds Node 26), ripwire in `vendor/ripwire/`, `package.json`, and the license files. Nothing else to install. |
+| `margrave-v<version>.tgz`                                                            | The npm package. It does not carry ripwire: run `node <package dir>/scripts/ensure-ripwire.mjs` once to fetch the pinned one. Without it, `install` and `update` refuse.             |
 
 Homebrew (macOS arm64, Linux):
 
@@ -231,24 +231,24 @@ ripwire security --scan-skills=<dir>
 
 This syntax was checked against `ripwire --help` and against a clean directory (exit 0, `<skillscan files="1" findings="0" verdict="clean">`).
 
-| ripwire exit                                                                                                                                | margrave                       |
-| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| 0                                                                                                                                           | continue, no output            |
-| 1 (WARN)                                                                                                                                    | print the summary and continue |
-| 2 (CRITICAL), 3 (could not read), any other code, output that cannot be parsed, or ripwire found neither on `PATH` nor in `vendor/ripwire/` | refuse                         |
-| no `vendor/ripwire/`, and `ripwire` on `PATH` is older than the pinned version or prints no version                                         | refuse                         |
+| ripwire exit                                                                      | margrave                       |
+| --------------------------------------------------------------------------------- | ------------------------------ |
+| 0                                                                                 | continue, no output            |
+| 1 (WARN)                                                                          | print the summary and continue |
+| 2 (CRITICAL), 3 (could not read), any other code, or output that cannot be parsed | refuse                         |
+| no `vendor/ripwire/`, or its `VERSION` stamp is not the pinned version            | refuse                         |
 
 `--allow-unsafe` overrides a refusal for that one `install` or `update` and prints what it overrode. Git sources are scanned in staging, so `update` never leaves an unscanned revision live. Local sources are scanned on `install`. `update` on a local source only reindexes.
 
 ### Where ripwire comes from
 
-margrave runs `vendor/ripwire/ripwire` in the package root first, so a ripwire on `PATH` cannot make the scan weaker. It runs `ripwire` from `PATH` only when there is no vendored copy. `pnpm run build` and `node scripts/ensure-ripwire.mjs` always make sure `vendor/ripwire/` holds the pinned version, whatever `ripwire` is on `PATH`. The script does nothing when `vendor/ripwire/` already holds it. Otherwise it downloads the pinned ripwire release (0.6.10 from [redhat-et/ripwire](https://github.com/redhat-et/ripwire)), checks the SHA-256 that is hard-coded in the script, and unpacks only the binary and its `LICENSE` into `vendor/ripwire/` (git-ignored). A failed download or checksum fails the build.
+margrave runs only the ripwire in `vendor/ripwire/` in the package root, never one installed elsewhere. `pnpm run build` and `node scripts/ensure-ripwire.mjs` always make sure `vendor/ripwire/` holds the pinned version. The script does nothing when `vendor/ripwire/` already holds it. Otherwise it downloads the pinned ripwire release (0.6.10 from [redhat-et/ripwire](https://github.com/redhat-et/ripwire)), checks the SHA-256 that is hard-coded in the script, and unpacks only the binary and its `LICENSE` into `vendor/ripwire/` (git-ignored). A failed download or checksum fails the build.
 
-The npm package has no vendored copy. Run `node <package dir>/scripts/ensure-ripwire.mjs` once rather than relying on `PATH`. The `PATH` fallback reads only a first `--version` line of the form `ripwire X.Y.Z`. It refuses a `ripwire` that is older than the pinned version (a pre-release of the pinned version, such as `0.6.10-rc.1`, counts as older), that prints no such line, or whose `--version` fails or takes longer than 10 seconds, and tells you to run that script or update ripwire. A vendored copy whose `vendor/ripwire/VERSION` does not match the pinned version is refused too; run `node scripts/ensure-ripwire.mjs`. `--allow-unsafe` overrides these refusals like any other.
+The npm package has no vendored copy. Run `node <package dir>/scripts/ensure-ripwire.mjs` once. Without a vendored copy, or when its `vendor/ripwire/VERSION` does not match the pinned version, `install` and `update` refuse and name that script. `--allow-unsafe` overrides these refusals like any other.
 
 A vendored binary that exists but cannot run (for example a quarantined macOS download, see the `xattr` note above) makes `install` and `update` refuse with `ripwire failed`. margrave does not fall back to `PATH` in that case.
 
-Prebuilt ripwire exists for linux-x64, linux-arm64, and macos-arm64. On any other platform the build prints a warning and you install ripwire yourself (see its `INSTALL.md`) and put it on `PATH`. Without ripwire, `install` and `update` refuse.
+Prebuilt ripwire exists for linux-x64, linux-arm64, and macos-arm64. On any other platform the build prints a warning and `install` and `update` refuse.
 
 ### Short output
 

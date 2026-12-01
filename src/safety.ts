@@ -2,9 +2,8 @@
 // Exit codes: 0 clean, 1 WARN, 2 CRITICAL, 3 could not read.
 // stdout is `<skillscan files= findings= verdict=><f p="<abs path>:<line>" rule= sev=/>…</skillscan>`.
 //
-// ripwire lookup: the vendored `vendor/ripwire/ripwire` (the pinned version; ensure-ripwire.mjs checks its SHA-256
-// at build, and this module checks only the VERSION stamp it writes) runs when it exists and its VERSION stamp matches. Only without one does `ripwire` from PATH run, and then only at the
-// pinned version or newer.
+// ripwire lookup: only the vendored `vendor/ripwire/ripwire` runs (the pinned version; ensure-ripwire.mjs checks its
+// SHA-256 at build, and this module checks only the VERSION stamp it writes).
 //
 // Git updates compare new findings with the accepted scan recorded in the catalog.
 import { createHash } from "node:crypto";
@@ -13,7 +12,7 @@ import path from "node:path";
 import { READ_NO_FOLLOW, cannotBeRead, isInside } from "./scan.ts";
 import { sha256 } from "./store-files.ts";
 import { MargraveError, atomicWrite, reportsRoot } from "./store.ts";
-import { esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
+import { ENSURE_RIPWIRE, esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
 import type { Row } from "./safety-runner.ts";
 export { esc } from "./safety-runner.ts";
 
@@ -43,7 +42,7 @@ interface ScanOptions {
   baseline?: ScanOutcome | null;
   /** Tree hash of `dir`, taken by the caller before it scanned the skills. The scan is refused when the hash differs after ripwire. Left out for a directory that is not staged. */
   tree?: string;
-  /** The vendored ripwire to run first. Tests only: the default is the vendored binary in the package root. */
+  /** The vendored ripwire. Tests only: the default is the vendored binary in the package root. */
   vendored?: string;
 }
 
@@ -133,7 +132,14 @@ async function runScan(dir: string, vendored: string): Promise<ScanResult> {
   if (r.refusal !== undefined) return { status: "failed", code: null, reason: r.refusal, detail: "", xml: null, version };
   if (r.code === 0) return { status: "clean", version };
   if (r.missing)
-    return { status: "failed", code: null, reason: `ripwire was not found on PATH or at ${vendored}`, detail, xml: null, version };
+    return {
+      status: "failed",
+      code: null,
+      reason: `ripwire was not found at ${vendored}; run: node ${ENSURE_RIPWIRE}`,
+      detail,
+      xml: null,
+      version,
+    };
   if (r.code === 3) return { status: "failed", code: 3, reason: "ripwire could not read the files (exit 3)", detail, xml: null, version };
   if (r.code !== 1 && r.code !== 2) {
     return {

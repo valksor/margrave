@@ -18,106 +18,53 @@ interface Execed {
   stdout: string;
   stderr: string;
   missing: boolean;
-  /** Set instead of a scan: the vendored copy is not the pinned version, or ripwire on PATH is older than it or reports none. */
+  /** Set instead of a scan: the vendored copy is not the pinned version. */
   refusal?: string;
   version?: string;
 }
 
 /**
- * The ripwire that `pnpm build` (scripts/ensure-ripwire.mjs) and the release bundles put in the package root.
- * It runs first, so a weaker ripwire on PATH cannot gate an install.
+ * The only ripwire margrave runs: the one that `pnpm build` (scripts/ensure-ripwire.mjs) and the release bundles
+ * put in the package root.
  */
 export const VENDORED_RIPWIRE = fileURLToPath(new URL("../vendor/ripwire/ripwire", import.meta.url));
 
-/** The ripwire version that scripts/ensure-ripwire.mjs vendors. A ripwire on PATH must be at least this version. */
+/** The ripwire version that scripts/ensure-ripwire.mjs vendors. The vendored copy's VERSION stamp must equal it. */
 export const PINNED_RIPWIRE = "0.6.10";
 
-/** How long `ripwire --version` on PATH may run. */
-export const VERSION_TIMEOUT_MS = 10_000;
-
-const ENSURE_RIPWIRE = fileURLToPath(new URL("../scripts/ensure-ripwire.mjs", import.meta.url));
-/** The first line of `ripwire --version`: `ripwire <X.Y.Z>`, optionally with a `-<pre-release>` suffix, then a space or the end. */
-const VERSION_RE = /^ripwire (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\s|$)/u;
+export const ENSURE_RIPWIRE = fileURLToPath(new URL("../scripts/ensure-ripwire.mjs", import.meta.url));
 const execFileAsync = promisify(execFile);
 
-async function exec(bin: string, dir: string): Promise<Execed> {
+async function exec(bin: string, dir: string): Promise<Omit<Execed, "missing">> {
   const child = execFileAsync(bin, ["security", `--scan-skills=${dir}`], { maxBuffer: 64 * 1024 * 1024 });
   try {
     const { stdout, stderr } = await child;
-    return { code: 0, stdout, stderr, missing: false };
+    return { code: 0, stdout, stderr };
   } catch (err) {
     const e = err as ExecException & { stdout: string; stderr: string };
-    return { code: e.code ?? null, stdout: e.stdout, stderr: e.stderr, missing: e.code === "ENOENT" };
-  }
-}
-
-/**
- * True when version `found` is older than `pinned`. `found` is `<major>.<minor>.<patch>` with an optional `-<pre-release>`.
- * A pre-release is older than the same `<major>.<minor>.<patch>` without one. `pinned` has no suffix.
- */
-function isOlder(found: string, pinned: string): boolean {
-  const [version, prerelease] = found.split("-", 2);
-  const a = (version as string).split(".").map(Number);
-  const b = pinned.split(".").map(Number);
-  for (const [i, component] of b.entries()) {
-    const difference = (a[i] as number) - component;
-    if (difference !== 0) return Math.sign(difference) === -1;
-  }
-  return prerelease !== undefined;
-}
-
-type PathVersion =
-  /** PATH has no ripwire. */
-  | null
-  /** `--version` could not run, exited non-zero, or timed out. `why` names the cause. */
-  | { why: string }
-  /** `--version` ran. `version` is null when its first line is not `ripwire <version>`. */
-  | { version: string | null };
-
-/** What `ripwire --version` on PATH reports. */
-async function pathVersion(timeoutMs: number): Promise<PathVersion> {
-  const child = execFileAsync("ripwire", ["--version"], { encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" });
-  try {
-    const { stdout } = await child;
-    return { version: VERSION_RE.exec(stdout.split(/\r?\n/u, 1)[0] as string)?.[1] ?? null };
-  } catch (err) {
-    const e = err as ExecException;
-    if (e.code === "ENOENT") return null;
-    if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return { why: "output too large" };
-    if (e.killed === true) return { why: "timed out" };
-    return { why: typeof e.code === "number" ? `exit ${e.code}` : String(e.code ?? e.signal) };
+    return { code: e.code ?? null, stdout: e.stdout, stderr: e.stderr };
   }
 }
 
 /**
  * The vendored binary when it exists and its VERSION stamp (written by scripts/ensure-ripwire.mjs) is PINNED_RIPWIRE,
- * refused (`refusal`) otherwise. A vendored binary that cannot run is not replaced by PATH: it fails like any ripwire failure.
- * Without one, `ripwire` from PATH, refused (`refusal`) when older than PINNED_RIPWIRE. `missing` is true when both are absent.
- * `versionTimeoutMs` limits `ripwire --version` on PATH. Tests only.
+ * refused (`refusal`) otherwise. `missing` is true when there is none. A vendored binary that cannot run fails like
+ * any ripwire failure.
  */
-export async function runRipwire(dir: string, vendored: string = VENDORED_RIPWIRE, versionTimeoutMs = VERSION_TIMEOUT_MS): Promise<Execed> {
-  const refuse = (refusal: string): Execed => ({ code: null, stdout: "", stderr: "", missing: false, refusal });
-  if (existsSync(vendored)) {
-    const stamp = (await readFile(path.join(path.dirname(vendored), "VERSION"), "utf8").catch(() => "")).trim();
-    if (stamp !== PINNED_RIPWIRE) {
-      return refuse(
-        `vendored ripwire at ${vendored} is ${stamp === "" ? "unstamped" : esc(stamp)}, not the pinned ${PINNED_RIPWIRE}; run: node ${ENSURE_RIPWIRE}`,
-      );
-    }
-    // A vendored binary that cannot start (a broken interpreter line, for example) is a failure, not an absent ripwire.
-    return { ...(await exec(vendored, dir)), missing: false, version: PINNED_RIPWIRE };
+export async function runRipwire(dir: string, vendored: string = VENDORED_RIPWIRE): Promise<Execed> {
+  if (!existsSync(vendored)) return { code: "ENOENT", stdout: "", stderr: "", missing: true };
+  const stamp = (await readFile(path.join(path.dirname(vendored), "VERSION"), "utf8").catch(() => "")).trim();
+  if (stamp !== PINNED_RIPWIRE) {
+    return {
+      code: null,
+      stdout: "",
+      stderr: "",
+      missing: false,
+      refusal: `vendored ripwire at ${vendored} is ${stamp === "" ? "unstamped" : esc(stamp)}, not the pinned ${PINNED_RIPWIRE}; run: node ${ENSURE_RIPWIRE}`,
+    };
   }
-  const found = await pathVersion(versionTimeoutMs);
-  if (found === null) return { code: "ENOENT", stdout: "", stderr: "", missing: true };
-  if ("why" in found) {
-    return refuse(`ripwire on PATH could not report its version (${found.why}); run: node ${ENSURE_RIPWIRE}, or update ripwire`);
-  }
-  if (found.version === null || isOlder(found.version, PINNED_RIPWIRE)) {
-    return refuse(
-      `ripwire on PATH reports ${found.version ?? "no version"}, older than the pinned ${PINNED_RIPWIRE}; run: node ${ENSURE_RIPWIRE}, or update ripwire`,
-    );
-  }
-  return { ...(await exec("ripwire", dir)), version: found.version };
+  // A vendored binary that cannot start (a broken interpreter line, for example) is a failure, not an absent ripwire.
+  return { ...(await exec(vendored, dir)), missing: false, version: PINNED_RIPWIRE };
 }
 
 export interface Row {

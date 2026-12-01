@@ -1,11 +1,36 @@
-// Preload for every test process (`node --import`): fs.existsSync says that a vendored ripwire does not exist.
-// A dev checkout has vendor/ripwire/ripwire, and margrave runs it before the fake ripwire on PATH, which these
-// tests use. CI never builds vendor/, so without this guard the two environments would test different code.
+// Preload for every test process (`node --import`). Tests never run the real vendored ripwire: a developer's
+// vendor/ripwire must not change what they check, and CI never builds vendor/. This module takes the place of
+// src/safety-runner.ts wherever it is imported. Its default ripwire is the `ripwire` that comes first on PATH,
+// which is how a test names its stand-in, and a path that does not exist when PATH holds none. An explicit
+// `vendored` is used as given.
 // The `test` script loads it in-process, and `runCli` (test/helpers.ts) loads it in every spawned CLI.
-// A later `mock.method(fs, "existsSync")` composes with it: the mock wraps this function, and this function wraps the real one.
-import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { runRipwire as realRun, VENDORED_RIPWIRE } from "../src/safety-runner.ts";
 
-const real = fs.existsSync;
-(fs as { existsSync: typeof fs.existsSync }).existsSync = (p) => (String(p).endsWith("/vendor/ripwire/ripwire") ? false : real(p));
-syncBuiltinESMExports();
+export * from "../src/safety-runner.ts";
+
+const NONE = path.join(tmpdir(), "mg-no-vendored-ripwire", "ripwire");
+
+/** The `ripwire` that comes first on PATH, or a path that does not exist. */
+function onPath(): string {
+  for (const dir of (process.env["PATH"] ?? "").split(path.delimiter)) {
+    const bin = path.join(dir, "ripwire");
+    if (dir !== "" && existsSync(bin)) return bin;
+  }
+  return NONE;
+}
+
+/** `vendored` as given, or for the default the stand-in that comes first on PATH. */
+export const runRipwire = (dir: string, vendored: string = VENDORED_RIPWIRE): ReturnType<typeof realRun> =>
+  realRun(dir, vendored === VENDORED_RIPWIRE ? onPath() : vendored);
+
+const REAL = new URL("../src/safety-runner.ts", import.meta.url).href;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context);
+    return resolved.url === REAL ? { ...resolved, url: import.meta.url } : resolved;
+  },
+});

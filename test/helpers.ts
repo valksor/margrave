@@ -14,7 +14,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { handleHostedMcp } from "../src/hosted.ts";
 import { buildFieldTokens } from "../src/bm25.ts";
 import { scanInventory, scanWithRipwire as scan } from "../src/safety.ts";
-import { PINNED_RIPWIRE } from "../src/safety-runner.ts";
+import { PINNED_RIPWIRE, VENDORED_RIPWIRE } from "../src/safety-runner.ts";
 
 import { catalogSources } from "../src/store.ts";
 import { deleteSourceSkills, insertSkills, putCatalogSources, temporaryCatalog } from "../src/catalog.ts";
@@ -29,8 +29,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const CLI = path.join(ROOT, "src", "cli.ts");
 export const hasDirectoryAcl = (dir: string): boolean =>
   execFileSync("/bin/ls", ["-lde", dir], { encoding: "utf8" }).trimEnd().includes("\n");
-/** Preload that hides a vendored ripwire from margrave. `runCli` puts it in front of every spawned CLI. */
-// No vendored ripwire for these tests: a developer's real vendor/ripwire must not change what they check.
+/** Preload that puts the test's stand-in in place of the vendored ripwire, so no test runs the real one. `runCli` puts it in front of every spawned CLI. */
 export const NO_VENDORED_PRELOAD = path.join(ROOT, "test", "no-vendored-ripwire.ts");
 
 export function stdioTestEnv(env: Record<string, string>): Record<string, string> {
@@ -81,12 +80,11 @@ export async function copyLegacyStoreFixture(destination: string): Promise<void>
  *   FAKE_RIPWIRE_SEV=<sev>       override every row's severity
  *   FAKE_RIPWIRE_SEV_ON=<text>   with SEV: only when the scanned dir path contains <text>
  *   FAKE_RIPWIRE_FAIL_ON=<text>  exit 3 when the scanned dir path contains <text>
- * `--version` prints the pinned version, so margrave accepts the fake as a PATH ripwire.
+ * The directory holds the VERSION stamp, so margrave accepts the fake as the vendored ripwire.
  * POSIX sh only: it must run under macOS /bin/sh with BSD grep and sed. The script has no `${` so
  * that String.raw keeps it readable.
  */
 const FAKE_RIPWIRE = String.raw`#!/bin/sh
-if [ "$1" = "--version" ]; then echo "ripwire @VERSION@ (fake)"; exit 0; fi
 dir=
 for a in "$@"; do
   case "$a" in --scan-skills=*) dir=$(printf '%s' "$a" | cut -c15-) ;; esac
@@ -128,8 +126,9 @@ exit "$code"
 export async function fakeRipwire(): Promise<string> {
   const dir = await tmp("mg-fakebin-");
   const file = path.join(dir, "ripwire");
-  await writeFile(file, FAKE_RIPWIRE.replace("@VERSION@", PINNED_RIPWIRE));
+  await writeFile(file, FAKE_RIPWIRE);
   await chmod(file, 0o755);
+  await writeFile(path.join(dir, "VERSION"), PINNED_RIPWIRE);
   return dir;
 }
 
@@ -142,7 +141,7 @@ export interface Run {
 export interface RunOptions {
   /** MARGRAVE_HOME for the child. Tests never use the real ~/.margrave. */
   home: string;
-  /** A directory put first on PATH (holds the fake ripwire). */
+  /** A directory put first on PATH. Its `ripwire` stands in for the vendored binary (see NO_VENDORED_PRELOAD). */
   fakeBin?: string;
   extra?: Record<string, string>;
   cwd?: string;
@@ -519,11 +518,12 @@ export async function scanDir(lines: Record<string, string>): Promise<string> {
   return dir;
 }
 
+/** A vendored path that does not exist. */
 export const NO_VENDOR = path.join(tmpdir(), "mg-no-vendored-ripwire", "ripwire");
 
 export const opts = (logs: string[], over: { allowUnsafe?: boolean; baselineDir?: string | null; vendored?: string } = {}) => ({
   allowUnsafe: over.allowUnsafe ?? false,
-  vendored: over.vendored ?? NO_VENDOR,
+  vendored: over.vendored ?? VENDORED_RIPWIRE,
   log: (m: string) => logs.push(m),
   sourceId: "src",
   skills: [] as { name: string; dir: string }[],
@@ -542,16 +542,13 @@ export async function scanWithRipwire(dir: string, options: ReturnType<typeof op
 }
 
 /**
- * A ripwire stand-in. `--version` prints `versionLine` and exits `versionExit`. A scan exits 3 and names itself on stderr,
- * so a test can tell which binary ran. Every call is appended to `<file>.calls`.
+ * A ripwire stand-in. A scan exits 3 and names itself on stderr, so a test can tell which binary ran.
+ * Every call is appended to `<file>.calls`. It has no VERSION stamp: call `stamp` to make it the vendored ripwire.
  */
-export async function standIn(name: string, versionLine: string = `ripwire ${PINNED_RIPWIRE} (fake)`, versionExit = 0): Promise<string> {
+export async function standIn(name: string): Promise<string> {
   const dir = await tmp("mg-named-");
   const file = path.join(dir, "ripwire");
-  await writeFile(
-    file,
-    `#!/bin/sh\necho "$*" >> "$0.calls"\nif [ "$1" = "--version" ]; then echo '${versionLine}'; exit ${versionExit}; fi\necho ${name} >&2\nexit 3\n`,
-  );
+  await writeFile(file, `#!/bin/sh\necho "$*" >> "$0.calls"\necho ${name} >&2\nexit 3\n`);
   await chmod(file, 0o755);
   return file;
 }
@@ -571,6 +568,7 @@ export async function calls(file: string): Promise<string[]> {
   }
 }
 
+/** Set PATH to `value` while `fn` runs. The first `ripwire` on it stands in for the vendored binary. */
 export async function withPath<T>(value: string, fn: () => Promise<T>): Promise<T> {
   const prev = process.env["PATH"];
   process.env["PATH"] = value;
@@ -581,22 +579,20 @@ export async function withPath<T>(value: string, fn: () => Promise<T>): Promise<
   }
 }
 
-/** A directory with a `ripwire` that prints the given text and exits as told, or kills itself with a signal. `--version` prints the pinned version. */
+/** A directory with a stamped `ripwire` that prints the given text and exits as told, or kills itself with a signal. */
 export async function scriptedRipwire(spec: { code?: number; stdout?: string; stderr?: string; signal?: boolean }): Promise<string> {
   const dir = await tmp("mg-scripted-");
   await writeFile(path.join(dir, "out.txt"), spec.stdout ?? "");
   await writeFile(path.join(dir, "err.txt"), spec.stderr ?? "");
   const tail = spec.signal === true ? "kill -TERM $$" : `exit ${spec.code ?? 0}`;
   const file = path.join(dir, "ripwire");
-  await writeFile(
-    file,
-    `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "ripwire ${PINNED_RIPWIRE} (fake)"; exit 0; fi\nd=$(dirname "$0")\ncat "$d/err.txt" >&2\ncat "$d/out.txt"\n${tail}\n`,
-  );
+  await writeFile(file, `#!/bin/sh\nd=$(dirname "$0")\ncat "$d/err.txt" >&2\ncat "$d/out.txt"\n${tail}\n`);
   await chmod(file, 0o755);
+  await writeFile(path.join(dir, "VERSION"), PINNED_RIPWIRE);
   return dir;
 }
 
-/** Run `fn` with the scripted ripwire first on PATH and a fresh MARGRAVE_HOME. */
+/** Run `fn` with the scripted ripwire first on PATH, where it stands in for the vendored binary, and a fresh MARGRAVE_HOME. */
 export async function withScripted<T>(bin: string, fn: () => Promise<T>): Promise<T> {
   const prevHome = process.env["MARGRAVE_HOME"];
   process.env["MARGRAVE_HOME"] = await tmp("mg-home-");

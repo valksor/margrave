@@ -23,7 +23,7 @@ Thank you for your interest in contributing to margrave. Contributions are welco
    pnpm install --frozen-lockfile
    pnpm run build
    ```
-   `pnpm run build` also downloads the pinned ripwire into `vendor/ripwire/`, whatever `ripwire` is on your `PATH`. margrave runs the vendored copy first. See "Where ripwire comes from" in the README.
+   `pnpm run build` also downloads the pinned ripwire into `vendor/ripwire/`, the only ripwire margrave runs. See "Where ripwire comes from" in the README.
 
 ## Development
 
