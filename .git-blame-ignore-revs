@@ -1,2 +1,5 @@
 # Format the code base with prettier
 acc8e16843f206153663631c682d04fbfa9ddab9
+
+# Require yoda conditions and enforce them
+a642e56ff7d2049251a8ffde2a3c162f12ac8bce
