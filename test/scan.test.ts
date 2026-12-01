@@ -92,7 +92,7 @@ test("headings require a heading marker at up to three spaces of indentation", (
 });
 
 for (const marker of ["`", "~"]) {
-  const other = marker === "`" ? "~" : "`";
+  const other = "`" === marker ? "~" : "`";
   for (const [name, inside, closer] of [
     ["shorter run", marker.repeat(3), marker.repeat(4)],
     ["opposite marker", other.repeat(4), marker.repeat(4)],
@@ -181,7 +181,7 @@ test("local rules: a symlink cycle terminates", async (t) => {
   const real = fsp.realpath;
   let observations = 0;
   mock.method(fsp, "realpath", ((p: string, ...args: unknown[]) => {
-    if ((p === root || p.startsWith(root + path.sep)) && ++observations > 20) throw new Error("cycle observation budget exceeded");
+    if ((p === root || p.startsWith(root + path.sep)) && 20 < ++observations) throw new Error("cycle observation budget exceeded");
     return (real as (...a: unknown[]) => unknown)(p, ...args);
   }) as typeof fsp.realpath);
   syncBuiltinESMExports();
@@ -258,7 +258,7 @@ test("a SKILL.md that is a directory is skipped with a warning, and one that can
   assert.match(r.warnings.join("\n"), /dir-skill.SKILL\.md: not a regular file/u);
 
   // A file mode of 000 does not stop root, so this half does not run as root.
-  if (process.getuid?.() === 0) return t.diagnostic("running as root: skipped the unreadable-file half");
+  if (0 === process.getuid?.()) return t.diagnostic("running as root: skipped the unreadable-file half");
   const locked = await tmp();
   const dir = await writeSkill(locked, "locked", "cannot be read");
   const file = path.join(dir, "SKILL.md");
@@ -285,7 +285,7 @@ test("a SKILL.md that is a FIFO is skipped without blocking, and a regular one b
 });
 
 test("a directory that cannot be listed rejects the scan", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  if (0 === process.getuid?.()) return t.skip("a file mode of 000 does not stop root");
   const root = await tmp();
   await writeSkill(root, "good", "a good skill");
   const locked = path.join(root, "locked");
@@ -412,7 +412,7 @@ test("manifests fingerprint sorted paths and binary bytes", async (t) => {
   t.after(async () => {
     mock.restoreAll();
     syncBuiltinESMExports();
-    if (skillHandle && skillHandle.fd !== -1) await skillHandle.close();
+    if (skillHandle && -1 !== skillHandle.fd) await skillHandle.close();
   });
   const first = await scan();
   assert.equal(skillOpens, 1);
@@ -658,7 +658,7 @@ test("a skill file removed during enumeration aborts its manifest", async (t) =>
   let reads = 0;
   mock.method(fsp, "readdir", (async (p: string, ...args: unknown[]) => {
     const entries = await (actual as (...a: unknown[]) => Promise<{ name: string }[]>)(p, ...args);
-    if (p === dir && ++reads === 2) return entries.filter((entry) => entry.name !== "SKILL.md");
+    if (p === dir && 2 === ++reads) return entries.filter((entry) => "SKILL.md" !== entry.name);
     return entries;
   }) as typeof fsp.readdir);
   syncBuiltinESMExports();

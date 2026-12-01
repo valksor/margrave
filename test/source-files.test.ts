@@ -56,7 +56,7 @@ import {
 /** Make the COMMIT statement of any DatabaseSync throw. Other statements run. */
 function failCommit(): void {
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "COMMIT") throw new Error("mock: COMMIT failed");
+    if ("COMMIT" === sql) throw new Error("mock: COMMIT failed");
     return realExec.call(this, sql);
   });
 }
@@ -247,7 +247,7 @@ test("a COMMIT that fails restores the old sources.json, rolls back the rows, an
     assert.equal(await read(home, "sources.json"), sources, "the old sources.json is back");
 
     // The restore fails too: the COMMIT error is still the one that is reported. The first rename (the new sources.json) works.
-    failRename((_from, _to, nth) => nth > 1);
+    failRename((_from, _to, nth) => 1 < nth);
     failCommit();
     await assert.rejects(installSource(second, null, quiet), /mock: COMMIT failed/u);
     assert.deepEqual(indexIds(home), ids);
@@ -264,8 +264,8 @@ test("a ROLLBACK that fails does not replace the error that caused it", async (t
     const ids = indexIds(home);
 
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-      if (sql === "COMMIT") throw new Error("mock: COMMIT failed");
-      if (sql === "ROLLBACK") throw new Error("mock: ROLLBACK failed");
+      if ("COMMIT" === sql) throw new Error("mock: COMMIT failed");
+      if ("ROLLBACK" === sql) throw new Error("mock: ROLLBACK failed");
       return realExec.call(this, sql);
     });
     await assert.rejects(installSource(second, null, quiet), /mock: COMMIT failed/u);
@@ -416,20 +416,20 @@ const rename = fs.rename; fs.rename = function(from, to) { if (to === ${JSON.str
     const marker = JSON.parse(await readFile(path.join(env.home, "restore-pending", `${id}.json`), "utf8")) as {
       record: { snapshot: string };
     };
-    if (action === "competing") {
+    if ("competing" === action) {
       const records = catalogRecords(env.home);
       records[0]!.installedAt = "competing update";
       writeCatalogRecords(env.home, records);
-    } else if (action === "removed") writeCatalogRecords(env.home, []);
-    else if (action === "lost") await rm(path.join(env.home, "snapshots", id, marker.record.snapshot), { recursive: true });
-    else if (action === "repaired")
+    } else if ("removed" === action) writeCatalogRecords(env.home, []);
+    else if ("lost" === action) await rm(path.join(env.home, "snapshots", id, marker.record.snapshot), { recursive: true });
+    else if ("repaired" === action)
       await writeFile(
         path.join(env.home, "sources", id, "skills", "react-perf", "SKILL.md"),
         await readFile(path.join(repo.dir, "skills", "react-perf", "SKILL.md")),
       );
-    else if (action === "changed") await writeFile(path.join(env.home, "snapshots", id, marker.record.snapshot, "extra.txt"), "changed");
+    else if ("changed" === action) await writeFile(path.join(env.home, "snapshots", id, marker.record.snapshot, "extra.txt"), "changed");
     const resumed = await mg(env, ["lock", "restore", lockFile]);
-    if (action === "retry" || action === "repaired" || action === "lost") {
+    if ("retry" === action || "repaired" === action || "lost" === action) {
       assert.equal(resumed.code, 0, resumed.stderr);
       assert.equal(resumed.stdout, `restored ${id}\n`);
       assert.notEqual(catalogRecords(env.home)[0]!.snapshot, old.snapshot);
@@ -437,7 +437,7 @@ const rename = fs.rename; fs.rename = function(from, to) { if (to === ${JSON.str
     } else {
       assert.equal(resumed.code, 1);
       assert.match(resumed.stderr, /installed source differs from the lock/u);
-      if (action !== "removed") assert.equal(catalogRecords(env.home)[0]!.snapshot, old.snapshot);
+      if ("removed" !== action) assert.equal(catalogRecords(env.home)[0]!.snapshot, old.snapshot);
     }
   }
 });
@@ -590,12 +590,12 @@ test("installation protects an unexpected Git alias", async () => {
   const alias = path.join(env.home, "sources", id);
   const outside = await tmp();
   for (const kind of ["directory", "link"] as const) {
-    if (kind === "directory") await mkdir(alias);
+    if ("directory" === kind) await mkdir(alias);
     else await link(outside, alias);
     const failed = await mg(env, ["install", repo.url]);
     assert.equal(failed.code, 1, kind);
     assert.match(failed.stderr, /already installed/u);
-    if (kind === "directory") assert.ok((await stat(alias)).isDirectory());
+    if ("directory" === kind) assert.ok((await stat(alias)).isDirectory());
     else assert.equal(await readlink(alias), outside);
     await rm(alias, { recursive: true });
   }
@@ -809,14 +809,14 @@ test("concurrent Git updates retain the active and retired snapshots", async () 
   await git(repo.dir, "add", "-A");
   await git(repo.dir, "commit", "-qm", "concurrent");
   const results = await Promise.all([mg(env, ["update", id]), mg(env, ["update", id])]);
-  assert.ok(results.some((result) => result.code === 0));
+  assert.ok(results.some((result) => 0 === result.code));
   for (const result of results) {
-    if (result.code !== 0) assert.match(result.stderr, /source changed during update; run margrave update again/u);
+    if (0 !== result.code) assert.match(result.stderr, /source changed during update; run margrave update again/u);
   }
   const records = catalogRecords(env.home);
   const snapshots = await names(path.join(env.home, "snapshots", id));
   assert.ok(snapshots.includes(records[0]!.snapshot!));
-  assert.ok(snapshots.length >= 2);
+  assert.ok(2 <= snapshots.length);
   assert.match(await readFile(path.join(env.home, "sources", id, "skills", "react-perf", "SKILL.md"), "utf8"), /concurrent update/u);
 });
 
@@ -1018,7 +1018,7 @@ test("source files snapshot direct sync failures close handles and stop ancestor
           { action: "close", file: failAt },
         ],
       );
-      for (const ancestor of later) assert.ok(!observed.events.some((event) => event.action === "sync" && event.file === ancestor));
+      for (const ancestor of later) assert.ok(!observed.events.some((event) => "sync" === event.action && event.file === ancestor));
     } finally {
       observed.restore();
     }
@@ -1071,7 +1071,7 @@ async function ownershipStage(home: string, name: string, row: string | null = n
   const db = new DatabaseSync(path.join(dir, ".margrave-owner.db"), { timeout: 0 });
   try {
     db.exec("CREATE TABLE owner(name TEXT NOT NULL)");
-    if (row !== null) db.prepare("INSERT INTO owner(name) VALUES (?)").run(row);
+    if (null !== row) db.prepare("INSERT INTO owner(name) VALUES (?)").run(row);
   } finally {
     db.close();
   }
@@ -1111,9 +1111,9 @@ test("source files ownership direct stage lifecycle and locks", async (t) => {
   const owners = new Map<string, DatabaseSync>();
   const writers = new Set<DatabaseSync>();
   const execSpy = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
     const file = this.location("main");
-    if (sql === "CREATE TABLE owner(name TEXT NOT NULL)" && file?.startsWith(path.join(home, "staging") + path.sep)) owners.set(file, this);
+    if ("CREATE TABLE owner(name TEXT NOT NULL)" === sql && file?.startsWith(path.join(home, "staging") + path.sep)) owners.set(file, this);
     return realExec.call(this, sql);
   });
   const originalRm = fsp.rm;
@@ -1199,17 +1199,17 @@ test("source files ownership direct initialization failures release the writer",
     const owners = new Set<DatabaseSync>();
     let created: string | undefined;
     const execSpy = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-      if (sql === "BEGIN IMMEDIATE" && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
-      if (sql === "CREATE TABLE owner(name TEXT NOT NULL)" && this.location("main") === path.join(created!, ".margrave-owner.db")) {
+      if ("BEGIN IMMEDIATE" === sql && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
+      if ("CREATE TABLE owner(name TEXT NOT NULL)" === sql && this.location("main") === path.join(created!, ".margrave-owner.db")) {
         owners.add(this);
-        if (kind === "owner") throw failure;
+        if ("owner" === kind) throw failure;
       }
       return realExec.call(this, sql);
     });
     const realMkdtemp = fsp.mkdtemp;
     const mkSpy = mock.method(fsp, "mkdtemp", (async (prefix: string, ...args: unknown[]) => {
       if (prefix === path.join(staging, "restore-")) {
-        if (kind === "mkdtemp") throw failure;
+        if ("mkdtemp" === kind) throw failure;
         created = await (realMkdtemp as (prefix: string) => Promise<string>)(prefix);
         return created;
       }
@@ -1236,7 +1236,7 @@ test("source files ownership direct initialization failures release the writer",
         assert.strictEqual(thrown, failure);
         assert.equal(capturedWriters.length, 1);
         assert.equal(capturedWriters[0]?.isOpen, false);
-        if (kind === "owner") {
+        if ("owner" === kind) {
           assert.ok(owner);
           assert.equal(owner.isOpen, false);
           assert.deepEqual(removals, [[created, { recursive: true, force: true }]]);
@@ -1261,7 +1261,7 @@ test("source files ownership direct commit cleanup selects only abandoned owners
   const home = await disposableHome(t);
   const writers = new Set<DatabaseSync>();
   const writerSpy = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
     return realExec.call(this, sql);
   });
   try {
@@ -1301,7 +1301,7 @@ test("source files ownership direct commit cleanup selects only abandoned owners
     const realPrepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare")!.value as typeof DatabaseSync.prototype.prepare;
     const prepareSpy = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
       const file = this.location("main");
-      if (sql === "SELECT name FROM owner" && file && removed.some((dir) => file === path.join(dir, ".margrave-owner.db"))) {
+      if ("SELECT name FROM owner" === sql && file && removed.some((dir) => file === path.join(dir, ".margrave-owner.db"))) {
         handles.set(path.dirname(file), this);
       }
       return realPrepare.call(this, sql);
@@ -1309,7 +1309,7 @@ test("source files ownership direct commit cleanup selects only abandoned owners
     const originalRm = fsp.rm;
     const calls: Array<{ file: string; options: unknown; locked: boolean }> = [];
     const rmSpy = mock.method(fsp, "rm", ((file: string, options: unknown) => {
-      if (removed.includes(file)) calls.push({ file, options, locked: handles.get(file)?.isTransaction === true });
+      if (removed.includes(file)) calls.push({ file, options, locked: true === handles.get(file)?.isTransaction });
       return originalRm(file, options as Parameters<typeof fsp.rm>[1]);
     }) as typeof fsp.rm);
     syncBuiltinESMExports();
@@ -1360,7 +1360,7 @@ test("source files ownership direct cleanup readdir and removal failures", async
   const home = await disposableHome(t);
   const writers = new Set<DatabaseSync>();
   const writerSpy = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
     return realExec.call(this, sql);
   });
   try {
@@ -1392,7 +1392,7 @@ test("source files ownership direct cleanup readdir and removal failures", async
     const owners = new Set<DatabaseSync>();
     const realPrepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare")!.value as typeof DatabaseSync.prototype.prepare;
     const prepareSpy = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-      if (sql === "SELECT name FROM owner" && this.location("main") === path.join(dir, ".margrave-owner.db")) owners.add(this);
+      if ("SELECT name FROM owner" === sql && this.location("main") === path.join(dir, ".margrave-owner.db")) owners.add(this);
       return realPrepare.call(this, sql);
     });
     let removeOptions: unknown;
@@ -1430,7 +1430,7 @@ test("source files ownership direct cleanup preserves unexpected errors", async 
   const home = await disposableHome(t);
   const writers = new Set<DatabaseSync>();
   const writerSpy = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === path.join(home, "writer-lock.db")) writers.add(this);
     return realExec.call(this, sql);
   });
   try {
@@ -1461,7 +1461,7 @@ test("source files ownership direct cleanup preserves unexpected errors", async 
       const realPrepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare")!
         .value as typeof DatabaseSync.prototype.prepare;
       const prepareSpy = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-        if (sql === "SELECT name FROM owner" && this.location("main") === file) {
+        if ("SELECT name FROM owner" === sql && this.location("main") === file) {
           owners.add(this);
           // This case deliberately throws a non-Error value.
           throw failure as Error;

@@ -11,11 +11,11 @@ const calls: [string, readonly string[], unknown][] = [];
 let listing = "drwx------  2 owner group 64 Nov 21 00:00 .\n";
 const replacement = Object.assign(childProcess.execFile.bind(childProcess), {
   [promisify.custom]: async (file: string, args: string[], options?: Parameters<typeof realExecFile>[2]) => {
-    if (file === "/bin/ls" && args[0] === "-lde") {
+    if ("/bin/ls" === file && "-lde" === args[0]) {
       calls.push([file, args, options]);
       return { stdout: listing, stderr: "" };
     }
-    if (file === "/bin/chmod" && args[0] === "-N") {
+    if ("/bin/chmod" === file && "-N" === args[0]) {
       calls.push([file, args, options]);
       assert.ok((await lstat(args[1]!)).isDirectory());
       return { stdout: "", stderr: "" };
@@ -92,7 +92,7 @@ test("migration backup and recovery clear staging directory ACLs on macOS", asyn
       Object.defineProperty(process, "platform", { ...platform, value });
       calls.length = 0;
       const backup = await backupMigrationStore(2, await readLegacySources());
-      if (value === "darwin") {
+      if ("darwin" === value) {
         assert.equal(calls.length, 3);
         const paths = calls.map(([file, args, options]) => {
           assert.equal(file, "/bin/chmod");
@@ -112,7 +112,7 @@ test("migration backup and recovery clear staging directory ACLs on macOS", asyn
       await writeMigrationRecord(backup);
       calls.length = 0;
       assert.deepEqual(await recoverMigrationRecord(), { backup, sources });
-      if (value === "darwin") {
+      if ("darwin" === value) {
         assert.equal(calls.length, 1);
         const [file, args, options] = calls[0]!;
         assert.equal(file, "/bin/chmod");

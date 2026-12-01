@@ -132,10 +132,10 @@ test("check reports a metadata read failure without changing the store", async (
     const { id } = await installSource(root, null, quiet);
     const before = await read(home, "sources.json");
     const rows = indexRows(home);
-    mockSourcesRead((nth) => (nth === 2 ? { error: new Error("metadata denied") } : undefined));
+    mockSourcesRead((nth) => (2 === nth ? { error: new Error("metadata denied") } : undefined));
     const checked = await checkSources(id);
     assert.equal(checked[0]?.error, "metadata denied");
-    mockSourcesRead((nth) => (nth === 2 ? { error: "metadata unavailable" } : undefined));
+    mockSourcesRead((nth) => (2 === nth ? { error: "metadata unavailable" } : undefined));
     assert.equal((await checkSources(id))[0]?.error, "metadata unavailable");
     mock.restoreAll();
     syncBuiltinESMExports();
@@ -242,10 +242,10 @@ test("reindex preserves unreadable source rows", async (t) => {
   await reindexAll({ log: (line) => logs.push(line), allowUnsafe: false });
   const after = indexRows(home);
   assert.deepEqual(
-    after.find((row) => row.name === "alpha"),
-    rows.find((row) => row.name === "alpha"),
+    after.find((row) => "alpha" === row.name),
+    rows.find((row) => "alpha" === row.name),
   );
-  assert.notEqual(after.find((row) => row.name === "beta")?.hash, rows.find((row) => row.name === "beta")?.hash);
+  assert.notEqual(after.find((row) => "beta" === row.name)?.hash, rows.find((row) => "beta" === row.name)?.hash);
   assert.match(logs.join("\n"), /cannot be read \(EACCES\)/u);
   mock.restoreAll();
   syncBuiltinESMExports();
@@ -502,7 +502,7 @@ test("source maintenance direct check and list boundaries close catalog connecti
   await assert.rejects(checkSources("missing"), { message: 'no source "missing"; run: margrave list' });
   assert.equal((await checkSources(second.id))[0]?.id, second.id);
   const receivers = prepare.mock.calls
-    .filter((call) => call.arguments[0] === "SELECT id, record FROM sources ORDER BY position")
+    .filter((call) => "SELECT id, record FROM sources ORDER BY position" === call.arguments[0])
     .map((call) => call.this);
   assert.equal(receivers.length, 6);
   assert.equal(new Set(receivers).size, 6);
@@ -657,20 +657,20 @@ test("source maintenance direct reindex preserves missing and escaped Git snapsh
       useHome(st, home);
       const rec = directGitRecord(
         home,
-        kind === "not-directory" ? "child" : kind === "missing-subpath" ? "absent" : kind === "escaped" ? "escape" : "",
+        "not-directory" === kind ? "child" : "missing-subpath" === kind ? "absent" : "escaped" === kind ? "escape" : "",
       );
       const root = path.join(home, "snapshots", rec.id, rec.snapshot!);
       await mkdir(path.dirname(root), { recursive: true });
-      if (kind === "not-directory") await writeFile(root, "file");
-      else if (kind !== "missing-root") await mkdir(root);
-      if (kind === "escaped") {
+      if ("not-directory" === kind) await writeFile(root, "file");
+      else if ("missing-root" !== kind) await mkdir(root);
+      if ("escaped" === kind) {
         const outside = path.join(home, "outside");
         await mkdir(outside);
         await fsp.symlink(outside, path.join(root, "escape"));
       }
       await seedIndex([newEntry(rec.id, "accepted")], [rec]);
       const before = await directInventory();
-      if (kind === "null") {
+      if ("null" === kind) {
         const actual = fsp.realpath;
         let injected = false;
         mock.method(fsp, "realpath", ((p: string, ...args: unknown[]) => {
@@ -689,9 +689,9 @@ test("source maintenance direct reindex preserves missing and escaped Git snapsh
       const logs: string[] = [];
       assert.deepEqual(await reindexAll({ log: (line) => logs.push(line), allowUnsafe: false }), { skills: 0, sources: 1 });
       const message =
-        kind === "escaped"
+        "escaped" === kind
           ? 'refused subpath "escape": resolves outside the clone'
-          : kind === "null"
+          : "null" === kind
             ? "null"
             : "installed Git files differ from the accepted revision. Restore a verified lock or a known-good backup";
       assert.deepEqual(logs, [`warning: ${rec.id}: ${message}; skipped`]);
@@ -757,7 +757,7 @@ test("source maintenance direct reindex rebuilds valid inventories and preserves
   assert.deepEqual(logs, []);
   assert.deepEqual(
     indexRows(home),
-    original.filter((row) => row.source !== "orphan"),
+    original.filter((row) => "orphan" !== row.source),
   );
   const rebuiltInventory = await directInventory();
   assert.deepEqual(rebuiltInventory, originalInventory.slice(0, 3));

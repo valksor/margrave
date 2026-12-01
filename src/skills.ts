@@ -25,10 +25,10 @@ export interface Context {
 /** Returns null when no sources are installed. */
 export async function loadContext(): Promise<Context | null> {
   const db = await openCatalogReadOptional();
-  if (db === null) return null;
+  if (null === db) return null;
   try {
     const sources = catalogSources(db);
-    if (sources.length === 0) {
+    if (0 === sources.length) {
       db.close();
       return null;
     }
@@ -59,8 +59,8 @@ export function resolveSkill(
   const byName = (
     db.prepare(`SELECT ${SKILL_COLUMNS} FROM skills WHERE name_lc = ? AND name = ?`).all(input.toLowerCase(), input) as IndexEntry[]
   ).filter((entry) => allowedSources === undefined || allowedSources.has(entry.source));
-  if (byName.length === 1) return resolveDirectory(db, byName[0]!, mcp);
-  if (byName.length !== 0) {
+  if (1 === byName.length) return resolveDirectory(db, byName[0]!, mcp);
+  if (0 !== byName.length) {
     const ids = byName
       .map((s) => `  ${clean(s.id)}`)
       .sort()
@@ -74,19 +74,19 @@ export function resolveSkill(
 function resolveDirectory(db: DatabaseSync, entry: IndexEntry, mcp: boolean): IndexEntry {
   const source = catalogSources(db).find((s) => s.id === entry.source);
   if (source === undefined) throw new MargraveError(`invalid snapshot path for source "${entry.source}"`);
-  if (source.kind !== "git") return entry;
+  if ("git" !== source.kind) return entry;
   const id = source.id;
   if (path.isAbsolute(entry.dir)) throw new MargraveError(`invalid snapshot path for source "${id}"`);
   const root = path.resolve(home(), "snapshots", id, source.snapshot as string);
   const dir = path.resolve(root, entry.dir);
   const rel = path.relative(root, dir);
-  if (rel === ".." || rel.startsWith(`..${path.sep}`)) throw new MargraveError(`invalid snapshot path for source "${id}"`);
+  if (".." === rel || rel.startsWith(`..${path.sep}`)) throw new MargraveError(`invalid snapshot path for source "${id}"`);
   try {
     const realRoot = path.join(realpathSync(home()), "snapshots", id, source.snapshot as string);
     if (realpathSync(root) !== realRoot || realpathSync(dir) !== path.join(realRoot, rel)) throw new Error();
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") throw new RequestError(gitDriftMessage(mcp));
+    if ("ENOENT" === code || "ENOTDIR" === code) throw new RequestError(gitDriftMessage(mcp));
     throw new MargraveError(`invalid snapshot path for source "${id}"`);
   }
   return { ...entry, dir };
@@ -123,12 +123,12 @@ type FindCandidate = FindHit & { exact: boolean; matchedTerms: MatchedTerms };
 
 function classifyCandidates(ranked: FindCandidate[], terms: string[]): FindCandidate[] {
   const uniqueDescription =
-    terms.length === 1 &&
-    !ranked.some((hit) => hit.matchedTerms.name.length > 0) &&
-    ranked.filter((hit) => hit.matchedTerms.description.length > 0).length === 1;
+    1 === terms.length &&
+    !ranked.some((hit) => 0 < hit.matchedTerms.name.length) &&
+    1 === ranked.filter((hit) => 0 < hit.matchedTerms.description.length).length;
   for (const hit of ranked)
     hit.recommended =
-      hit.exact || hasRecommendationEvidence(terms, hit.matchedTerms) || (uniqueDescription && hit.matchedTerms.description.length > 0);
+      hit.exact || hasRecommendationEvidence(terms, hit.matchedTerms) || (uniqueDescription && 0 < hit.matchedTerms.description.length);
   return ranked;
 }
 
@@ -167,7 +167,7 @@ function findCandidates(
       }
     | { rowid: number; id: null; name: null; description: null; revision: null; score: number; exact: number; col: Field; term: string };
   let rows: Row[];
-  if (terms.length === 0) {
+  if (0 === terms.length) {
     rows = db
       .prepare(
         `${FIND_EXACT_ONLY} SELECT ranked.*, NULL AS col, NULL AS term FROM (${FIND_TAIL}) ranked ORDER BY exact DESC, score DESC, id`,
@@ -184,7 +184,7 @@ function findCandidates(
   }
   const hits = new Map<number, FindHit & { exact: boolean; matchedTerms: MatchedTerms }>();
   for (const row of rows) {
-    if (row.id !== null) {
+    if (null !== row.id) {
       hits.set(row.rowid, {
         id: row.id,
         name: row.name,
@@ -230,21 +230,21 @@ const CLI_FIND_TEXT: FindText = {
 };
 
 export function formatFind(hits: readonly FindHit[], text: FindText = CLI_FIND_TEXT): string {
-  if (hits.length === 0) return text.noMatch;
+  if (0 === hits.length) return text.noMatch;
   const lines: string[] = [];
   hits.forEach((h, i) => {
-    lines.push(`${i + 1}. ${clean(h.id)}  (score ${h.score.toFixed(3)}${h.recommended === false ? ", weak match" : ""})`);
+    lines.push(`${i + 1}. ${clean(h.id)}  (score ${h.score.toFixed(3)}${false === h.recommended ? ", weak match" : ""})`);
     lines.push(`   ${clean(h.description)}`);
     lines.push(`   revision: ${h.revision}`);
-    if (h.exact === true) lines.push("   exact name or id");
+    if (true === h.exact) lines.push("   exact name or id");
     if (h.matchedTerms !== undefined) {
       const matched = h.matchedTerms;
-      const fields = FIELDS.filter((field) => matched[field].length > 0).map((field) => `${field} (${matched[field].join(", ")})`);
-      if (fields.length > 0) lines.push(`   matches in ${fields.join(", ")}`);
+      const fields = FIELDS.filter((field) => 0 < matched[field].length).map((field) => `${field} (${matched[field].join(", ")})`);
+      if (0 < fields.length) lines.push(`   matches in ${fields.join(", ")}`);
     }
   });
   const top = hits[0];
-  if (top !== undefined && top.recommended !== false) lines.push(text.loadHint(clean(top.id)));
+  if (top !== undefined && false !== top.recommended) lines.push(text.loadHint(clean(top.id)));
   return lines.join("\n");
 }
 
@@ -283,10 +283,10 @@ export async function readSelectedFileBytes(
   } catch (err) {
     if (err instanceof HostedSizeError) throw err;
     const code = (err as NodeJS.ErrnoException).code;
-    if (!(err instanceof RequestError) && code !== "ENOENT" && code !== "ENOTDIR") throw err;
+    if (!(err instanceof RequestError) && "ENOENT" !== code && "ENOTDIR" !== code) throw err;
   }
   if (bytes === undefined || bytes.length !== item.size || `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== item.digest) {
-    if (gitDrift) throw new RequestError(gitDriftMessage(gitDrift === "mcp"));
+    if (gitDrift) throw new RequestError(gitDriftMessage("mcp" === gitDrift));
     throw new RequestError("skill files changed since indexing; ask the store operator to run margrave reindex, then search again");
   }
   return bytes;
@@ -338,9 +338,9 @@ export function formatLoad(r: LoadResult, opts: { hostPaths?: boolean } = {}): s
   if (r.files.length > MAX_LISTED_FILES) shown.push(`- ... ${r.files.length - MAX_LISTED_FILES} more`);
   const header = [
     `skill: ${clean(r.id)}`,
-    `source: ${clean(r.source)}${r.spec === "" || opts.hostPaths === false ? "" : ` (${clean(r.spec)})`}`,
-    `commit: ${r.commit === null ? "none (local directory)" : clean(r.commit)}`,
-    ...(opts.hostPaths === false ? [] : [`base: ${clean(r.base)}`]),
+    `source: ${clean(r.source)}${"" === r.spec || false === opts.hostPaths ? "" : ` (${clean(r.spec)})`}`,
+    `commit: ${null === r.commit ? "none (local directory)" : clean(r.commit)}`,
+    ...(false === opts.hostPaths ? [] : [`base: ${clean(r.base)}`]),
     "frontmatter:",
     "---",
     cleanBlock(r.frontmatter),

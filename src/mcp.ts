@@ -109,7 +109,7 @@ function resolveEntry(
     return {
       entry,
       revision: revision ?? entry.revision,
-      gitDrift: ctx.sources.some((s) => s.id === entry.source && s.kind === "git") ? "mcp" : undefined,
+      gitDrift: ctx.sources.some((s) => s.id === entry.source && "git" === s.kind) ? "mcp" : undefined,
     };
   } finally {
     ctx.db.close();
@@ -126,7 +126,7 @@ function validateAllowedSources(value: unknown, invalidMessage: string): Readonl
   try {
     if (!Array.isArray(value)) throw new Error();
     for (const id of value) {
-      if (typeof id !== "string") throw new Error();
+      if ("string" !== typeof id) throw new Error();
       checkId(id);
     }
     return new Set(value);
@@ -139,7 +139,7 @@ export function createServer(variant: Variant = LOCAL, options: ServerOptions = 
   return buildServer(
     variant,
     validateAllowedSources(options.allowedSources, "allowedSources must contain valid source IDs"),
-    options.skillsSh === true,
+    true === options.skillsSh,
   );
 }
 
@@ -202,7 +202,7 @@ function registerFind(server: McpServer, variant: Variant, allowedSources: Reado
         const { hits, noSources, suggestions, clarification } = await searchSkills(
           task,
           limit,
-          explain === true,
+          true === explain,
           skillsSh,
           allowedSources,
           catalogQuery,
@@ -251,7 +251,7 @@ function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | und
       try {
         validateRevision(revision);
         const ctx = await loadContext();
-        if (ctx === null)
+        if (null === ctx)
           return variant.fail(new RequestError(revision === undefined ? variant.noSources : "skill revision changed; search again"));
         const selected = resolveEntry(ctx, id, revision, allowedSources);
         const result = await loadSkill(selected.entry, ctx.sources, selected.revision, selected.gitDrift, variant.readLimit);
@@ -269,7 +269,7 @@ function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | und
       try {
         validateRevision(revision);
         const ctx = await loadContext();
-        if (ctx === null)
+        if (null === ctx)
           return variant.fail(new RequestError(revision === undefined ? variant.noSources : "skill revision changed; search again"));
         const selected = resolveEntry(ctx, id, revision, allowedSources);
         return ok(await readSelectedFile(selected.entry, path, selected.revision, selected.gitDrift, variant.readLimit));
@@ -284,9 +284,9 @@ function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | und
 
 export async function runMcp(): Promise<void> {
   const value = process.env["MARGRAVE_ALLOWED_SOURCES"];
-  const ids = value === undefined ? undefined : value.trim() === "" ? [] : value.split(",").map((id) => id.trim());
+  const ids = value === undefined ? undefined : "" === value.trim() ? [] : value.split(",").map((id) => id.trim());
   const allowedSources = validateAllowedSources(ids, "MARGRAVE_ALLOWED_SOURCES must contain comma-separated source IDs");
   await migrateStore();
   // Keep the SDK default for older MCP clients.
-  serveStdio(() => buildServer(LOCAL, allowedSources, process.env["MARGRAVE_SKILLS_SH"] === "1"));
+  serveStdio(() => buildServer(LOCAL, allowedSources, "1" === process.env["MARGRAVE_SKILLS_SH"]));
 }

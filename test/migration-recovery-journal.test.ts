@@ -50,7 +50,7 @@ async function fixture(t: TestContext) {
 
 function header(sector = 512, page = 512, length = 512) {
   const bytes = Buffer.alloc(length);
-  if (length >= 28) {
+  if (28 <= length) {
     bytes.writeUInt32BE(sector, 20);
     bytes.writeUInt32BE(page, 24);
   }
@@ -170,7 +170,7 @@ test("migration recovery journal direct probes and closes the private SQLite cop
   let fail = false;
   try {
     mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-      if (sql === "PRAGMA user_version") {
+      if ("PRAGMA user_version" === sql) {
         assert.match(this.location() ?? "", /\.margrave-upgrade-tmp-[^/]+\/index\.db$/u);
         receivers.add(this);
         if (fail) throw new Error("scratch prepare failed");
@@ -210,8 +210,8 @@ test("migration recovery journal direct accepts either owner and rejects another
     }) as typeof fs.open);
     mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
       const stat = await nativeLstat(...args);
-      if (args[0] === f.index && typeof stat.uid === "bigint") Object.defineProperty(stat, "uid", { value: BigInt(catalogOwner) });
-      if (args[0] === f.journal && typeof stat.uid === "number") Object.defineProperty(stat, "uid", { value: journalOwner });
+      if (args[0] === f.index && "bigint" === typeof stat.uid) Object.defineProperty(stat, "uid", { value: BigInt(catalogOwner) });
+      if (args[0] === f.journal && "number" === typeof stat.uid) Object.defineProperty(stat, "uid", { value: journalOwner });
       return stat;
     }) as typeof fs.lstat);
     syncBuiltinESMExports();
@@ -237,16 +237,16 @@ test("migration recovery journal direct locks the catalog when the journal disap
     try {
       mock.method(fs, "open", (async (...args: Parameters<typeof fs.open>) => {
         if (args[0] === f.journal) {
-          if (mode === "gone") {
+          if ("gone" === mode) {
             await rm(f.journal);
             return nativeOpen(...args);
           }
-          throw Object.assign(new Error(mode), { code: mode === "denied" ? "EACCES" : "ENOENT" });
+          throw Object.assign(new Error(mode), { code: "denied" === mode ? "EACCES" : "ENOENT" });
         }
         return nativeOpen(...args);
       }) as typeof fs.open);
       syncBuiltinESMExports();
-      if (mode === "gone") {
+      if ("gone" === mode) {
         const recovered = await recoverMigrationRecord();
         assert.ok(recovered?.db?.isOpen);
         try {
@@ -279,13 +279,13 @@ test("migration recovery journal direct rejects changed identity, WAL, SHM and a
   const f = await fixture(t);
   for (const mode of ["identity", "wal", "shm", "busy"] as const) {
     await writeFile(f.journal, header());
-    if (mode === "wal" || mode === "shm") await writeFile(`${f.index}-${mode}`, "");
+    if ("wal" === mode || "shm" === mode) await writeFile(`${f.index}-${mode}`, "");
     try {
       let journalRemoved = false;
       let identityChanged = false;
       mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
         const stat = await nativeLstat(...args);
-        if (args[0] === f.index && typeof stat.ino === "bigint" && journalRemoved && !identityChanged && mode === "identity") {
+        if (args[0] === f.index && "bigint" === typeof stat.ino && journalRemoved && !identityChanged && "identity" === mode) {
           Object.defineProperty(stat, "ino", { value: stat.ino + 1n });
           identityChanged = true;
         }
@@ -300,7 +300,7 @@ test("migration recovery journal direct rejects changed identity, WAL, SHM and a
         return nativeOpen(...args);
       }) as typeof fs.open);
       mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-        if (mode === "busy" && sql === "BEGIN EXCLUSIVE") throw Object.assign(new Error("busy"), { errcode: 5 });
+        if ("busy" === mode && "BEGIN EXCLUSIVE" === sql) throw Object.assign(new Error("busy"), { errcode: 5 });
         return realExec.call(this, sql);
       });
       syncBuiltinESMExports();
@@ -308,15 +308,15 @@ test("migration recovery journal direct rejects changed identity, WAL, SHM and a
         recoverMigrationRecord().then((result) => {
           if (result?.db?.isOpen) result.db.close();
         }),
-        mode === "busy"
+        "busy" === mode
           ? { name: "Error", message: "another Margrave writer holds the legacy catalog lock. Try the command again" }
           : f.journalError,
       );
-      if (mode === "identity") assert.equal(identityChanged, true);
+      if ("identity" === mode) assert.equal(identityChanged, true);
     } finally {
       restoreMocks();
     }
-    if (mode === "wal" || mode === "shm") await rm(`${f.index}-${mode}`);
+    if ("wal" === mode || "shm" === mode) await rm(`${f.index}-${mode}`);
     await f.preserved();
   }
 });
@@ -345,13 +345,13 @@ test("migration recovery journal direct checks post-copy changes", async (t) => 
           assert.match(path.basename(scratch), /^\.margrave-upgrade-tmp-/u);
           assert.equal(destination, path.join(scratch, source === f.index ? "index.db" : "index.db-journal"));
           await nativeCopyFile(...args);
-          if (source === f.index && mode === "scratch") await writeFile(destination, changed);
+          if (source === f.index && "scratch" === mode) await writeFile(destination, changed);
           if (source === f.journal) {
             copied = true;
-            if (mode === "live" || mode === "gone-live") await writeFile(f.index, changed);
-            if (mode === "gone" || mode === "gone-live" || mode === "non-file") await rm(f.journal);
-            if (mode === "non-file") await mkdir(f.journal);
-            if (mode === "journal") await writeFile(f.journal, Buffer.concat([bytes, Buffer.from([1])]));
+            if ("live" === mode || "gone-live" === mode) await writeFile(f.index, changed);
+            if ("gone" === mode || "gone-live" === mode || "non-file" === mode) await rm(f.journal);
+            if ("non-file" === mode) await mkdir(f.journal);
+            if ("journal" === mode) await writeFile(f.journal, Buffer.concat([bytes, Buffer.from([1])]));
           }
           return;
         }
@@ -360,23 +360,23 @@ test("migration recovery journal direct checks post-copy changes", async (t) => 
       mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
         if (copied && args[0] === f.journal) remaining = true;
         const stat = await nativeLstat(...args);
-        if (copied && args[0] === f.index && typeof stat.ino === "bigint") {
+        if (copied && args[0] === f.index && "bigint" === typeof stat.ino) {
           current = true;
-          if (mode === "device") Object.defineProperty(stat, "dev", { value: BigInt(stat.dev) + 1n });
-          if (mode === "inode") Object.defineProperty(stat, "ino", { value: stat.ino + 1n });
+          if ("device" === mode) Object.defineProperty(stat, "dev", { value: BigInt(stat.dev) + 1n });
+          if ("inode" === mode) Object.defineProperty(stat, "ino", { value: stat.ino + 1n });
         }
-        if (copied && args[0] === f.journal && mode === "owner" && typeof stat.uid === "number")
+        if (copied && args[0] === f.journal && "owner" === mode && "number" === typeof stat.uid)
           Object.defineProperty(stat, "uid", { value: stat.uid + 10000 });
         return stat;
       }) as typeof fs.lstat);
       syncBuiltinESMExports();
-      if (mode === "gone") {
+      if ("gone" === mode) {
         assert.deepEqual(await recoverMigrationRecord(), { backup: f.backup, sources: f.sources });
       } else await assert.rejects(recoverMigrationRecord(), f.journalError, mode);
       assert.equal(copied, true, mode);
-      assert.equal(current, mode !== "scratch", mode);
-      assert.equal(remaining, mode !== "scratch", mode);
-      if (mode === "live" || mode === "non-file") assert.equal(journalStreams, 0, mode);
+      assert.equal(current, "scratch" !== mode, mode);
+      assert.equal(remaining, "scratch" !== mode, mode);
+      if ("live" === mode || "non-file" === mode) assert.equal(journalStreams, 0, mode);
     } finally {
       restoreMocks();
       await writeFile(f.index, f.indexBytes);
@@ -415,7 +415,7 @@ test("migration recovery journal direct rejects a dirty catalog when a copied ho
       return nativeCopyFile(...args);
     }) as typeof fs.copyFile);
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-      if (sql === "BEGIN EXCLUSIVE" && this.location() === f.index) {
+      if ("BEGIN EXCLUSIVE" === sql && this.location() === f.index) {
         lockAttempts++;
         locks.add(this);
       }
@@ -508,7 +508,7 @@ test("migration recovery journal direct checks late disappearance failures", asy
     const locks = new Set<DatabaseSync>();
     try {
       mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-        if (sql === "BEGIN EXCLUSIVE" && this.location() === f.index) {
+        if ("BEGIN EXCLUSIVE" === sql && this.location() === f.index) {
           lockAttempts++;
           locks.add(this);
         }
@@ -518,24 +518,24 @@ test("migration recovery journal direct checks late disappearance failures", asy
         if (args[0] === f.journal) {
           opened = true;
           await rm(f.journal);
-          if (mode === "checksum") await writeFile(f.index, Buffer.concat([f.indexBytes, Buffer.from([1])]));
-          if (mode === "denied") throw Object.assign(new Error("denied"), { code: "EACCES" });
+          if ("checksum" === mode) await writeFile(f.index, Buffer.concat([f.indexBytes, Buffer.from([1])]));
+          if ("denied" === mode) throw Object.assign(new Error("denied"), { code: "EACCES" });
         }
         return nativeOpen(...args);
       }) as typeof fs.open);
       mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
         const stat = await nativeLstat(...args);
-        if (opened && args[0] === f.index && typeof stat.dev === "bigint") {
+        if (opened && args[0] === f.index && "bigint" === typeof stat.dev) {
           current = true;
-          if (mode === "device") Object.defineProperty(stat, "dev", { value: stat.dev + 1n });
+          if ("device" === mode) Object.defineProperty(stat, "dev", { value: stat.dev + 1n });
         }
         return stat;
       }) as typeof fs.lstat);
       syncBuiltinESMExports();
-      await assert.rejects(recoverMigrationRecord(), mode === "denied" ? f.invalid : f.journalError);
+      await assert.rejects(recoverMigrationRecord(), "denied" === mode ? f.invalid : f.journalError);
       assert.equal(opened, true);
-      assert.equal(current, mode !== "denied");
-      if (mode === "checksum") assert.equal(lockAttempts, 0);
+      assert.equal(current, "denied" !== mode);
+      if ("checksum" === mode) assert.equal(lockAttempts, 0);
     } finally {
       restoreMocks();
       for (const lock of locks) if (lock.isOpen) realClose.call(lock);
@@ -577,18 +577,18 @@ test("migration recovery journal direct closes the recovered lock when scratch c
   try {
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
       const result = realExec.call(this, sql);
-      if (sql === "BEGIN EXCLUSIVE" && this.location() === f.index) lock.db = this;
+      if ("BEGIN EXCLUSIVE" === sql && this.location() === f.index) lock.db = this;
       return result;
     });
     mock.method(fs, "rm", (async (...args: Parameters<typeof fs.rm>) => {
       if (
         lock.db !== undefined &&
-        typeof args[0] === "string" &&
+        "string" === typeof args[0] &&
         path.dirname(args[0]) === f.parent &&
         path.basename(args[0]).startsWith(".margrave-upgrade-tmp-")
       ) {
         removals.push(args);
-        if (removals.length === 1) {
+        if (1 === removals.length) {
           scratch = args[0];
           assert.ok((await readdir(f.parent)).includes(path.basename(scratch)));
           throw new Error("scratch cleanup failed");

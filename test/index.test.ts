@@ -331,7 +331,7 @@ test("an exact name or id match ranks first, even against a skill with strong hi
   assert.equal((await ranked(entries, "production deploy"))[0]?.id, "s/deploy-guide");
   const exact = await ranked(entries, "production");
   assert.equal(exact[0]?.id, "s/production");
-  assert.ok((exact[0]?.score ?? 0) >= 10, "the shown score carries the +10 bonus");
+  assert.ok(10 <= (exact[0]?.score ?? 0), "the shown score carries the +10 bonus");
   // The id match is case-insensitive, and an exact match that no token matches still shows up.
   assert.equal((await ranked(entries, "S/PRODUCTION"))[0]?.id, "s/production");
   assert.deepEqual(await ranked(entries, "  PRODUCTION  "), exact);
@@ -400,8 +400,8 @@ test("a recommendation below a higher-scoring weak match survives the limit", as
   const db = await openIndexRead();
   try {
     const hits = findSkillsWithCount(db, "rare common extra", 25, true).hits;
-    const weak = hits.find((hit) => hit.id === "s/rare");
-    const recommended = hits.find((hit) => hit.id === "s/target");
+    const weak = hits.find((hit) => "s/rare" === hit.id);
+    const recommended = hits.find((hit) => "s/target" === hit.id);
     assert.equal(weak?.recommended, false);
     assert.equal(recommended?.recommended, true);
     assert.ok((weak?.score ?? 0) > (recommended?.score ?? 0));
@@ -438,7 +438,7 @@ test("a 10,000-term task uses at most 32 terms and returns fast", async (t) => {
     const hits = findSkillsWithCount(db, task, undefined, true).hits;
     const ms = performance.now() - started;
     assert.deepEqual(ids(hits), ["s/first"], "terms after the 32nd are dropped");
-    assert.ok(ms < 1000, `took ${ms} ms`);
+    assert.ok(1000 > ms, `took ${ms} ms`);
   } finally {
     db.close();
   }

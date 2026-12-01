@@ -46,7 +46,7 @@ export function readStamp(file) {
   try {
     return readFileSync(file, "utf8").trim();
   } catch (error) {
-    if (error.code === "ENOENT") return undefined;
+    if ("ENOENT" === error.code) return undefined;
     throw error;
   }
 }
@@ -55,10 +55,10 @@ export function readStamp(file) {
 // so a parseable but malformed report is treated as unusable and never read by Stryker.
 // Stryker's writer always emits testFiles (the command runner writes a "" entry), so requiring it
 // fails safe: a report that lacks it forces a full run instead of reaching Stryker's differ.
-const isObject = (value) => typeof value === "object" && value !== null;
+const isObject = (value) => "object" === typeof value && null !== value;
 const hasLocation = (item) => isObject(item) && isObject(item.location) && isObject(item.location.start) && isObject(item.location.end);
 const hasTestLocation = (test) =>
-  test.location === undefined || test.location === null || (isObject(test.location) && isObject(test.location.start));
+  test.location === undefined || null === test.location || (isObject(test.location) && isObject(test.location.start));
 const hasEntries = (section, check) => isObject(section) && Object.values(section).every((entry) => isObject(entry) && check(entry));
 
 export function isUsableReport(file) {
@@ -66,14 +66,14 @@ export function isUsableReport(file) {
   try {
     report = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
-    if (error.code === "ENOENT" || error instanceof SyntaxError) return false;
+    if ("ENOENT" === error.code || error instanceof SyntaxError) return false;
     throw error;
   }
   return (
     isObject(report) &&
     hasEntries(
       report.files,
-      (entry) => typeof entry.source === "string" && Array.isArray(entry.mutants) && entry.mutants.every(hasLocation),
+      (entry) => "string" === typeof entry.source && Array.isArray(entry.mutants) && entry.mutants.every(hasLocation),
     ) &&
     hasEntries(
       report.testFiles,
@@ -85,11 +85,11 @@ export function isUsableReport(file) {
 function inputFiles(root) {
   const configs = CONFIG_FILES.filter((file) => existsSync(join(root, file)));
   const tests = readdirSync(join(root, "test"), { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.name !== ".DS_Store")
+    .filter((entry) => ".DS_Store" !== entry.name)
     .filter(
       (entry) =>
         entry.isFile() ||
-        (entry.isSymbolicLink() && statSync(join(entry.parentPath, entry.name), { throwIfNoEntry: false })?.isFile() === true),
+        (entry.isSymbolicLink() && true === statSync(join(entry.parentPath, entry.name), { throwIfNoEntry: false })?.isFile()),
     )
     .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"));
   return [...INPUT_FILES, ...configs, ...tests].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

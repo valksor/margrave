@@ -119,7 +119,7 @@ test("catalog legacy direct checks delete mode and sidecars", async (t) => {
   assert.ok(descriptor?.value);
   const mock = t.mock.method(db, "prepare", (sql: string) => {
     const prepare = descriptor.value as typeof DatabaseSync.prototype.prepare;
-    if (sql === "PRAGMA journal_mode") return prepare.call(db, "SELECT 'wal' AS journal_mode");
+    if ("PRAGMA journal_mode" === sql) return prepare.call(db, "SELECT 'wal' AS journal_mode");
     return prepare.call(db, sql);
   });
   await assert.rejects(checkLegacyJournalMode(db), { message: unfinishedWriteMessage(file) });
@@ -135,7 +135,7 @@ test("catalog legacy direct locks a read-only reader and returns a writer transa
   const readers = new Set<DatabaseSync>();
   const begin = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
     const exec = descriptor.value as typeof DatabaseSync.prototype.exec;
-    if (sql === "BEGIN" && this.location("main") === file) {
+    if ("BEGIN" === sql && this.location("main") === file) {
       readers.add(this);
       assert.throws(() => exec.call(this, "CREATE TABLE direct_write_test(n INTEGER)"));
     }
@@ -242,8 +242,8 @@ test("catalog legacy direct lock closes handles on injected failures", async (t)
   let failure = new Error("injected lock failure");
   const mock = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
     if (this.location("main") === file) {
-      if (sql === "BEGIN") readers.add(this);
-      if (sql === "BEGIN IMMEDIATE") writers.add(this);
+      if ("BEGIN" === sql) readers.add(this);
+      if ("BEGIN IMMEDIATE" === sql) writers.add(this);
       if (sql === target) throw failure;
     }
     return (descriptor.value as typeof DatabaseSync.prototype.exec).call(this, sql);
@@ -292,9 +292,9 @@ test("catalog legacy direct retries busy before deadline and stops at deadline",
   let attempts = 0;
   let failCount = 1;
   const mock = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === file) {
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === file) {
       attempts++;
-      if (attempts > 3) throw new Error("unexpected repeated attempt");
+      if (3 < attempts) throw new Error("unexpected repeated attempt");
       if (attempts <= failCount) throw Object.assign(new Error("busy"), { errcode: 5 });
     }
     return (descriptor.value as typeof DatabaseSync.prototype.exec).call(this, sql);
@@ -309,13 +309,13 @@ test("catalog legacy direct retries busy before deadline and stops at deadline",
     attempts = 0;
     failCount = 3;
     let calls = 0;
-    clock.mock.mockImplementation(() => (calls++ === 0 ? now : now + WRITE_TIMEOUT_MS));
+    clock.mock.mockImplementation(() => (0 === calls++ ? now : now + WRITE_TIMEOUT_MS));
     await assert.rejects(lockLegacyCatalog(), { message: "another Margrave writer holds the legacy catalog lock. Try the command again" });
     assert.equal(attempts, 1);
     attempts = 0;
     failCount = 1;
     calls = 0;
-    clock.mock.mockImplementation(() => (calls++ === 0 ? now : now + WRITE_TIMEOUT_MS - 1));
+    clock.mock.mockImplementation(() => (0 === calls++ ? now : now + WRITE_TIMEOUT_MS - 1));
     const beforeDeadline = await lockLegacyCatalog();
     assert.equal(attempts, 2);
     assert.equal(beforeDeadline.db.isTransaction, true);
@@ -336,10 +336,10 @@ test("catalog legacy direct copy rejects changed metadata and cleans up", async 
   for (const field of ["type", "uid", "gid", "mode"] as const) {
     const mock = t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
       const stat = await (descriptor.value as typeof fs.lstat)(...args);
-      if (typeof args[0] !== "string" || !args[0].startsWith(path.join(home, ".catalog-")) || !args[0].endsWith(".tmp")) return stat;
+      if ("string" !== typeof args[0] || !args[0].startsWith(path.join(home, ".catalog-")) || !args[0].endsWith(".tmp")) return stat;
       return new Proxy(stat, {
         get(target, key, receiver) {
-          if (field === "type" && key === "isFile") return () => false;
+          if ("type" === field && "isFile" === key) return () => false;
           if (key === field) return Number(Reflect.get(target, key, receiver)) + 1;
           return Reflect.get(target, key, receiver);
         },
@@ -377,11 +377,11 @@ test("catalog legacy direct validates journals before and after the writer lock"
   assert.ok(execDescriptor?.value);
   let writerAttempts = 0;
   const earlyExec = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === file) writerAttempts++;
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === file) writerAttempts++;
     return (execDescriptor.value as typeof DatabaseSync.prototype.exec).call(this, sql);
   });
   const stat = t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
-    if (args[0] === journal && journalStats++ === 0) return (statDescriptor.value as typeof fs.lstat)(home, args[1]);
+    if (args[0] === journal && 0 === journalStats++) return (statDescriptor.value as typeof fs.lstat)(home, args[1]);
     return (statDescriptor.value as typeof fs.lstat)(...args);
   });
   syncBuiltinESMExports();
@@ -398,8 +398,8 @@ test("catalog legacy direct validates journals before and after the writer lock"
   let late: "file" | "directory" = "file";
   const begin = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
     const result = (descriptor.value as typeof DatabaseSync.prototype.exec).call(this, sql);
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === file) {
-      if (late === "directory") mkdirSync(journal);
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === file) {
+      if ("directory" === late) mkdirSync(journal);
       else writeFileSync(journal, content);
     }
     return result;
@@ -449,7 +449,7 @@ test("catalog legacy direct closes the copy when SQLite setup fails", async (t) 
   const copies = new Set<DatabaseSync>();
   const close = t.mock.method(DatabaseSync.prototype, "close");
   const mock = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "PRAGMA journal_mode = DELETE" && this.location("main")?.startsWith(path.join(home, ".catalog-"))) {
+    if ("PRAGMA journal_mode = DELETE" === sql && this.location("main")?.startsWith(path.join(home, ".catalog-"))) {
       copies.add(this);
       throw failure;
     }
@@ -510,7 +510,7 @@ test("catalog legacy direct refuses a sidecar appearing after the writer begins"
   assert.ok(descriptor?.value);
   const exec = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
     const result = (descriptor.value as typeof DatabaseSync.prototype.exec).call(this, sql);
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === file) writeFileSync(`${file}-shm`, "late sidecar");
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === file) writeFileSync(`${file}-shm`, "late sidecar");
     return result;
   });
   try {
@@ -544,7 +544,7 @@ test("catalog legacy direct validates journal owners with and without getuid", a
   assert.ok(statDescriptor?.value);
   const exec = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
     const result = (execDescriptor.value as typeof DatabaseSync.prototype.exec).call(this, sql);
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === file) writeFileSync(journal, content);
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === file) writeFileSync(journal, content);
     return result;
   });
   const stat = t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
@@ -552,7 +552,7 @@ test("catalog legacy direct validates journal owners with and without getuid", a
     if (args[0] !== file && args[0] !== journal) return result;
     return new Proxy(result, {
       get(target, key, receiver) {
-        if (key === "uid") return args[0] === file ? catalogUid : journalUid;
+        if ("uid" === key) return args[0] === file ? catalogUid : journalUid;
         return Reflect.get(target, key, receiver);
       },
     });
@@ -605,7 +605,7 @@ test("catalog legacy direct copy preserves failure when source or cleanup files 
     if (args[0] === file && removeSource) {
       removeSource = false;
       await rename(file, saved);
-    } else if (typeof args[0] === "string" && args[0].startsWith(path.join(home, ".catalog-")) && args[0].endsWith(".tmp")) {
+    } else if ("string" === typeof args[0] && args[0].startsWith(path.join(home, ".catalog-")) && args[0].endsWith(".tmp")) {
       await rm(args[0]);
       await rm(`${args[0]}.owner`);
       throw failure;
@@ -730,14 +730,14 @@ process.disconnect();\n`;
     const writer = spawn(process.execPath, ["--input-type=module", "-e", writerScript], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
     const writerExit = once(writer, "close");
     t.after(async () => {
-      if (writer.exitCode === null && writer.signalCode === null) writer.kill();
+      if (null === writer.exitCode && null === writer.signalCode) writer.kill();
       await writerExit;
     });
     assert.equal(
       await Promise.race([once(writer, "message").then(([message]) => message), writerExit.then(() => "writer exited")]),
       "ready",
     );
-    if (mode === "active") {
+    if ("active" === mode) {
       const preload = path.join(parent, "barrier.mjs");
       await writeFile(
         preload,
@@ -755,7 +755,7 @@ DatabaseSync.prototype.exec = function(sql) { try { return exec.call(this, sql);
       });
       const exit = once(migration, "close");
       t.after(async () => {
-        if (migration.exitCode === null && migration.signalCode === null) migration.kill();
+        if (null === migration.exitCode && null === migration.signalCode) migration.kill();
         await exit;
       });
       assert.equal(
@@ -815,7 +815,7 @@ syncBuiltinESMExports();\n`,
   });
   const exited = once(migration, "close");
   t.after(async () => {
-    if (migration.exitCode === null && migration.signalCode === null) migration.kill();
+    if (null === migration.exitCode && null === migration.signalCode) migration.kill();
     await exited;
   });
   assert.equal(
@@ -853,7 +853,7 @@ await new Promise(resolve => process.once("message", resolve)); db.exec("COMMIT"
   const reader = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
   const readerExit = once(reader, "close");
   t.after(async () => {
-    if (reader.exitCode === null && reader.signalCode === null) reader.kill();
+    if (null === reader.exitCode && null === reader.signalCode) reader.kill();
     await readerExit;
   });
   assert.equal(await Promise.race([once(reader, "message").then(([message]) => message), readerExit.then(() => "reader exited")]), "ready");
@@ -874,7 +874,7 @@ DatabaseSync.prototype.exec = function(sql) { if (sql === "PRAGMA user_version =
   });
   const exited = once(migration, "close");
   t.after(async () => {
-    if (migration.exitCode === null && migration.signalCode === null) migration.kill();
+    if (null === migration.exitCode && null === migration.signalCode) migration.kill();
     await exited;
   });
   assert.deepEqual(await Promise.race([once(migration, "message").then(([message]) => message), exited.then(() => `exited: ${stderr}`)]), {
@@ -916,7 +916,7 @@ test("legacy migration refuses WAL sidecars and non-file journals", async () => 
     const home = path.join(parent, "store");
     await copyLegacyStoreFixture(home);
     const before = await readFile(path.join(home, "index.db"));
-    if (sidecar === "index.db-journal") await mkdir(path.join(home, sidecar));
+    if ("index.db-journal" === sidecar) await mkdir(path.join(home, sidecar));
     else await writeFile(path.join(home, sidecar), "unrelated");
     const result = await runCli(["migrate"], { home });
     assert.equal(result.code, 1, sidecar);
@@ -950,14 +950,14 @@ syncBuiltinESMExports();\n`,
     );
     const failed = await runCli(["migrate"], { home, nodeArgs: ["--import", preload] });
     assert.equal(failed.code, 1, failure);
-    assert.match(failed.stderr, failure === "probe" ? /probe denied/u : failure === "open" ? /cannot open/u : /unfinished v0\.2\.1 write/u);
-    if (failure === "open") {
+    assert.match(failed.stderr, "probe" === failure ? /probe denied/u : "open" === failure ? /cannot open/u : /unfinished v0\.2\.1 write/u);
+    if ("open" === failure) {
       await rm(index, { recursive: true });
       await rename(`${index}.saved`, index);
     }
     assert.deepEqual(await readFile(index), before);
     assert.deepEqual(await readFile(path.join(home, "sources.json")), source);
-    if (failure === "journal-directory") await rm(`${index}-journal`, { recursive: true });
+    if ("journal-directory" === failure) await rm(`${index}-journal`, { recursive: true });
     assert.equal((await runCli(["migrate"], { home })).code, 0);
   }
 });

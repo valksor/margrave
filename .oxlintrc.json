@@ -6,6 +6,7 @@
     "suspicious": "error"
   },
   "rules": {
+    "yoda": ["error", "always"],
     "typescript/no-unsafe-type-assertion": "off",
     "typescript/consistent-return": "off",
     "typescript/no-floating-promises": [

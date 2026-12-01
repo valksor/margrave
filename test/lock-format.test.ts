@@ -13,7 +13,7 @@ test("lock validation rejects malformed source and skill fields", () => {
   assert.doesNotThrow(() => checkLockUrl("https://["));
   const parsed = parseSpec("owner/repo");
   assert.equal(parsed.kind, "git");
-  if (parsed.kind !== "git") throw new Error("expected Git source");
+  if ("git" !== parsed.kind) throw new Error("expected Git source");
   const skill = { id: `${parsed.id}/skill`, revision: `sha256:${"b".repeat(64)}` };
   const source = {
     spec: "owner/repo",
@@ -62,7 +62,7 @@ test("lock parsing orders sources and skills lexically", () => {
   const makeSource = (spec: string) => {
     const parsed = parseSpec(spec);
     assert.equal(parsed.kind, "git");
-    if (parsed.kind !== "git") throw new Error("expected Git source");
+    if ("git" !== parsed.kind) throw new Error("expected Git source");
     return {
       spec,
       id: parsed.id,
@@ -91,7 +91,7 @@ test("lock identity validation supports Git specs and rejects malformed records"
   for (const spec of ["owner/repo", "owner/repo/skills/react", "https://example.com/a/repo.git", "file:///tmp/repo"]) {
     const parsed = parseSpec(spec);
     assert.equal(parsed.kind, "git");
-    if (parsed.kind !== "git") continue;
+    if ("git" !== parsed.kind) continue;
     const source = {
       spec,
       id: parsed.id,
@@ -117,7 +117,7 @@ test("lock identity validation supports Git specs and rejects malformed records"
 
 test("lock validation checks digests, commits, and full reference syntax", () => {
   const parsed = parseSpec("owner/repo");
-  if (parsed.kind !== "git") throw new Error("expected Git source");
+  if ("git" !== parsed.kind) throw new Error("expected Git source");
   const skill = { id: `${parsed.id}/skill`, revision: `sha256:${"b".repeat(64)}` };
   const source = {
     spec: "owner/repo",
@@ -180,7 +180,7 @@ test("lock validation checks raw and normalized URL credentials before identity"
 
 test("lock parsing preserves version shapes and selected inventories", () => {
   const parsed = parseSpec("owner/repo");
-  if (parsed.kind !== "git") throw new Error("expected Git source");
+  if ("git" !== parsed.kind) throw new Error("expected Git source");
   const skill = (name: string) => ({ id: `${parsed.id}/${name}`, revision: `sha256:${"b".repeat(64)}` });
   const source = {
     spec: "owner/repo",
@@ -221,7 +221,7 @@ test("lock parsing preserves version shapes and selected inventories", () => {
 
 test("lock identity compares parsed ID, URL, subpath, and kind", () => {
   const parsed = parseSpec("owner/repo/nested");
-  if (parsed.kind !== "git") throw new Error("expected Git source");
+  if ("git" !== parsed.kind) throw new Error("expected Git source");
   const source = {
     spec: "owner/repo/nested",
     id: parsed.id,

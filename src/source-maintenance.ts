@@ -28,13 +28,13 @@ interface CheckResult {
 
 export async function checkSources(arg: string | null): Promise<CheckResult[]> {
   const db = await openCatalogReadOptional();
-  if (db === null) {
-    if (arg !== null) throw new MargraveError(`no source "${arg}"; run: margrave list`);
+  if (null === db) {
+    if (null !== arg) throw new MargraveError(`no source "${arg}"; run: margrave list`);
     return [];
   }
   try {
     const sources = catalogSources(db);
-    const targets = arg === null ? sources : [findSource(sources, arg)];
+    const targets = null === arg ? sources : [findSource(sources, arg)];
     const results: CheckResult[] = [];
     for (const rec of targets) {
       const result: CheckResult = {
@@ -51,7 +51,7 @@ export async function checkSources(arg: string | null): Promise<CheckResult[]> {
         const before = skillHashes(db, rec.id);
         const entries = await scanInstalledSource(rec, { log: () => {} });
         Object.assign(result, diffEntries(before, entries));
-        if (rec.kind === "git") {
+        if ("git" === rec.kind) {
           const remote = await trackingRef(rec);
           result.newCommit = remote;
           result.updateAvailable = remote !== rec.commit;
@@ -103,9 +103,9 @@ async function scanInstalledSources(sources: readonly SourceRecord[], ctx: Ctx):
     } catch (err) {
       failed.add(rec.id);
       const code = (err as NodeJS.ErrnoException)?.code;
-      const missing = code === "ENOENT" || code === "ENOTDIR" || (err instanceof MargraveError && err.message.startsWith("subpath "));
+      const missing = "ENOENT" === code || "ENOTDIR" === code || (err instanceof MargraveError && err.message.startsWith("subpath "));
       const message =
-        rec.kind === "git" && missing
+        "git" === rec.kind && missing
           ? "installed Git files differ from the accepted revision. Restore a verified lock or a known-good backup"
           : esc(err instanceof Error ? err.message : String(err));
       ctx.log(`warning: ${rec.id}: ${message}; skipped`);
@@ -116,7 +116,7 @@ async function scanInstalledSources(sources: readonly SourceRecord[], ctx: Ctx):
 
 function verifyReindex(sources: readonly SourceRecord[], scan: ReindexScan, db: DatabaseSync, ctx: Ctx): void {
   for (const rec of sources) {
-    if (rec.kind !== "git" || scan.failed.has(rec.id)) continue;
+    if ("git" !== rec.kind || scan.failed.has(rec.id)) continue;
     const indexed = db.prepare("SELECT id, hash AS revision, dir, manifest FROM skills WHERE source = ? ORDER BY id").all(rec.id);
     const observed = scan.entries
       .filter((entry) => entry.source === rec.id)
@@ -141,7 +141,7 @@ function applyReindex(
     throw new MargraveError("sources changed during reindex; run: margrave reindex");
   }
   verifyReindex(sources, scan, db, ctx);
-  if (scan.failed.size === 0) deleteAllSkills(db);
+  if (0 === scan.failed.size) deleteAllSkills(db);
   else for (const rec of sources) if (!scan.failed.has(rec.id)) deleteSourceSkills(db, rec.id);
   insertSkills(
     db,
@@ -168,7 +168,7 @@ export async function listSources(
   withSkills: boolean,
 ): Promise<{ sources: (SourceRecord & { skillCount: number })[]; skills: ListedSkill[] }> {
   const db = await openCatalogReadOptional();
-  if (db === null) return { sources: [], skills: [] };
+  if (null === db) return { sources: [], skills: [] };
   try {
     const sources = catalogSources(db);
     const counts = new Map<string, number>();

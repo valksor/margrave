@@ -215,9 +215,9 @@ test("migration recovery record direct extracts verified members and closes nati
     return handle;
   }) as typeof fs.open);
   mock.method(childProcess, "spawn", ((...args: Parameters<typeof childProcess.spawn>) => {
-    if (args[0] === "/usr/bin/tar") calls.push(args);
+    if ("/usr/bin/tar" === args[0]) calls.push(args);
     const spawned = originalSpawn(...args);
-    if (args[0] === "/usr/bin/tar") child = spawned;
+    if ("/usr/bin/tar" === args[0]) child = spawned;
     return spawned;
   }) as typeof childProcess.spawn);
   const previous = process.env["TAR_OPTIONS"];
@@ -235,7 +235,7 @@ test("migration recovery record direct extracts verified members and closes nati
     if (previousInherited === undefined) delete process.env["MARGRAVE_TEST_INHERITED"];
     else process.env["MARGRAVE_TEST_INHERITED"] = previousInherited;
     restoreMocks();
-    for (const handle of handles) if (handle.fd !== -1) await handle.close();
+    for (const handle of handles) if (-1 !== handle.fd) await handle.close();
   }
   assert.ok(scratch);
   assert.deepEqual(removed, [[scratch, { recursive: true, force: true }]]);
@@ -266,7 +266,7 @@ test("migration recovery extracts the verified copy after the backup archive is 
   const originalSpawn = childProcess.spawn;
   let replaced = false;
   mock.method(childProcess, "spawn", ((...args: Parameters<typeof childProcess.spawn>) => {
-    if (args[0] === "/usr/bin/tar" && !replaced) {
+    if ("/usr/bin/tar" === args[0] && !replaced) {
       writeFileSync(path.join(f.backup, "store.tar"), "replacement");
       replaced = true;
     }
@@ -283,7 +283,7 @@ test("migration recovery extracts the verified copy after the backup archive is 
   }
 });
 
-test("migration recovery record direct handles scratch ACL by platform", { skip: process.platform !== "darwin" }, async (t) => {
+test("migration recovery record direct handles scratch ACL by platform", { skip: "darwin" !== process.platform }, async (t) => {
   const f = await fixture(t);
   const originalMkdtemp = fs.mkdtemp;
   const originalOpen = fs.open;
@@ -312,11 +312,11 @@ test("migration recovery record direct handles scratch ACL by platform", { skip:
     }) as typeof fs.open);
     syncBuiltinESMExports();
     try {
-      if (system === "linux") Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+      if ("linux" === system) Object.defineProperty(process, "platform", { ...platform, value: "linux" });
       assert.deepEqual(await recoverMigrationRecord(), { backup: f.backup, sources: f.sources });
       assert.ok(scratch?.startsWith(prefix));
       assert.notEqual(observed, undefined);
-      if (system === "darwin") assert.equal(observed, false);
+      if ("darwin" === system) assert.equal(observed, false);
       else assert.equal(observed, true);
     } finally {
       Object.defineProperty(process, "platform", platform);
@@ -403,7 +403,7 @@ test("migration recovery record direct rejects changed extracted member bytes", 
       return handle;
     }) as typeof fs.open);
     mock.method(childProcess, "spawn", ((...args: Parameters<typeof childProcess.spawn>) => {
-      if (args[0] === "/usr/bin/tar") calls.push(args);
+      if ("/usr/bin/tar" === args[0]) calls.push(args);
       return originalSpawn(...args);
     }) as typeof childProcess.spawn);
     syncBuiltinESMExports();
@@ -415,8 +415,8 @@ test("migration recovery record direct rejects changed extracted member bytes", 
     assert.deepEqual(
       opened.map(({ file, closes, changed }) => [path.basename(file), closes, changed]),
       [
-        ["original.db", 1, target === "original.db"],
-        ["sources.json", 1, target === "sources.json"],
+        ["original.db", 1, "original.db" === target],
+        ["sources.json", 1, "sources.json" === target],
       ],
     );
     assert.equal(calls.length, 2);
@@ -467,7 +467,7 @@ test("migration recovery record direct normalizes extraction failure and closes 
       return handle;
     }) as typeof fs.open);
     mock.method(childProcess, "spawn", ((...args: Parameters<typeof childProcess.spawn>) => {
-      if (args[0] !== "/usr/bin/tar") return originalSpawn(...args);
+      if ("/usr/bin/tar" !== args[0]) return originalSpawn(...args);
       calls++;
       assert.ok(scratch);
       assert.deepEqual(args[1], ["-xOf", path.join(scratch, "store.tar"), "./index.db"]);
@@ -477,8 +477,8 @@ test("migration recovery record direct normalizes extraction failure and closes 
       process.nextTick(() => {
         stderr.end("ordinary tar diagnostic");
         emitted = failure;
-        if (failure === "error") spawned.emit("error", new Error("injected"));
-        else if (failure === "exit") spawned.emit("close", 1);
+        if ("error" === failure) spawned.emit("error", new Error("injected"));
+        else if ("exit" === failure) spawned.emit("close", 1);
         else spawned.emit("close", null, "SIGTERM");
       });
       return spawned as unknown as ReturnType<typeof childProcess.spawn>;
@@ -493,7 +493,7 @@ test("migration recovery record direct normalizes extraction failure and closes 
     } finally {
       stderr.end();
       restoreMocks();
-      for (const handle of handles) if (handle.fd !== -1) await handle.close();
+      for (const handle of handles) if (-1 !== handle.fd) await handle.close();
     }
     assert.ok(scratch);
     assert.deepEqual(removed, [[scratch, { recursive: true, force: true }]]);

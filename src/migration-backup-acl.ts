@@ -10,10 +10,10 @@ function parseDirectoryPaxRecord(payload: Buffer, at: number, pax: Map<string, B
   const lengthText = payload.toString("ascii", at, space);
   if (!/^[0-9]+$/u.test(lengthText)) throw new Error("invalid pax record");
   const end = at + Number(lengthText);
-  if (payload[end - 1] !== 10) throw new Error("invalid pax record");
+  if (10 !== payload[end - 1]) throw new Error("invalid pax record");
   const record = payload.subarray(space + 1, end - 1);
   const equals = record.indexOf(61);
-  if (equals < 0) throw new Error("invalid pax record");
+  if (0 > equals) throw new Error("invalid pax record");
   pax.set(record.subarray(0, equals).toString("utf8"), record.subarray(equals + 1));
   return end;
 }
@@ -32,18 +32,18 @@ async function directoryAcls(archive: string, directories: readonly string[]): P
   try {
     let header: Buffer;
     let size = 0;
-    for (let offset = 0; !(header = await read(512, offset)).every((byte) => byte === 0); offset += 512 + Math.ceil(size / 512) * 512) {
+    for (let offset = 0; !(header = await read(512, offset)).every((byte) => 0 === byte); offset += 512 + Math.ceil(size / 512) * 512) {
       const sizeText = text(header.subarray(124, 136)).trim();
       if (!/^[0-7]+$/u.test(sizeText)) throw new Error("invalid metadata archive size");
       size = Number.parseInt(sizeText, 8);
       const type = header[156];
-      if (type === 120) {
+      if (120 === type) {
         const payload = await read(size, offset + 512);
         pax = new Map();
         for (let at = 0; at < payload.length; at = parseDirectoryPaxRecord(payload, at, pax));
-      } else if (type === 53) {
+      } else if (53 === type) {
         const prefix = text(header.subarray(345, 500));
-        const name = pax.get("path")?.toString("utf8") ?? `${prefix === "" ? "" : `${prefix}/`}${text(header.subarray(0, 100))}`;
+        const name = pax.get("path")?.toString("utf8") ?? `${"" === prefix ? "" : `${prefix}/`}${text(header.subarray(0, 100))}`;
         const normalized = name.replace(/^\.\//u, "").replace(/\/$/u, "") || ".";
         if (normalized !== directories[result.length]) throw new Error("metadata archive members do not match");
         result.push([
@@ -63,10 +63,10 @@ async function directoryAcls(archive: string, directories: readonly string[]): P
 export async function directoryAclInventory(store: string, directories: readonly string[]): Promise<unknown[]> {
   const stage = await mkdtemp(path.join(path.dirname(store), ".margrave-upgrade-tmp-"));
   try {
-    if (process.platform === "darwin") await execFileAsync("/bin/chmod", ["-N", stage]);
+    if ("darwin" === process.platform) await execFileAsync("/bin/chmod", ["-N", stage]);
     const list = path.join(stage, "members");
     const archive = path.join(stage, "directories.tar");
-    await writeFile(list, `${directories.map((name) => (name === "." ? "." : `./${name}`)).join("\0")}\0`, { mode: 0o600 });
+    await writeFile(list, `${directories.map((name) => ("." === name ? "." : `./${name}`)).join("\0")}\0`, { mode: 0o600 });
     await execFileAsync(
       "/usr/bin/tar",
       ["--acls", "--no-xattrs", "--format", "pax", "--no-recursion", "-cf", archive, "-C", store, "--null", "-T", list],

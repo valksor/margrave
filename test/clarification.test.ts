@@ -99,7 +99,7 @@ test("counts all recommendations before the requested limit", async (t) => {
   const home = await tmp("mg-count-home-");
   const fakeBin = await fakeRipwire();
   t.after(async () => Promise.all([dir, home, fakeBin].map((p) => rm(p, { recursive: true, force: true }))));
-  for (let i = 0; i < 25; i++) await writeSkill(dir, `database-task-${i}`, "Database task guidance");
+  for (let i = 0; 25 > i; i++) await writeSkill(dir, `database-task-${i}`, "Database task guidance");
   await writeSkill(dir, "postgres-maintenance", "Database task guidance");
   const install = await runCli(["install", dir], { home, fakeBin });
   assert.equal(install.code, 0, install.stderr);
@@ -124,13 +124,13 @@ test("counts all recommendations before the requested limit", async (t) => {
   const exact = await runCli(["find", "--category", "general", "database-task-1", "--json"], { home, fakeBin });
   assert.equal(exact.code, 0, exact.stderr);
   assert.equal(JSON.parse(exact.stdout).clarification, undefined);
-  assert.ok(JSON.parse(exact.stdout).results.some((hit: { name: string }) => hit.name === "database-task-1"));
+  assert.ok(JSON.parse(exact.stdout).results.some((hit: { name: string }) => "database-task-1" === hit.name));
 });
 
 test("scoped recommendation counts exclude weak matches", async (t) => {
   await disposableHome(t);
   const entries = [
-    ...Array.from({ length: 24 }, (_, i) => newEntry("base", i === 0 ? "database task" : `database-task-${i}`, "Database task guidance")),
+    ...Array.from({ length: 24 }, (_, i) => newEntry("base", 0 === i ? "database task" : `database-task-${i}`, "Database task guidance")),
     newEntry("extra", "database-task-extra", "Database task guidance"),
     newEntry("last", "database-task-last", "Database task guidance"),
     ...Array.from({ length: 30 }, (_, i) => newEntry("weak", `database-only-${i}`, "Database guide")),

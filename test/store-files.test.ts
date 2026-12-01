@@ -145,15 +145,15 @@ test("atomic writes leave no temp file and a reader never sees a partial file", 
   let stop = false;
   const writer = (async () => {
     // oxlint-disable-next-line no-unmodified-loop-condition -- `stop` is set by the reader below while the writer runs
-    for (let i = 1; i <= 40 && !stop; i++) await atomicWrite(file, big(i));
+    for (let i = 1; 40 >= i && !stop; i++) await atomicWrite(file, big(i));
   })();
   let reads = 0;
   for (;;) {
     const parsed = JSON.parse(await readFile(file, "utf8")) as { n: number };
     assert.equal(typeof parsed.n, "number");
     reads++;
-    if (reads > 400) break;
-    if (reads % 20 === 0) await new Promise((r) => setImmediate(r));
+    if (400 < reads) break;
+    if (0 === reads % 20) await new Promise((r) => setImmediate(r));
   }
   stop = true;
   await writer;
@@ -283,7 +283,7 @@ test("store files atomic write cleans up rename and open failures", async (t) =>
   const target = path.join(dir, "target");
   await mkdir(target);
   await assert.rejects(atomicWrite(target, "data"), (err: NodeJS.ErrnoException) => {
-    assert.ok(err.code === "EISDIR" || err.code === "ENOTEMPTY" || err.code === "EEXIST");
+    assert.ok("EISDIR" === err.code || "ENOTEMPTY" === err.code || "EEXIST" === err.code);
     return true;
   });
   assert.deepEqual(await readdir(dir), ["target"]);

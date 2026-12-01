@@ -87,7 +87,7 @@ async function readFlagged(realRoot: string, rel: string, cache: Map<string, Fil
       if ((await fh.stat()).isFile() && (await realpath(abs)) === abs) {
         const buf = await fh.readFile();
         const lines = utf8.decode(buf).split("\n");
-        if (lines.at(-1) === "") lines.pop();
+        if ("" === lines.at(-1)) lines.pop();
         info = { hash: sha256(buf), lines };
       }
     } finally {
@@ -102,16 +102,16 @@ async function readFlagged(realRoot: string, rel: string, cache: Map<string, Fil
 
 async function toFinding(row: Row, realRoot: string, cache: Map<string, FileInfo | null>): Promise<Finding> {
   const cut = row.p.lastIndexOf(":");
-  const pathPart = cut < 0 ? row.p : row.p.slice(0, cut);
-  const line = cut < 0 ? 0 : Number(row.p.slice(cut + 1));
+  const pathPart = 0 > cut ? row.p : row.p.slice(0, cut);
+  const line = 0 > cut ? 0 : Number(row.p.slice(cut + 1));
   const base = { abs: pathPart, line, rule: row.rule, sev: row.sev };
   const rel = path.isAbsolute(pathPart) ? path.relative(realRoot, pathPart) : "";
-  if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+  if ("" === rel || ".." === rel || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     return { ...base, rel: pathPart, key: null, fileHash: null };
   }
   const info = await readFlagged(realRoot, rel, cache);
   const unreadable: Finding = { ...base, rel, key: null, fileHash: null };
-  if (info === null) return unreadable;
+  if (null === info) return unreadable;
   const text = info.lines[line - 1];
   if (text === undefined) return unreadable;
   return { ...base, rel, key: JSON.stringify([rel, row.rule, row.sev, sha256(text.trim())]), fileHash: info.hash };
@@ -128,9 +128,9 @@ async function runScan(dir: string, vendored: string): Promise<ScanResult> {
   const r = await runRipwire(realRoot, vendored);
   const version = r.version ?? null;
   const stderr = r.stderr.trim();
-  const detail = stderr !== "" ? stderr : r.stdout.trim();
+  const detail = "" !== stderr ? stderr : r.stdout.trim();
   if (r.refusal !== undefined) return { status: "failed", code: null, reason: r.refusal, detail: "", xml: null, version };
-  if (r.code === 0) return { status: "clean", version };
+  if (0 === r.code) return { status: "clean", version };
   if (r.missing)
     return {
       status: "failed",
@@ -140,11 +140,11 @@ async function runScan(dir: string, vendored: string): Promise<ScanResult> {
       xml: null,
       version,
     };
-  if (r.code === 3) return { status: "failed", code: 3, reason: "ripwire could not read the files (exit 3)", detail, xml: null, version };
-  if (r.code !== 1 && r.code !== 2) {
+  if (3 === r.code) return { status: "failed", code: 3, reason: "ripwire could not read the files (exit 3)", detail, xml: null, version };
+  if (1 !== r.code && 2 !== r.code) {
     return {
       status: "failed",
-      code: typeof r.code === "number" ? r.code : null,
+      code: "number" === typeof r.code ? r.code : null,
       reason: `ripwire failed (exit ${String(r.code)})`,
       detail,
       xml: null,
@@ -171,7 +171,7 @@ function toBaseline(findings: readonly Finding[]): Baseline {
   const keys = new Map<string, number>();
   const files = new Map<string, string>();
   for (const f of findings) {
-    if (f.key === null) continue;
+    if (null === f.key) continue;
     keys.set(f.key, (keys.get(f.key) ?? 0) + 1);
     files.set(f.rel, f.fileHash);
   }
@@ -185,7 +185,7 @@ function diff(findings: readonly Finding[], base: Baseline): { fresh: Finding[];
   const changed: Finding[] = [];
   for (const f of findings) {
     const n = left.get(f.key) ?? 0;
-    if (n > 0) {
+    if (0 < n) {
       left.set(f.key, n - 1);
       if (f.fileHash !== base.files.get(f.rel)) changed.push(f);
     } else {
@@ -222,14 +222,14 @@ interface Compared {
 }
 
 function summarize(findings: readonly Finding[], opts: ScanOptions, report: string, cmp: Compared | null): string {
-  const crit = findings.filter((f) => f.sev === "critical").length;
+  const crit = findings.filter((f) => "critical" === f.sev).length;
   const warn = findings.length - crit;
   const skillOf = (f: Finding): string => opts.skills.find((s) => isInside(f.abs, s.dir))?.name ?? OUTSIDE;
   const perSkill = tally(findings.map(skillOf));
   const inSkills = [...perSkill.keys()].filter((k) => k !== OUTSIDE).length;
-  const counts = [crit > 0 ? `${crit} critical` : "", warn > 0 ? `${warn} warn` : ""].filter((s) => s !== "").join(", ");
-  const vs = cmp === null ? "" : `; ${cmp.fresh.length} new vs installed copy`;
-  const lines = [`scan: ${crit > 0 ? "CRITICAL" : "WARN"} — ${findings.length} finding(s) (${counts}) in ${inSkills} skill(s)${vs}`];
+  const counts = [0 < crit ? `${crit} critical` : "", 0 < warn ? `${warn} warn` : ""].filter((s) => "" !== s).join(", ");
+  const vs = null === cmp ? "" : `; ${cmp.fresh.length} new vs installed copy`;
+  const lines = [`scan: ${0 < crit ? "CRITICAL" : "WARN"} — ${findings.length} finding(s) (${counts}) in ${inSkills} skill(s)${vs}`];
 
   const rules = ranked(tally(findings.map((f) => esc(f.rule))));
   lines.push(
@@ -246,16 +246,16 @@ function summarize(findings: readonly Finding[], opts: ScanOptions, report: stri
       .join(" · ")}`,
   );
 
-  if (cmp !== null && cmp.fresh.length > 0) {
+  if (null !== cmp && 0 < cmp.fresh.length) {
     lines.push("  new findings:");
     for (const f of cmp.fresh.slice(0, MAX_NEW)) {
-      lines.push(`    ${esc(f.rel)}:${f.line}  ${esc(f.rule)}  ${f.sev}${f.key === null ? " (unreadable)" : ""}`);
+      lines.push(`    ${esc(f.rel)}:${f.line}  ${esc(f.rule)}  ${f.sev}${null === f.key ? " (unreadable)" : ""}`);
     }
     if (cmp.fresh.length > MAX_NEW) lines.push(`    … ${cmp.fresh.length - MAX_NEW} more`);
   }
-  if (cmp !== null) {
+  if (null !== cmp) {
     const groups = ranked(tally(cmp.changed.map((f) => JSON.stringify([f.rel, f.rule]))));
-    if (groups.length > 0) {
+    if (0 < groups.length) {
       lines.push("  known findings in changed files:");
       for (const [k, n] of groups.slice(0, MAX_CHANGED)) {
         const [rel, rule] = JSON.parse(k) as [string, string];
@@ -270,7 +270,7 @@ function summarize(findings: readonly Finding[], opts: ScanOptions, report: stri
 
 /** ripwire's own stderr or non-XML output, escaped, up to 40 lines. */
 function clipDetail(detail: string): string {
-  if (detail === "") return "";
+  if ("" === detail) return "";
   const all = detail.split("\n");
   const shown = all.slice(0, MAX_DETAIL_LINES).map((l) => {
     const e = esc(l);
@@ -290,44 +290,44 @@ export async function scanWithRipwire(dir: string, opts: ScanOptions): Promise<S
   const before = opts.tree ?? null;
   const res = await runScan(dir, opts.vendored ?? VENDORED_RIPWIRE);
   // shortcut: the two hashes compare only their edges, so a change made and undone between them is not seen. Upgrade when a caller passes `tree` for a directory another identity can write.
-  if (before !== null && before !== (await scanInventory(dir))) throw new MargraveError("staged skills changed during scan");
-  if (opts.baseline === null || opts.baseline?.verdict === "failed" || opts.baseline?.tree === null)
+  if (null !== before && before !== (await scanInventory(dir))) throw new MargraveError("staged skills changed during scan");
+  if (null === opts.baseline || "failed" === opts.baseline?.verdict || null === opts.baseline?.tree)
     opts.log("scan: no accepted baseline. Applying install rules");
-  const base = res.status === "findings" ? toBaseline(res.findings) : toBaseline([]);
+  const base = "findings" === res.status ? toBaseline(res.findings) : toBaseline([]);
   const outcome: ScanOutcome = {
-    code: res.status === "clean" ? 0 : res.code,
+    code: "clean" === res.status ? 0 : res.code,
     overridden: false,
     version: res.version,
-    verdict: res.status === "clean" ? "clean" : res.status === "failed" ? "failed" : res.code === 1 ? "warn" : "critical",
+    verdict: "clean" === res.status ? "clean" : "failed" === res.status ? "failed" : 1 === res.code ? "warn" : "critical",
     keys: [...base.keys],
     files: [...base.files],
     tree: before,
   };
-  if (res.status === "clean") return outcome;
+  if ("clean" === res.status) return outcome;
 
   const reportFile = path.join(reportsRoot(), `${opts.sourceId}.xml`);
-  if (res.status === "failed") {
-    if (res.xml !== null) await atomicWrite(reportFile, res.xml);
+  if ("failed" === res.status) {
+    if (null !== res.xml) await atomicWrite(reportFile, res.xml);
     return refuseOrOverride(res.reason + clipDetail(res.detail), outcome, opts);
   }
   await atomicWrite(reportFile, res.xml);
 
   // Compare with the recorded accepted scan, never with mutable installed files.
   let cmp: Compared | null = null;
-  if (opts.baseline !== undefined && opts.baseline !== null && opts.baseline.verdict !== "failed" && opts.baseline.tree !== null) {
+  if (opts.baseline !== undefined && null !== opts.baseline && "failed" !== opts.baseline.verdict && null !== opts.baseline.tree) {
     const baseline = { keys: new Map(opts.baseline.keys), files: new Map(opts.baseline.files) };
     cmp = diff(res.findings, baseline);
   }
 
   const summary = summarize(res.findings, opts, reportFile, cmp);
-  if (cmp === null) {
-    if (res.code === 1) {
+  if (null === cmp) {
+    if (1 === res.code) {
       opts.log(summary);
       return outcome;
     }
     return refuseOrOverride(`ripwire found CRITICAL findings (exit 2)\n${summary}`, outcome, opts);
   }
-  if (cmp.fresh.some((f) => f.sev === "critical" || f.key === null)) {
+  if (cmp.fresh.some((f) => "critical" === f.sev || null === f.key)) {
     return refuseOrOverride(`new critical or unreadable findings that the installed copy does not have\n${summary}`, outcome, opts);
   }
   opts.log(summary);
@@ -342,7 +342,7 @@ export async function scanInventory(dir: string): Promise<string> {
     for (const name of [...byName.keys()].sort()) {
       const entry = byName.get(name)!;
       const file = path.join(root, name);
-      const child = rel === "" ? name : `${rel}/${name}`;
+      const child = "" === rel ? name : `${rel}/${name}`;
       if (entry.isDirectory()) {
         hash.update(JSON.stringify([child, "dir"]));
         await visit(file, child);
@@ -366,7 +366,7 @@ export async function scanInventory(dir: string): Promise<string> {
   } catch (err) {
     // Not "remove it from the source": on a snapshot that only makes the next run disagree with the lock.
     const report = cannotBeRead(dir, err);
-    if (report === null) throw err;
+    if (null === report) throw err;
     throw new MargraveError(`${report} Make it readable.`, { cause: err });
   }
 }

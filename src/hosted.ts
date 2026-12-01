@@ -11,7 +11,7 @@ function createHostedServer(options: ServerOptions = {}): McpServer {
 
 /** One POST in, one JSON response out. */
 export async function handleHostedMcp(req: Request, options: ServerOptions = {}): Promise<Response> {
-  if (req.method !== "POST") {
+  if ("POST" !== req.method) {
     return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }), {
       status: 405,
       headers: { Allow: "POST", "Content-Type": "application/json" },

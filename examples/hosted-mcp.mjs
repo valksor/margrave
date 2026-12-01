@@ -26,18 +26,18 @@ export function createHostedMcpApp({ principals, allowedHosts, allowedOrigins, h
     let principal;
     let matches = 0;
     for (const account of accounts) {
-      if (timingSafeEqual(digest, account.digest) && match !== null) {
+      if (timingSafeEqual(digest, account.digest) && null !== match) {
         principal = account;
         matches++;
       }
     }
-    if (principal === undefined || matches !== 1) return new Response("Authentication required", { status: 401 });
+    if (principal === undefined || 1 !== matches) return new Response("Authentication required", { status: 401 });
     const origin = request.headers.get("origin");
-    if (!hosts.has(request.headers.get("host")) || (origin !== null && !origins.has(origin))) {
+    if (!hosts.has(request.headers.get("host")) || (null !== origin && !origins.has(origin))) {
       return new Response("Request origin is not allowed", { status: 403 });
     }
     const length = request.headers.get("content-length");
-    if (length !== null && (!/^\d+$/u.test(length) || Number(length) > BODY_LIMIT)) {
+    if (null !== length && (!/^\d+$/u.test(length) || Number(length) > BODY_LIMIT)) {
       return new Response("Request body is too large", { status: 413 });
     }
     const time = now();
@@ -55,7 +55,7 @@ export function createHostedMcpApp({ principals, allowedHosts, allowedOrigins, h
     try {
       const chunks = [];
       let size = 0;
-      if (request.body !== null) {
+      if (null !== request.body) {
         const reader = request.body.getReader();
         const deadline = AbortSignal.timeout(BODY_TIMEOUT_MS);
         const signal = AbortSignal.any([request.signal, deadline]);
@@ -93,10 +93,10 @@ export function createHostedMcpApp({ principals, allowedHosts, allowedOrigins, h
         }
       }
       if (request.signal.aborted) throw request.signal.reason;
-      const body = request.body === null ? undefined : Buffer.concat(chunks, size);
+      const body = null === request.body ? undefined : Buffer.concat(chunks, size);
       const buffered = new Request(request.url, { method: request.method, headers: request.headers, body, signal: request.signal });
       const response = await handle(buffered, { allowedSources: [...principal.allowedSources] });
-      if (response.body === null) {
+      if (null === response.body) {
         release();
         return response;
       }

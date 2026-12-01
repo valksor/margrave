@@ -31,10 +31,10 @@ try {
       ["analysis", ["database", "analyze", database, suite, "--format=sarifv2.1.0", `--output=${report}`, "--threads=2"]],
     ]) {
       const result = spawnSync("codeql", args, { cwd: root, stdio: "inherit" });
-      if (result.error?.code === "ENOENT") {
+      if ("ENOENT" === result.error?.code) {
         throw new Error("CodeQL CLI is required. Install the CodeQL bundle and add codeql to PATH.");
       }
-      if (result.error || result.status !== 0) {
+      if (result.error || 0 !== result.status) {
         if (result.error) console.error(result.error.message);
         throw new Error(`CodeQL ${String(stage)} failed for ${language}.`);
       }
@@ -43,15 +43,15 @@ try {
     let results;
     try {
       const sarif = JSON.parse(readFileSync(report, "utf8"));
-      if (sarif.version !== "2.1.0" || !Array.isArray(sarif.runs) || sarif.runs.length === 0) throw new Error();
+      if ("2.1.0" !== sarif.version || !Array.isArray(sarif.runs) || 0 === sarif.runs.length) throw new Error();
       results = sarif.runs.flatMap((run) => {
         if (!Array.isArray(run.results)) throw new Error();
         return run.results;
       });
       for (const result of results) {
-        if (typeof result.ruleId !== "string" || typeof result.message?.text !== "string") throw new Error();
+        if ("string" !== typeof result.ruleId || "string" !== typeof result.message?.text) throw new Error();
         const physical = result.locations?.[0]?.physicalLocation;
-        if (physical && (typeof physical.artifactLocation?.uri !== "string" || !Number.isInteger(physical.region?.startLine)))
+        if (physical && ("string" !== typeof physical.artifactLocation?.uri || !Number.isInteger(physical.region?.startLine)))
           throw new Error();
         if (physical) decodeURI(physical.artifactLocation.uri);
       }

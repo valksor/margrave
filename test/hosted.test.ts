@@ -63,7 +63,7 @@ test("MCP Skills direct hosted scopes reads and distinguishes local and Git drif
     const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
     rows.push({
       ...newEntry(fixture.source, fixture.name),
-      dir: fixture.source === "git-source" ? "git-skill" : fixture.dir,
+      dir: "git-source" === fixture.source ? "git-skill" : fixture.dir,
       revision: digest,
       frontmatter,
       manifest: JSON.stringify([{ path: "SKILL.md", digest, size: bytes.length }]),
@@ -127,7 +127,7 @@ test("MCP Skills direct hosted scopes reads and distinguishes local and Git drif
   assert.deepEqual((await both.readResource({ uri: gitUri })).contents, [
     { uri: gitUri, mimeType: "text/markdown", text: "---\nname: git-skill\ndescription: valid\n---\noriginal\n" },
   ]);
-  assert.ok(selectedQueries > 0);
+  assert.ok(0 < selectedQueries);
   const before = selectedQueries;
   await assert.rejects(skills.get(gitUri), { code: -32602, message: `No skill is served at ${gitUri}` });
   await assert.rejects(scoped.readResource({ uri: gitUri }), { code: -32602, message: `Resource not found: ${gitUri}` });
@@ -171,7 +171,7 @@ test("MCP Skills direct sanitizes catalog errors and preserves request errors", 
   const protocol = server.server as unknown as { setRequestHandler: (...args: unknown[]) => void };
   const register = protocol.setRequestHandler;
   const registration = mock.method(protocol, "setRequestHandler", function (this: typeof protocol, ...args: unknown[]) {
-    if (args[0] === "resources/read") readHandler = args[1] as ReadHandler;
+    if ("resources/read" === args[0]) readHandler = args[1] as ReadHandler;
     return register.apply(this, args);
   });
   attachMargraveSkills(server, undefined, undefined, () => "safe catalog failure");
@@ -194,13 +194,13 @@ test("MCP Skills direct sanitizes catalog errors and preserves request errors", 
   const original = new Error("private catalog failure");
   const prepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare")?.value as DatabaseSync["prepare"];
   const fault = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-    if (sql === "SELECT id, record FROM sources ORDER BY position") throw original;
+    if ("SELECT id, record FROM sources ORDER BY position" === sql) throw original;
     return prepare.call(this, sql);
   });
   t.after(() => fault.mock.restore());
   await assert.rejects(
     readHandler({ method: "resources/read", params: { uri } }, {} as ServerContext),
-    (err: unknown) => err instanceof Error && err.message === "safe catalog failure" && err.cause === original,
+    (err: unknown) => err instanceof Error && "safe catalog failure" === err.message && err.cause === original,
   );
   await assert.rejects(client.readResource({ uri }), /safe catalog failure/u);
   fault.mock.restore();
@@ -437,7 +437,7 @@ test("hosted: find, load, read, and request errors, with no server path in any t
   const update = await runCli(["update", sourceId], { home, fakeBin });
   assert.equal(update.code, 0, update.stderr);
   for (const tool of ["load_skill", "read_skill_file"]) {
-    const args = { id, ...(tool === "read_skill_file" ? { path: "references/x.md" } : {}) };
+    const args = { id, ...("read_skill_file" === tool ? { path: "references/x.md" } : {}) };
     assert.match((await call(client, tool, { ...args, revision })).text, /skill revision changed/u);
     assert.equal((await call(client, tool, args)).isError, false);
   }
@@ -621,14 +621,14 @@ test("hosted source options isolate requests on the same store", async (t) => {
       explain: true,
       allowedSources: [first, second],
     });
-    if (scope?.length === 0) assert.match(found.text, /no match/u);
+    if (0 === scope?.length) assert.match(found.text, /no match/u);
     else if (scope !== undefined) {
       assert.ok(found.text.includes(scope[0] ?? ""));
       assert.ok(!found.text.includes(scope[0] === first ? second : first));
     } else assert.ok(found.text.includes(second));
     const bare = await call(client, "load_skill", { id: "shared" });
     if (scope === undefined) assert.match(bare.text, /ambiguous/u);
-    else assert.equal(bare.isError, scope.length === 0);
+    else assert.equal(bare.isError, 0 === scope.length);
     const revision = /revision: (sha256:[0-9a-f]{64})/u.exec(
       (await call(client, "find_skills", { category: "general", task: "shared", explain: true })).text,
     )?.[1];
@@ -636,7 +636,7 @@ test("hosted source options isolate requests on the same store", async (t) => {
       for (const token of [undefined, revision ?? `sha256:${"a".repeat(64)}`]) {
         const args = (id: string) => ({
           id,
-          ...(tool === "read_skill_file" ? { path: "reference.txt" } : {}),
+          ...("read_skill_file" === tool ? { path: "reference.txt" } : {}),
           ...(token === undefined ? {} : { revision: token }),
         });
         const unknown = await call(client, tool, args("unknown/shared"));
@@ -710,7 +710,7 @@ test("hosted serves a client that opens with an older protocol revision", async 
     ] as const) {
       const result = await request("tools/call", { name, arguments: args });
       assert.notEqual(result?.isError, true);
-      assert.ok(result?.content?.some((item) => item.type === "text" && item.text.includes(expected)));
+      assert.ok(result?.content?.some((item) => "text" === item.type && item.text.includes(expected)));
     }
   }
 });
@@ -774,7 +774,7 @@ test("production integration admits authenticated requests and enforces limits",
   assert.equal(after.status, 200);
   await after.arrayBuffer();
   clock = 60_001;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; 60 > i; i++) {
     const response = await app(request());
     assert.equal(response.status, 200);
     await response.arrayBuffer();
@@ -796,7 +796,7 @@ test("production integration passes authenticated source scope to hosted MCP", a
   const home = await useHome(t);
   const fakeBin = await fakeRipwire();
   const ids: string[] = [];
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; 2 > i; i++) {
     const dir = await tmp("mg-example-scope-");
     await writeSkill(dir, "shared", "Shared terraform modules");
     const installed = await runCli(["install", dir], { home, fakeBin });
@@ -925,7 +925,7 @@ test("production integration times out an unfinished incoming body", async (t) =
       return Promise.resolve(new Response(null, { status: 204 }));
     },
   });
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; 8 > i; i++) {
     deadline = new AbortController();
     let cancelled = false;
     const body = new ReadableStream({
@@ -1048,7 +1048,7 @@ test("production integration releases admission after handler failure", async ()
     },
   });
   const request = () => new Request("http://test/mcp", { method: "POST", headers: { host: "test", authorization: "Bearer dummy" } });
-  for (let i = 0; i < 8; i++) await assert.rejects(app(request()), /dummy failure/u);
+  for (let i = 0; 8 > i; i++) await assert.rejects(app(request()), /dummy failure/u);
   fails = false;
   assert.equal((await app(request())).status, 204);
 });
@@ -1070,7 +1070,7 @@ test("hosted Skills extension scopes manifests and enforces the read bound", asy
   const skills = new SkillsClient(client);
   await assert.rejects(
     skills.list({ cursor: "!" }),
-    (err: unknown) => typeof err === "object" && err !== null && "code" in err && err.code === -32602,
+    (err: unknown) => "object" === typeof err && null !== err && "code" in err && -32602 === err.code,
   );
   const listing = await skills.list();
   assert.deepEqual(

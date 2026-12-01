@@ -23,7 +23,7 @@ interface ToolText {
 
 async function call(client: Client, name: string, args: Record<string, unknown>): Promise<ToolText> {
   const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text: string }[] };
-  return { isError: r.isError === true, text: r.content.map((c) => c.text).join("\n") };
+  return { isError: true === r.isError, text: r.content.map((c) => c.text).join("\n") };
 }
 
 test("MCP smoke: three tools, exact texts, no-sources, no-match, load, read, guard, live reindex", async (t) => {
@@ -151,7 +151,7 @@ test("MCP server direct advertises metadata and validates revisions without a ca
   t.after(() => fsp.rm(home, { recursive: true, force: true }));
   const client = await connectInMemory(t);
   assert.equal(client.getServerVersion()?.name, "margrave");
-  const find = (await client.listTools()).tools.find((tool) => tool.name === "find_skills");
+  const find = (await client.listTools()).tools.find((tool) => "find_skills" === tool.name);
   assert.deepEqual(find?.inputSchema.required, ["task", "category"]);
   for (const args of [{ task: "forms" }, ...[" ", "the", "C++"].map((category) => ({ task: "forms", category }))]) {
     const invalid = await call(client, "find_skills", args);
@@ -211,7 +211,7 @@ test("MCP server direct distinguishes Git and local drift and closes the selecte
     const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
     rows.push({
       ...newEntry(fixture.source, fixture.name),
-      dir: fixture.source === "git-source" ? fixture.name : fixture.dir,
+      dir: "git-source" === fixture.source ? fixture.name : fixture.dir,
       revision: digest,
       frontmatter,
       manifest: JSON.stringify([{ path: "SKILL.md", digest, size: bytes.length }]),
@@ -255,7 +255,7 @@ test("MCP server direct distinguishes Git and local drift and closes the selecte
       });
       const connections = new Set(
         prepare.mock.calls
-          .filter(({ arguments: [sql] }) => sql === "SELECT id, record FROM sources ORDER BY position")
+          .filter(({ arguments: [sql] }) => "SELECT id, record FROM sources ORDER BY position" === sql)
           .map((record) => record.this),
       );
       assert.equal(connections.size, 2);
@@ -267,7 +267,7 @@ test("MCP server direct distinguishes Git and local drift and closes the selecte
     prepare.mock.resetCalls();
     close.mock.resetCalls();
     assert.equal((await call(client, "load_skill", { id: "missing" })).isError, true);
-    const failed = prepare.mock.calls.find(({ arguments: [sql] }) => sql === "SELECT id, record FROM sources ORDER BY position")?.this;
+    const failed = prepare.mock.calls.find(({ arguments: [sql] }) => "SELECT id, record FROM sources ORDER BY position" === sql)?.this;
     assert.ok(failed);
     assert.equal(close.mock.calls.filter((record) => record.this === failed).length, 1);
   } finally {
@@ -307,10 +307,10 @@ function boundSkillsPages(t: { after: (fn: () => void) => void }, limit: number)
     return {
       all: (...args: Parameters<typeof statement.all>) => {
         const cursor = args[0];
-        assert.ok(typeof cursor === "string");
+        assert.ok("string" === typeof cursor);
         cursors.push(cursor);
         assert.ok(cursors.length <= limit, "skills pagination exceeded the query limit");
-        if (cursors.length > 1) assert.ok(cursors.at(-1)! > cursors.at(-2)!, "skills pagination did not advance");
+        if (1 < cursors.length) assert.ok(cursors.at(-1)! > cursors.at(-2)!, "skills pagination did not advance");
         return statement.all(...args);
       },
     } as unknown as ReturnType<DatabaseSync["prepare"]>;
@@ -359,7 +359,7 @@ test("a tool whose work rejects with a non-Error value returns that value as tex
   mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
     // This verifies that the MCP surface handles rejections that are not Error objects.
     // oxlint-disable-next-line typescript/only-throw-error
-    if (sql === "SELECT id, record FROM sources ORDER BY position") throw "boom, not an Error";
+    if ("SELECT id, record FROM sources ORDER BY position" === sql) throw "boom, not an Error";
     return prepare.call(this, sql);
   });
   const r = await call(client, "find_skills", { category: "general", task: "anything" });
@@ -435,7 +435,7 @@ test("MCP in-process: load_skill and read_skill_file work, and every tool turns 
 });
 
 test("many failing tool calls leave no open index handle: reindex rebuilds the database afterwards", async (t) => {
-  if ((await fsp.readdir("/dev/fd").catch(() => null)) === null)
+  if (null === (await fsp.readdir("/dev/fd").catch(() => null)))
     return t.skip("/dev/fd cannot be read here, so open descriptors cannot be counted");
   const home = await tmp("mg-home-");
   const prev = process.env["MARGRAVE_HOME"];
@@ -455,7 +455,7 @@ test("many failing tool calls leave no open index handle: reindex rebuilds the d
   );
   t.after(() => client.close());
 
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; 300 > i; i++) {
     assert.equal((await call(client, "load_skill", { id: `nope-${i}` })).isError, true);
     assert.equal((await call(client, "read_skill_file", { id: `nope-${i}`, path: "SKILL.md" })).isError, true);
   }
@@ -464,7 +464,7 @@ test("many failing tool calls leave no open index handle: reindex rebuilds the d
   assert.equal((await call(client, "find_skills", { category: "general", task: "alpha" })).isError, false);
   // 600 failing calls would leave 600 open descriptors if a call did not close its handle; the usual limit is 256.
   const open = (await fsp.readdir("/dev/fd")).length;
-  assert.ok(open < 200, `${open} open file descriptors`);
+  assert.ok(200 > open, `${open} open file descriptors`);
 });
 
 test("stdio source allowlists scope search and both reads", async (t) => {
@@ -490,7 +490,7 @@ test("stdio source allowlists scope search and both reads", async (t) => {
   assert.equal(cli.code, 0, cli.stderr);
   assert.ok(cli.stdout.includes(visible) && cli.stdout.includes(hidden));
   for (const scope of [undefined, `${visible}, ${visible},missing`, "", "   "]) {
-    const emptyScope = scope?.trim() === "";
+    const emptyScope = "" === scope?.trim();
     const env: Record<string, string> = { PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home };
     if (scope !== undefined) env["MARGRAVE_ALLOWED_SOURCES"] = scope;
     const client = new Client({ name: "scope-test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
@@ -513,7 +513,7 @@ test("stdio source allowlists scope search and both reads", async (t) => {
       for (const token of [undefined, revision ?? `sha256:${"a".repeat(64)}`]) {
         const args = (id: string) => ({
           id,
-          ...(tool === "read_skill_file" ? { path: "reference.txt" } : {}),
+          ...("read_skill_file" === tool ? { path: "reference.txt" } : {}),
           ...(token === undefined ? {} : { revision: token }),
         });
         const unknown = await call(client, tool, args("unknown/shared"));
@@ -530,7 +530,7 @@ test("stdio source allowlists scope search and both reads", async (t) => {
       const update = await runCli(["update", visible], { home, fakeBin });
       assert.equal(update.code, 0, update.stderr);
       for (const tool of ["load_skill", "read_skill_file"]) {
-        const args = { id: `${visible}/shared`, ...(tool === "read_skill_file" ? { path: "reference.txt" } : {}) };
+        const args = { id: `${visible}/shared`, ...("read_skill_file" === tool ? { path: "reference.txt" } : {}) };
         assert.match((await call(client, tool, { ...args, revision })).text, /skill revision changed/u);
         assert.equal((await call(client, tool, args)).isError, false);
       }
@@ -595,7 +595,7 @@ test("stdio serves a client that opens with an older protocol revision", { timeo
       ] as const) {
         const tool = await request("tools/call", { name, arguments: args });
         assert.notEqual(tool?.isError, true);
-        assert.ok(tool?.content?.some((item) => item.type === "text" && item.text.includes(expected)));
+        assert.ok(tool?.content?.some((item) => "text" === item.type && item.text.includes(expected)));
       }
     } finally {
       clearTimeout(timeout);
@@ -637,7 +637,7 @@ test("Skills extension serves verified scoped pages over stdio", async (t) => {
     await writeFile(file, (await fsp.readFile(file, "utf8")).replace("\n---\n", `\n${extra}\n---\n`));
   }
   await writeSkill(dir, "long-description", "x".repeat(1025));
-  for (let i = 0; i < 51; i++) await writeSkill(dir, `page-${String(i).padStart(2, "0")}`, "Paging fixture");
+  for (let i = 0; 51 > i; i++) await writeSkill(dir, `page-${String(i).padStart(2, "0")}`, "Paging fixture");
   const installed = await runCli(["install", dir], { home, fakeBin });
   assert.equal(installed.code, 0, installed.stderr);
   const source = /^installed (\S+)/mu.exec(installed.stdout)![1]!;
@@ -657,7 +657,7 @@ test("Skills extension serves verified scoped pages over stdio", async (t) => {
   assert.equal(all.skills.length, 52);
   assert.equal(all.ttlMs, 0);
   assert.equal(all.cacheScope, "private");
-  const toolkit = all.skills.find((item) => item.frontmatter.name === "toolkit")!;
+  const toolkit = all.skills.find((item) => "toolkit" === item.frontmatter.name)!;
   assert.ok(toolkit);
   assert.equal(toolkit.frontmatter["extra"], "preserved");
   assert.equal((await call(client, "load_skill", { id: `${source}/nonjson` })).isError, false);
@@ -668,7 +668,7 @@ test("Skills extension serves verified scoped pages over stdio", async (t) => {
   assert.equal((await skills.read(toolkit)).verified, true);
   await assert.rejects(
     skills.list({ cursor: "!" }),
-    (err: unknown) => typeof err === "object" && err !== null && "code" in err && err.code === -32602,
+    (err: unknown) => "object" === typeof err && null !== err && "code" in err && -32602 === err.code,
   );
   await assert.rejects(skills.get(toolkit.uri.replace(/sha256%3A[0-9a-f]{64}/u, `sha256%3A${"0".repeat(64)}`)), /skill revision changed/u);
   await assert.rejects(client.readResource({ uri: toolkit.uri.replace("SKILL.md", "missing.md") }));
@@ -695,7 +695,7 @@ test("Skills extension serves verified scoped pages over stdio", async (t) => {
   try {
     db.prepare("UPDATE skills SET frontmatter = ? WHERE id = ?").run("[]", `${source}/toolkit`);
     assert.equal(
-      (await skills.list()).skills.some((item) => item.frontmatter.name === "toolkit"),
+      (await skills.list()).skills.some((item) => "toolkit" === item.frontmatter.name),
       false,
     );
     db.prepare("UPDATE skills SET frontmatter = ?, manifest = ? WHERE id = ?").run(
@@ -707,7 +707,7 @@ test("Skills extension serves verified scoped pages over stdio", async (t) => {
       `${source}/toolkit`,
     );
     assert.equal(
-      (await skills.list()).skills.some((item) => item.frontmatter.name === "toolkit"),
+      (await skills.list()).skills.some((item) => "toolkit" === item.frontmatter.name),
       false,
     );
   } finally {
@@ -776,7 +776,7 @@ test("MCP Skills direct validates catalog frontmatter boundaries", async (t) => 
     ["cyclic", fm("cyclic", "extra: &loop [*loop]\n")],
   ] as const)
     await add(name, value);
-  const template = rows.find((row) => row.name === "alpha")!;
+  const template = rows.find((row) => "alpha" === row.name)!;
   const manifestEntry = (JSON.parse(template.manifest) as { path: string; digest: string; size: number }[])[0]!;
   for (const [name, manifest] of [
     ["manifest-empty", JSON.stringify([manifestEntry, { ...manifestEntry, path: "nested//file" }])],
@@ -804,8 +804,8 @@ test("MCP Skills direct validates catalog frontmatter boundaries", async (t) => 
     ["0", "a-0-z", longName, "alpha", "empty-map", "unicode", ...fillers.slice(0, 44)],
   );
   assert.equal(listing.nextCursor, Buffer.from("source/z-filler-43").toString("base64url"));
-  const alpha = listing.skills.find((item) => item.frontmatter.name === "alpha")!;
-  const alphaRow = rows.find((row) => row.name === "alpha")!;
+  const alpha = listing.skills.find((item) => "alpha" === item.frontmatter.name)!;
+  const alphaRow = rows.find((row) => "alpha" === row.name)!;
   const digest = alphaRow.revision;
   const size = (JSON.parse(alphaRow.manifest) as { size: number }[])[0]!.size;
   const uri = `skill://margrave/source/${encodeURIComponent(digest)}/alpha/SKILL.md`;
@@ -819,9 +819,9 @@ test("MCP Skills direct validates catalog frontmatter boundaries", async (t) => 
   assert.deepEqual(response.contents, [
     { uri, mimeType: "text/markdown", text: await fsp.readFile(path.join(alphaRow.dir, "SKILL.md"), "utf8") },
   ]);
-  assert.deepEqual(listing.skills.find((item) => item.frontmatter.name === "empty-map")?.frontmatter["metadata"], {});
-  assert.equal(listing.skills.find((item) => item.frontmatter.name === "unicode")?.frontmatter["compatibility"], "😀".repeat(500));
-  assert.equal(listing.skills.find((item) => item.frontmatter.name === "unicode")?.frontmatter.description, "😀".repeat(1024));
+  assert.deepEqual(listing.skills.find((item) => "empty-map" === item.frontmatter.name)?.frontmatter["metadata"], {});
+  assert.equal(listing.skills.find((item) => "unicode" === item.frontmatter.name)?.frontmatter["compatibility"], "😀".repeat(500));
+  assert.equal(listing.skills.find((item) => "unicode" === item.frontmatter.name)?.frontmatter.description, "😀".repeat(1024));
 });
 
 test("MCP Skills direct filters manifest paths, size and scope", async (t) => {
@@ -851,12 +851,12 @@ test("MCP Skills direct filters manifest paths, size and scope", async (t) => {
     await writeFile(path.join(dir, "SKILL.md"), content);
     await writeFile(path.join(dir, "nested/reference.txt"), Buffer.alloc(extraSize));
     const manifest = [
-      ...(name === "missing" ? [] : [{ path: "SKILL.md", digest, size: content.length }]),
+      ...("missing" === name ? [] : [{ path: "SKILL.md", digest, size: content.length }]),
       { path: extraPath, digest: `sha256:${createHash("sha256").update(Buffer.alloc(extraSize)).digest("hex")}`, size: extraSize },
     ];
     rows.push({ ...newEntry("source", name), dir, revision: digest, frontmatter, manifest: JSON.stringify(manifest) });
   }
-  const base = rows.find((row) => row.name === "valid")!;
+  const base = rows.find((row) => "valid" === row.name)!;
   const malformedSize = JSON.parse(base.manifest) as { path: string; digest: string; size: unknown }[];
   malformedSize[1]!.size = { toString: null };
   rows.push({
@@ -888,7 +888,7 @@ test("MCP Skills direct filters manifest paths, size and scope", async (t) => {
     ["valid"],
   );
   const resource = allowed.skills[0]?.resources[1];
-  assert.ok(resource !== undefined && typeof resource !== "string");
+  assert.ok(resource !== undefined && "string" !== typeof resource);
   assert.equal(resource.size, 100);
   pages.cursors.length = 0;
   const empty = new SkillsClient(await connectInMemory(t, factory(new Set(), 100)));
@@ -897,12 +897,12 @@ test("MCP Skills direct filters manifest paths, size and scope", async (t) => {
     await assert.rejects(
       limited.list({ cursor }),
       (err: unknown) =>
-        typeof err === "object" &&
-        err !== null &&
+        "object" === typeof err &&
+        null !== err &&
         "code" in err &&
-        err.code === -32602 &&
+        -32602 === err.code &&
         err instanceof Error &&
-        err.message === "invalid cursor",
+        "invalid cursor" === err.message,
     );
   }
 });
@@ -927,7 +927,7 @@ test("MCP Skills direct advances keyset pages past rejected rows", async (t) => 
     manifest,
     frontmatter: `name: ${name}\ndescription: page`,
   }));
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; 5 > i; i++) {
     const name = `bad-${i}`;
     rows.push({ ...newEntry("source", name), revision: digest, manifest, frontmatter: "[]" });
   }
@@ -994,14 +994,14 @@ test("MCP Skills direct stops consuming rows once the next page is established",
   });
   const digest = `sha256:${createHash("sha256").update("page fixture\n").digest("hex")}`;
   const manifest = JSON.stringify([{ path: "SKILL.md", digest, size: 13 }]);
-  const names = Array.from({ length: 110 }, (_, i) => (i < 100 ? `page-${String(i).padStart(2, "0")}` : `z-page-${i}`));
+  const names = Array.from({ length: 110 }, (_, i) => (100 > i ? `page-${String(i).padStart(2, "0")}` : `z-page-${i}`));
   const rows = names.map((name) => ({
     ...newEntry("source", name),
     revision: digest,
-    manifest: name === "page-54" ? "{" : manifest,
+    manifest: "page-54" === name ? "{" : manifest,
     frontmatter: `name: ${name}\ndescription: page`,
   }));
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; 5 > i; i++) {
     const name = `bad-${i}`;
     rows.push({ ...newEntry("source", name), revision: digest, manifest, frontmatter: "[]" });
   }
@@ -1053,7 +1053,7 @@ test("MCP Skills direct handles an absent catalog and closes catalog connections
   assert.equal(closed, 3);
   await assert.rejects(
     skills.list({ cursor: "!" }),
-    (err: unknown) => err instanceof Error && "code" in err && err.code === -32602 && err.message === "invalid cursor",
+    (err: unknown) => err instanceof Error && "code" in err && -32602 === err.code && "invalid cursor" === err.message,
   );
   assert.equal(closed, 4);
   const prepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare")?.value as DatabaseSync["prepare"];
@@ -1161,7 +1161,7 @@ test("MCP Skills direct reads exact resources and rejects noncanonical URIs", as
   const missing = async (input: string): Promise<void> => {
     await assert.rejects(
       client.readResource({ uri: input }),
-      (err: unknown) => err instanceof Error && "code" in err && err.code === -32602 && err.message === `Resource not found: ${input}`,
+      (err: unknown) => err instanceof Error && "code" in err && -32602 === err.code && err.message === `Resource not found: ${input}`,
     );
   };
   const stale = `sha256:${"0".repeat(64)}`;
@@ -1192,7 +1192,7 @@ test("MCP Skills direct reads exact resources and rejects noncanonical URIs", as
     await assert.rejects(
       request(),
       (err: unknown) =>
-        err instanceof Error && "code" in err && err.code === -32602 && err.message === "skill revision changed; search again",
+        err instanceof Error && "code" in err && -32602 === err.code && "skill revision changed; search again" === err.message,
     );
   }
 });
@@ -1204,7 +1204,7 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
   const disabled = await connectInMemory(t, () => createServer(undefined, { skillsSh: false }));
   const enabled = await connectInMemory(t, () => createServer(undefined, { skillsSh: true }));
   const unset = await connectInMemory(t);
-  const findOf = async (client: Client) => (await client.listTools()).tools.find((tool) => tool.name === "find_skills")!;
+  const findOf = async (client: Client) => (await client.listTools()).tools.find((tool) => "find_skills" === tool.name)!;
   const disabledFind = await findOf(disabled);
   const enabledFind = await findOf(enabled);
   assert.equal((await findOf(unset)).description, FIND_DESCRIPTION);
@@ -1239,7 +1239,7 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
   });
 
   const fetchMock = t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
-    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const url = new URL("string" === typeof input ? input : input instanceof URL ? input.href : input.url);
     assert.equal(url.origin, "https://skills.sh");
     assert.equal(url.pathname, "/api/search");
     assert.equal(url.searchParams.get("q"), "terraform modules");
@@ -1254,7 +1254,7 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
   assert.deepEqual((missed.structuredContent as { suggestions: unknown }).suggestions, [{ id: "owner/repo/skill", source: "owner/repo" }]);
   assert.equal(fetchMock.mock.callCount(), 1);
   const requested = fetchMock.mock.calls[0]?.arguments[0] as string | URL | Request;
-  const requestedUrl = new URL(typeof requested === "string" ? requested : requested instanceof URL ? requested.href : requested.url);
+  const requestedUrl = new URL("string" === typeof requested ? requested : requested instanceof URL ? requested.href : requested.url);
   assert.equal(requestedUrl.origin, "https://skills.sh");
   assert.equal(requestedUrl.pathname, "/api/search");
   assert.equal(requestedUrl.searchParams.get("q"), "terraform modules");

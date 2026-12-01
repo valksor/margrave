@@ -62,7 +62,7 @@ export function renderWrap(agent: Agent, i: WrapInput): string {
 export function defaultWrapInput(sea: boolean = isSea(), invoked: string | undefined = process.argv[1]): WrapInput {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const home = process.env["MARGRAVE_HOME"];
-  const resolvedHome = home !== undefined && home !== "" ? path.resolve(home) : undefined;
+  const resolvedHome = home !== undefined && "" !== home ? path.resolve(home) : undefined;
   if (sea) {
     const command = invoked !== undefined && invoked.includes("/") ? path.resolve(invoked) : process.execPath;
     return { command, args: [], home: resolvedHome };

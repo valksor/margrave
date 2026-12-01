@@ -27,17 +27,17 @@ import { home, indexDbFile, isRecord, lstatIfExists, MargraveError, readLegacySo
 import { recoverMigrationRecord } from "./migration-recovery.ts";
 
 async function openMigrationLegacy(state: "legacy" | "journal", journalHash?: string): Promise<{ db: DatabaseSync; version: number }> {
-  if (state === "journal") return lockLegacyCatalog(journalHash);
+  if ("journal" === state) return lockLegacyCatalog(journalHash);
   let legacy: Awaited<ReturnType<typeof openLegacyCatalog>>;
   try {
     legacy = await openLegacyCatalog();
   } catch (err) {
-    if ((await lstatIfExists(`${indexDbFile()}-journal`)) === null) throw err;
+    if (null === (await lstatIfExists(`${indexDbFile()}-journal`))) throw err;
     return lockLegacyCatalog(journalHash);
   }
-  if (legacy === null)
+  if (null === legacy)
     throw new MargraveError(`cannot upgrade the store because ${indexDbFile()} is missing. Restore the complete v0.2.1 backup`);
-  if (legacy.version !== 2) return legacy;
+  if (2 !== legacy.version) return legacy;
   legacy.db.close();
   return lockLegacyCatalog(journalHash);
 }
@@ -60,10 +60,10 @@ async function verifyMigrationContents(
     frontmatter: string;
   }[];
   try {
-    if (legacy.version !== 2 && legacy.version !== 3) throw new MargraveError(`${indexDbFile()} is not a supported margrave catalog`);
+    if (2 !== legacy.version && 3 !== legacy.version) throw new MargraveError(`${indexDbFile()} is not a supported margrave catalog`);
     version = legacy.version;
     await checkLegacyJournalMode(legacy.db);
-    if (version === 3) {
+    if (3 === version) {
       const records = legacy.db.prepare("SELECT id, record FROM sources").all() as { id: string; record: string }[];
       for (const row of records) {
         const record: unknown = JSON.parse(row.record);
@@ -81,11 +81,12 @@ async function verifyMigrationContents(
     if (legacy.db !== live) legacy.db.close();
   }
   if (
-    version === 2 &&
-    (await lstat(sourcesFile()).catch((err: NodeJS.ErrnoException) => {
-      if (err.code === "ENOENT") return null;
-      throw err;
-    })) === null
+    2 === version &&
+    null ===
+      (await lstat(sourcesFile()).catch((err: NodeJS.ErrnoException) => {
+        if ("ENOENT" === err.code) return null;
+        throw err;
+      }))
   )
     throw new MargraveError(`cannot upgrade the store because ${sourcesFile()} is missing. Restore the complete v0.2.1 backup`);
   if (sources === undefined) {
@@ -106,7 +107,7 @@ async function verifyMigrationContents(
     try {
       if (ids.has(rec.id)) throw conflict();
       ids.add(rec.id);
-      if (rec.kind === "git") {
+      if ("git" === rec.kind) {
         const parsed: { kind: "git" | "local"; id?: string; url?: string; subpath?: string } = parseSpec(rec.spec);
         if (parsed.id !== rec.id || parsed.url !== rec.url || parsed.subpath !== rec.subpath) throw conflict();
         const snapshot = gitDir(rec);
@@ -129,12 +130,12 @@ async function verifyMigrationContents(
           )
             return false;
           let indexedDir = row.dir;
-          if (rec.kind === "git" && version === 2) {
+          if ("git" === rec.kind && 2 === version) {
             const marker = `${path.sep}snapshots${path.sep}${rec.id}${path.sep}${rec.snapshot}`;
             const at = row.dir.lastIndexOf(marker);
-            if (!path.isAbsolute(row.dir) || at < 0) return false;
+            if (!path.isAbsolute(row.dir) || 0 > at) return false;
             const suffix = row.dir.slice(at + marker.length);
-            if (suffix !== "" && !suffix.startsWith(path.sep)) return false;
+            if ("" !== suffix && !suffix.startsWith(path.sep)) return false;
             indexedDir = suffix.slice(1);
           }
           return indexedDir === entry.dir;
@@ -154,8 +155,8 @@ async function verifyMigrationContents(
 
 export async function migrateStore(): Promise<boolean> {
   const first = await probeMigrationCatalog();
-  if (first === "current") return false;
-  if (first === "missing" && (await lstatIfExists(sourcesFile())) === null) {
+  if ("current" === first) return false;
+  if ("missing" === first && null === (await lstatIfExists(sourcesFile()))) {
     await readSources();
     return false;
   }
@@ -164,9 +165,9 @@ export async function migrateStore(): Promise<boolean> {
   let live: DatabaseSync | undefined;
   try {
     const state = await probeMigrationCatalog();
-    if (state === "current") return false;
-    if (state === "missing") {
-      if ((await lstatIfExists(sourcesFile())) !== null)
+    if ("current" === state) return false;
+    if ("missing" === state) {
+      if (null !== (await lstatIfExists(sourcesFile())))
         throw new MargraveError(`cannot upgrade the store because ${indexDbFile()} is missing. Restore the complete v0.2.1 backup`);
       await readSources();
       return false;
@@ -175,21 +176,21 @@ export async function migrateStore(): Promise<boolean> {
     live = prepared?.db;
     await cleanupCatalogTemps();
     const legacy = live === undefined ? await openMigrationLegacy(state, prepared?.journalHash) : { db: live, version: 2 };
-    if (legacy.version === 2) live = legacy.db;
+    if (2 === legacy.version) live = legacy.db;
     if (legacy.version === SCHEMA_VERSION) {
       legacy.db.close();
       return false;
     }
     const { version, sources, paths, entries } = await verifyMigrationContents(legacy, live, prepared?.sources);
     const backup = prepared?.backup ?? (await backupMigrationStore(version as 2 | 3, sources));
-    if (version === 2 && prepared === null) await writeMigrationRecord(backup);
-    if (version === 2) {
+    if (2 === version && null === prepared) await writeMigrationRecord(backup);
+    if (2 === version) {
       temp = { db: live!, file: indexDbFile() };
     } else {
       temp = await copyLegacyCatalog();
       temp.db.exec("BEGIN IMMEDIATE");
     }
-    if (version === 2) {
+    if (2 === version) {
       temp.db.exec("CREATE TABLE sources(id TEXT PRIMARY KEY, record TEXT NOT NULL, position INTEGER NOT NULL)");
       putCatalogSources(temp.db, sources);
     }
@@ -203,17 +204,17 @@ export async function migrateStore(): Promise<boolean> {
       insert.run(entry.tokens.name, entry.tokens.description, entry.tokens.headings, entry.tokens.body, entry.id);
     temp.db.exec(MIGRATION_COMMIT_SQL);
     temp.db.close();
-    if (version === 3) await publishCatalog(temp.file);
+    if (3 === version) await publishCatalog(temp.file);
     await repairAliases(sources, sources);
     process.stderr.write(`margrave: store upgraded. Backup: ${backup}\n`);
     return true;
   } finally {
     try {
-      if (temp?.db.isOpen === true) temp.db.close();
+      if (true === temp?.db.isOpen) temp.db.close();
       if (temp !== undefined && temp.file !== indexDbFile()) {
         await cleanupCatalogTemps();
       }
-      if (live?.isOpen === true) live.close();
+      if (true === live?.isOpen) live.close();
     } finally {
       lock.close();
     }

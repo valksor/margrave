@@ -379,7 +379,7 @@ test("bounded skill reads accept the exact size and reject larger files", async 
     const originalStat = handle.stat.bind(handle);
     t.mock.method(handle, "read", (async (buffer: Buffer, offset: number, length: number, position: null) => {
       calls.push([offset, length]);
-      assert.ok(calls.length <= 5, "read budget exceeded");
+      assert.ok(5 >= calls.length, "read budget exceeded");
       if (failRead) throw readError;
       return originalRead(buffer, offset, Math.min(length, 2), position);
     }) as typeof handle.read);

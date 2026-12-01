@@ -38,10 +38,10 @@ async function fixture(t: TestContext, version: 2 | 3) {
   const parent = await tmp("mg-publication-direct-");
   t.after(() => rm(parent, { recursive: true, force: true }));
   const home = path.join(parent, "store");
-  if (version === 2) await copyLegacyStoreFixture(home);
+  if (2 === version) await copyLegacyStoreFixture(home);
   else await mkdir(home);
   useHome(t, home);
-  if (version === 3) {
+  if (3 === version) {
     const local = path.join(parent, "local");
     await mkdir(local);
     await writeSkill(local, "alpha", "Stable orchard description", "# Heading\n\nFresh tangerine tokens.\n");
@@ -104,17 +104,17 @@ test("source migration publication direct rolls back staged v3 failures and clos
         mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
           handles.add(this);
           const file = this.location() ?? "";
-          if (file === path.join(f.home, "writer-lock.db") && sql === "BEGIN IMMEDIATE") captured.set("writer", this);
-          if (path.basename(file).startsWith(".catalog-") && sql === "BEGIN IMMEDIATE") {
+          if (file === path.join(f.home, "writer-lock.db") && "BEGIN IMMEDIATE" === sql) captured.set("writer", this);
+          if (path.basename(file).startsWith(".catalog-") && "BEGIN IMMEDIATE" === sql) {
             captured.set("temp", this);
             stage = file;
           }
-          if (this === captured.get("temp") && sql === MIGRATION_FTS_SQL && mode === "transaction") throw fault;
+          if (this === captured.get("temp") && sql === MIGRATION_FTS_SQL && "transaction" === mode) throw fault;
           return realExec.call(this, sql);
         });
         mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
           handles.add(this);
-          if (mode === "cleanup" && this === captured.get("temp") && sql === "UPDATE skills SET dir = ? WHERE id = ?")
+          if ("cleanup" === mode && this === captured.get("temp") && "UPDATE skills SET dir = ? WHERE id = ?" === sql)
             throw new Error("prepare fault");
           return nativePrepare.call(this, sql);
         });
@@ -126,14 +126,14 @@ test("source migration publication direct rolls back staged v3 failures and clos
           if (args[0] === stage && args[1] === f.index) {
             renames++;
             assert.equal(captured.get("temp")?.isOpen, false);
-            if (mode === "rename") throw fault;
+            if ("rename" === mode) throw fault;
           }
           return nativeRename(...args);
         }) as typeof fs.rename);
         mock.method(fs, "rm", (async (...args: Parameters<typeof fs.rm>) => {
-          if (typeof args[0] === "string" && stage !== undefined && args[0].startsWith(stage)) {
+          if ("string" === typeof args[0] && stage !== undefined && args[0].startsWith(stage)) {
             removals.push(args[0]);
-            if (mode === "cleanup") throw fault;
+            if ("cleanup" === mode) throw fault;
           }
           return nativeRm(...args);
         }) as typeof fs.rm);
@@ -146,9 +146,9 @@ test("source migration publication direct rolls back staged v3 failures and clos
         assert.equal(writer.isOpen, false);
         assert.equal(closes.get(temp), 1);
         assert.equal(closes.get(writer), 1);
-        assert.equal(renames, mode === "rename" ? 1 : 0);
-        assert.ok(removals.length > 0);
-        if (mode === "cleanup") assert.deepEqual(removals, [stage]);
+        assert.equal(renames, "rename" === mode ? 1 : 0);
+        assert.ok(0 < removals.length);
+        if ("cleanup" === mode) assert.deepEqual(removals, [stage]);
         assert.ok(
           removals.every(
             (item) =>
@@ -165,7 +165,7 @@ test("source migration publication direct rolls back staged v3 failures and clos
         assert.deepEqual(rows(f.index), oldRows);
         assert.deepEqual(catalogRecords(f.home), oldSources);
         assert.equal(await readFile(unrelated, "utf8"), "unowned");
-        if (mode !== "cleanup") await assert.rejects(readFile(`${stage}.owner`), { code: "ENOENT" });
+        if ("cleanup" !== mode) await assert.rejects(readFile(`${stage}.owner`), { code: "ENOENT" });
       } finally {
         restore(handles);
       }
@@ -188,11 +188,11 @@ test("source migration publication direct reuses a prepared v2 backup after a ho
   try {
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
       handles.add(this);
-      if (this.location() === path.join(f.home, "writer-lock.db") && sql === "BEGIN IMMEDIATE") captured.set("writer", this);
-      if (this.location() === f.index && sql === "BEGIN" && captured.has("live"))
+      if (this.location() === path.join(f.home, "writer-lock.db") && "BEGIN IMMEDIATE" === sql) captured.set("writer", this);
+      if (this.location() === f.index && "BEGIN" === sql && captured.has("live"))
         assert.fail("opened a legacy reader after recovering the exclusive lock");
       const result = realExec.call(this, sql);
-      if (this.location() === f.index && sql === "BEGIN EXCLUSIVE") captured.set("live", this);
+      if (this.location() === f.index && "BEGIN EXCLUSIVE" === sql) captured.set("live", this);
       return result;
     });
     mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
@@ -255,8 +255,8 @@ test("source migration publication direct clears owned stages before reading leg
   try {
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
       handles.add(this);
-      if (this.location() === path.join(f.home, "writer-lock.db") && sql === "BEGIN IMMEDIATE") captured.set("writer", this);
-      if (this.location() === f.index && sql === "BEGIN IMMEDIATE") captured.set("live", this);
+      if (this.location() === path.join(f.home, "writer-lock.db") && "BEGIN IMMEDIATE" === sql) captured.set("writer", this);
+      if (this.location() === f.index && "BEGIN IMMEDIATE" === sql) captured.set("live", this);
       return realExec.call(this, sql);
     });
     mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
@@ -305,8 +305,8 @@ test("source migration publication direct closes the v3 stage before successful 
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
       handles.add(this);
       const file = this.location() ?? "";
-      if (file === path.join(f.home, "writer-lock.db") && sql === "BEGIN IMMEDIATE") captured.set("writer", this);
-      if (path.basename(file).startsWith(".catalog-") && sql === "BEGIN IMMEDIATE") {
+      if (file === path.join(f.home, "writer-lock.db") && "BEGIN IMMEDIATE" === sql) captured.set("writer", this);
+      if (path.basename(file).startsWith(".catalog-") && "BEGIN IMMEDIATE" === sql) {
         const reader = captured.get("reader");
         assert.ok(reader);
         assert.equal(reader.isOpen, false);
@@ -367,8 +367,8 @@ test("source migration publication direct commits a fresh v2 migration in place 
   try {
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
       handles.add(this);
-      if (this.location() === f.index && sql === "BEGIN IMMEDIATE") captured.set("live", this);
-      if (this.location() === path.join(f.home, "writer-lock.db") && sql === "BEGIN IMMEDIATE") captured.set("writer", this);
+      if (this.location() === f.index && "BEGIN IMMEDIATE" === sql) captured.set("live", this);
+      if (this.location() === path.join(f.home, "writer-lock.db") && "BEGIN IMMEDIATE" === sql) captured.set("writer", this);
       const result = realExec.call(this, sql);
       if (this === captured.get("live") && sql === MIGRATION_COMMIT_SQL) committed = true;
       return result;
@@ -449,11 +449,11 @@ test("source migration publication direct closes a recovered v2 lock on a pre-st
   try {
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
       handles.add(this);
-      if (this.location() === path.join(f.home, "writer-lock.db") && sql === "BEGIN IMMEDIATE") captured.set("writer", this);
-      if (this.location() === f.index && sql === "BEGIN" && captured.has("live"))
+      if (this.location() === path.join(f.home, "writer-lock.db") && "BEGIN IMMEDIATE" === sql) captured.set("writer", this);
+      if (this.location() === f.index && "BEGIN" === sql && captured.has("live"))
         assert.fail("opened a legacy reader after recovering the exclusive lock");
       const result = realExec.call(this, sql);
-      if (this.location() === f.index && sql === "BEGIN EXCLUSIVE") captured.set("live", this);
+      if (this.location() === f.index && "BEGIN EXCLUSIVE" === sql) captured.set("live", this);
       return result;
     });
     mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {

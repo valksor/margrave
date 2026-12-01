@@ -39,18 +39,18 @@ export const HOSTED_SUGGESTION_GUIDANCE =
 const component = /^(?!-)(?!\.{1,2}$)[a-zA-Z0-9._-]+$/u;
 
 function installedRepo(record: SourceRecord): string | undefined {
-  if (record.kind !== "git" || record.subpath !== "") return undefined;
+  if ("git" !== record.kind || "" !== record.subpath) return undefined;
   const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+)\/([^/]+?)(?:\.git)?\/?$/iu.exec(
     record.url as string,
   );
-  if (match === null) return undefined;
+  if (null === match) return undefined;
   return `${match[1]}/${match[2]}`.toLowerCase();
 }
 
 async function catalog(catalogQuery: string, limit: number, installed: Map<string, SourceRecord[]>): Promise<Suggestion[]> {
   let body: { skills?: unknown } | null;
   try {
-    const query = new URLSearchParams({ q: catalogQuery, limit: String(installed.size > 0 ? MAX_LIMIT : limit) });
+    const query = new URLSearchParams({ q: catalogQuery, limit: String(0 < installed.size ? MAX_LIMIT : limit) });
     const response = await fetch(`${SKILLS_SH_ORIGIN}/api/search?${query.toString()}`, {
       signal: AbortSignal.timeout(2500),
       redirect: "error",
@@ -60,15 +60,15 @@ async function catalog(catalogQuery: string, limit: number, installed: Map<strin
   } catch {
     return [];
   }
-  if (body === null || !Array.isArray(body.skills)) return [];
+  if (null === body || !Array.isArray(body.skills)) return [];
   const result: Suggestion[] = [];
   const seen = new Set<string>();
   for (const row of body.skills as unknown[]) {
-    if (typeof row !== "object" || row === null || !("source" in row) || !("skillId" in row)) continue;
-    if (typeof row.source !== "string" || typeof row.skillId !== "string") continue;
+    if ("object" !== typeof row || null === row || !("source" in row) || !("skillId" in row)) continue;
+    if ("string" !== typeof row.source || "string" !== typeof row.skillId) continue;
     const parts = row.source.split("/");
     if (
-      parts.length !== 2 ||
+      2 !== parts.length ||
       !/^(?=.{1,39}$)[a-z0-9]+(?:-[a-z0-9]+)*$/iu.test(parts[0] as string) ||
       !component.test(parts[1] as string) ||
       /\.git$/iu.test(parts[1] as string)
@@ -86,7 +86,7 @@ async function catalog(catalogQuery: string, limit: number, installed: Map<strin
       source: row.source,
       url: `${SKILLS_SH_ORIGIN}/${id}`,
       installCommand:
-        existing.length === 0
+        0 === existing.length
           ? `margrave install ${row.source} --skill ${row.skillId}`
           : `margrave update ${existing[0]!.id} --skill ${row.skillId}`,
     });
@@ -104,13 +104,13 @@ function enrichRecommendations(ctx: Context, hits: FindHit[]): Recommendation[] 
     };
     const source = ctx.sources.find((item) => item.id === row.source);
     const frontmatter = parseFrontmatter(row.frontmatter);
-    const license = typeof frontmatter === "object" && frontmatter !== null && "license" in frontmatter ? frontmatter.license : null;
-    const scan = source?.scan?.tree != null ? source.scan : undefined;
+    const license = "object" === typeof frontmatter && null !== frontmatter && "license" in frontmatter ? frontmatter.license : null;
+    const scan = null != source?.scan?.tree ? source.scan : undefined;
     return {
       ...hit,
       source: row.source,
       commit: source?.commit ?? null,
-      license: typeof license === "string" ? license : null,
+      license: "string" === typeof license ? license : null,
       scanVerdict: scan?.verdict ?? "unknown",
       scanOverridden: scan?.overridden ?? null,
     };
@@ -130,9 +130,9 @@ interface InstalledSearch {
 export function parseFindCategory(category: string | undefined): string | null | undefined {
   if (category === undefined || category.length > MAX_CATEGORY_LENGTH) return undefined;
   const name = category.trim().toLowerCase();
-  if (name === "general") return null;
+  if ("general" === name) return null;
   const terms = [...new Set(tokenize(name))];
-  if (terms.length === 0 || terms.length > MAX_QUERY_TERMS) return undefined;
+  if (0 === terms.length || terms.length > MAX_QUERY_TERMS) return undefined;
   return `{name headings} : (${terms.map((term) => `"${term}"`).join(" AND ")})`;
 }
 
@@ -161,7 +161,7 @@ export async function searchSkills(
 ): Promise<{ hits: Recommendation[]; noSources: boolean; suggestions: Suggestion[]; clarification?: Clarification }> {
   const ctx = await loadContext();
   let result: { hits: Recommendation[]; clarification?: Clarification } = { hits: [] };
-  if (ctx !== null) {
+  if (null !== ctx) {
     try {
       result = searchInstalled(ctx, { task, categoryQuery, limit, explain, allowedSources, browse });
     } finally {
@@ -170,9 +170,9 @@ export async function searchSkills(
   }
   const { hits, clarification } = result;
   if (clarification) return { hits, noSources: false, suggestions: [], clarification };
-  const noSources = ctx === null;
+  const noSources = null === ctx;
   const publicQuery = catalogQuery?.trim();
-  if (!skillsSh || !publicQuery || hits.some((hit) => hit.recommended !== false)) return { hits, noSources, suggestions: [] };
+  if (!skillsSh || !publicQuery || hits.some((hit) => false !== hit.recommended)) return { hits, noSources, suggestions: [] };
   const installed = new Map<string, SourceRecord[]>();
   const sources = new Map(ctx?.sources.map((source) => [source.id, source] as const));
   for (const id of [...sources.keys()].sort()) {
@@ -186,7 +186,7 @@ export async function searchSkills(
 }
 
 export function formatSuggestions(suggestions: readonly Suggestion[], hosted = false): string {
-  if (suggestions.length === 0) return "";
+  if (0 === suggestions.length) return "";
   if (hosted) return `\n\nskills.sh suggestions\n${suggestions.map((s) => `  ${s.url}`).join("\n")}\n${HOSTED_SUGGESTION_GUIDANCE}`;
   return `\n\nskills.sh suggestions\n${suggestions.map((s) => `  ${s.url}\n  Manual ${s.installCommand.startsWith("margrave update ") ? "update" : "install"}: ${s.installCommand}`).join("\n")}`;
 }

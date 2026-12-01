@@ -32,7 +32,7 @@ function fail(message) {
 
 function versionOf(bin) {
   const r = spawnSync(bin, ["--version"], { encoding: "utf8" });
-  return r.status === 0 ? r.stdout.trim() : null;
+  return 0 === r.status ? r.stdout.trim() : null;
 }
 
 const stamp = path.join(target, "VERSION");
@@ -75,11 +75,11 @@ try {
     input: data,
   });
   if (tar.error) fail(`could not unpack ${url}: ${tar.error.message}`);
-  if (tar.status !== 0) fail(`could not unpack ${url}: ${tar.stderr.trim() || `tar exited ${tar.status}`}`);
+  if (0 !== tar.status) fail(`could not unpack ${url}: ${tar.stderr.trim() || `tar exited ${tar.status}`}`);
 
   chmodSync(path.join(out, "ripwire"), 0o755);
   const reported = versionOf(path.join(out, "ripwire"));
-  if (reported === null || !reported.includes(VERSION)) {
+  if (null === reported || !reported.includes(VERSION)) {
     fail(`the unpacked ripwire does not report ${VERSION} (got ${reported ?? "no output"})`);
   }
 

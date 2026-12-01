@@ -49,14 +49,14 @@ test("spec parsing is checked in order: local, git URL, GitHub", () => {
 
   const https = parseSpec("https://github.com/vercel-labs/agent-skills.git");
   assert.equal(https.kind, "git");
-  if (https.kind === "git") {
+  if ("git" === https.kind) {
     assert.equal(https.url, "https://github.com/vercel-labs/agent-skills.git");
     assert.equal(https.id, "github.com__vercel-labs__agent-skills");
   }
   const ssh = parseSpec("git@github.com:owner/repo.git");
-  assert.equal(ssh.kind === "git" && ssh.id, "github.com__owner__repo");
+  assert.equal("git" === ssh.kind && ssh.id, "github.com__owner__repo");
   const file = parseSpec("file:///tmp/some/repo");
-  assert.equal(file.kind === "git" && file.id, "tmp__some__repo");
+  assert.equal("git" === file.kind && file.id, "tmp__some__repo");
 
   assert.deepEqual(parseSpec("vercel-labs/agent-skills"), {
     kind: "git",
@@ -119,7 +119,7 @@ test("source ids stay inside [A-Za-z0-9._-]+ and are never . or ..", () => {
     let id: string;
     try {
       const p = parseSpec(spec);
-      id = p.kind === "git" ? p.id : "";
+      id = "git" === p.kind ? p.id : "";
     } catch {
       continue;
     }
@@ -149,7 +149,7 @@ test("a git URL that cannot be parsed, a repo name that is only .git, and a URL 
     (e: unknown) => e instanceof UsageError && /unrecognized source "owner\/\.git"/u.test(e.message),
   );
   const bare = parseSpec("https://github.com");
-  assert.equal(bare.kind === "git" && bare.id, "github.com");
+  assert.equal("git" === bare.kind && bare.id, "github.com");
 });
 
 test("update propagates a missing Git executable for a valid ref", async (t) => {
@@ -385,8 +385,8 @@ test("source Git direct clones short and qualified refs", async (t) => {
   const url = "https://example.test/repo";
   const dest = "/synthetic/clone";
   for (const ref of [null, "branch", "refs/heads/main", "refs/tags/v1"]) {
-    const qualified = ref !== null && ref.startsWith("refs/");
-    const expected = [["clone", "--depth", "1", ...(ref !== null && !qualified ? ["--branch", ref] : []), "--", url, dest]];
+    const qualified = null !== ref && ref.startsWith("refs/");
+    const expected = [["clone", "--depth", "1", ...(null !== ref && !qualified ? ["--branch", ref] : []), "--", url, dest]];
     if (qualified) expected.push(["-C", dest, "fetch", "--depth", "1", "origin", ref], ["-C", dest, "checkout", "--detach", "FETCH_HEAD"]);
     expected.push(["-C", dest, "rev-parse", "HEAD"]);
     await withSyntheticGit(

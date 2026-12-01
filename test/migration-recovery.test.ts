@@ -62,16 +62,16 @@ DatabaseSync.prototype.exec = function(sql) {
     );
     const stopped = await runCli(["migrate"], { home, nodeArgs: ["--import", preload] });
     assert.notEqual(stopped.code, 0, checkpoint);
-    if (checkpoint === "nonhot")
+    if ("nonhot" === checkpoint)
       assert.equal((await readFile(path.join(home, "index.db-journal"))).subarray(0, 8).toString("hex"), "0000000000000000");
     const retried = await runCli(["find", "--category", "general", "release upgrade", "--json"], {
       home,
       extra: { TAR_OPTIONS: "--not-a-real-tar-option" },
     });
     assert.equal(retried.code, 0, `${checkpoint}: ${retried.stderr}`);
-    assert.ok(JSON.parse(retried.stdout).results.length > 0, checkpoint);
+    assert.ok(0 < JSON.parse(retried.stdout).results.length, checkpoint);
     assert.equal((await readdir(parent)).filter((name) => name.startsWith(".margrave-upgrade-v2-")).length, 1, checkpoint);
-    assert.equal(retried.stderr.includes("store upgraded. Backup:"), checkpoint !== "committed", checkpoint);
+    assert.equal(retried.stderr.includes("store upgraded. Backup:"), "committed" !== checkpoint, checkpoint);
   }
 });
 
@@ -108,7 +108,7 @@ DatabaseSync.prototype.exec = function(sql) { if (sql.startsWith("CREATE TABLE s
   });
   const exited = once(retry, "close");
   t.after(async () => {
-    if (retry.exitCode === null && retry.signalCode === null) retry.kill();
+    if (null === retry.exitCode && null === retry.signalCode) retry.kill();
     await exited;
   });
   assert.equal(await Promise.race([once(retry, "message").then(([message]) => message), exited.then(() => `exited: ${stderr}`)]), "locked");
@@ -188,40 +188,40 @@ DatabaseSync.prototype.exec = function(sql) { const result = exec.call(this, sql
     const preload = path.join(parent, "failure.mjs");
     await writeFile(
       preload,
-      failure === "short-header"
+      "short-header" === failure
         ? `import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 const open = fs.open;
 fs.open = async function(file, ...args) { const handle = await open.call(this, file, ...args); if (file === ${JSON.stringify(journal)}) await fs.truncate(file, 1); return handle; };
 syncBuiltinESMExports();\n`
-        : failure === "scratch-open"
+        : "scratch-open" === failure
           ? `import { DatabaseSync } from "node:sqlite";
 const prepare = DatabaseSync.prototype.prepare;
 DatabaseSync.prototype.prepare = function(sql) { if (sql === "PRAGMA user_version" && this.location("main").includes(".margrave-upgrade-tmp-")) throw new Error("scratch failure"); return prepare.call(this, sql); };\n`
-          : failure === "timeout" || failure === "exclusive-error"
+          : "timeout" === failure || "exclusive-error" === failure
             ? `import { DatabaseSync } from "node:sqlite";
 const exec = DatabaseSync.prototype.exec;
-DatabaseSync.prototype.exec = function(sql) { if (sql === "BEGIN EXCLUSIVE") throw Object.assign(new Error("failure"), { errcode: ${failure === "timeout" ? 5 : 10} }); return exec.call(this, sql); };\n`
+DatabaseSync.prototype.exec = function(sql) { if (sql === "BEGIN EXCLUSIVE") throw Object.assign(new Error("failure"), { errcode: ${"timeout" === failure ? 5 : 10} }); return exec.call(this, sql); };\n`
             : `import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 const copyFile = fs.copyFile;
-fs.copyFile = async function(from, to, ...args) { await copyFile.call(this, from, to, ...args); if (String(to).includes(".margrave-upgrade-tmp-") && String(to).endsWith("index.db-journal")) await fs.writeFile(${failure === "wal-race" ? JSON.stringify(`${index}-wal`) : "to"}, "corrupt"); };
+fs.copyFile = async function(from, to, ...args) { await copyFile.call(this, from, to, ...args); if (String(to).includes(".margrave-upgrade-tmp-") && String(to).endsWith("index.db-journal")) await fs.writeFile(${"wal-race" === failure ? JSON.stringify(`${index}-wal`) : "to"}, "corrupt"); };
 syncBuiltinESMExports();\n`,
     );
     const failed = await runCli(["migrate"], { home, nodeArgs: ["--import", preload] });
     assert.equal(failed.code, 1, failure);
     assert.match(
       failed.stderr,
-      failure === "timeout"
+      "timeout" === failure
         ? /another Margrave writer holds the legacy catalog lock/u
-        : failure === "exclusive-error"
+        : "exclusive-error" === failure
           ? /cannot verify the interrupted Margrave upgrade/u
           : /cannot verify the Margrave upgrade journal/u,
     );
     assert.deepEqual(await readFile(index), beforeIndex);
-    if (failure === "short-header") await writeFile(journal, beforeJournal);
+    if ("short-header" === failure) await writeFile(journal, beforeJournal);
     else assert.deepEqual(await readFile(journal), beforeJournal);
-    if (failure === "wal-race") await rm(`${index}-wal`);
+    if ("wal-race" === failure) await rm(`${index}-wal`);
     const retried = await runCli(["migrate"], { home });
     assert.equal(retried.code, 0, retried.stderr);
     assert.equal(indexRows(home).length, 1);
@@ -302,9 +302,9 @@ syncBuiltinESMExports();\n`,
     assert.equal(failed.code, 1, point);
     assert.match(
       failed.stderr,
-      point === "schema" ? /cannot verify the Margrave upgrade journal/u : /cannot verify the interrupted Margrave upgrade/u,
+      "schema" === point ? /cannot verify the Margrave upgrade journal/u : /cannot verify the interrupted Margrave upgrade/u,
     );
-    if (point !== "allocation") assert.deepEqual(await readFile(index), original);
+    if ("allocation" !== point) assert.deepEqual(await readFile(index), original);
     const retry = await runCli(["migrate"], { home });
     assert.equal(retry.code, 0, retry.stderr);
     assert.equal(indexRows(home).length, 1);
@@ -379,7 +379,7 @@ db.close(); process.disconnect();\n`;
     const old = spawn(process.execPath, ["--input-type=module", "-e", oldScript], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
     const oldExit = once(old, "close");
     t.after(async () => {
-      if (old.exitCode === null && old.signalCode === null) old.kill();
+      if (null === old.exitCode && null === old.signalCode) old.kill();
       await oldExit;
     });
     assert.equal(
@@ -425,7 +425,7 @@ DatabaseSync.prototype.exec = function(sql) { if (point === "exclusive" && sql =
     });
     const retryExit = once(retry, "close");
     t.after(async () => {
-      if (retry.exitCode === null && retry.signalCode === null) retry.kill();
+      if (null === retry.exitCode && null === retry.signalCode) retry.kill();
       await retryExit;
     });
     assert.equal(
@@ -437,7 +437,7 @@ DatabaseSync.prototype.exec = function(sql) { if (point === "exclusive" && sql =
       await Promise.race([once(old, "message").then(([message]) => message), oldExit.then(() => "old writer exited")]),
       "rejected",
     );
-    if (point === "exclusive") await writeFile(fifo, "x");
+    if ("exclusive" === point) await writeFile(fifo, "x");
     else retry.send("continue");
     assert.equal((await retryExit)[0], 0, stderr);
     assert.equal((await readdir(parent)).filter((name) => name.startsWith(".margrave-upgrade-v2-")).length, 1);
@@ -476,32 +476,32 @@ DatabaseSync.prototype.exec = function(sql) { if (sql.startsWith("CREATE TABLE s
     assert.notEqual((await runCli(["migrate"], { home, nodeArgs: ["--import", preload] })).code, 0);
     const sourceFile = path.join(home, "sources.json");
     const marker = JSON.parse(await readFile(sourceFile, "utf8")) as { backup: string; catalogInode: string; [key: string]: unknown };
-    if (damage === "record") {
+    if ("record" === damage) {
       marker.catalogInode = "0";
       await writeFile(sourceFile, JSON.stringify(marker));
-    } else if (damage === "extra" || damage === "phase" || damage === "path" || damage === "digest") {
-      if (damage === "extra") marker["unexpected"] = true;
-      if (damage === "phase") marker["phase"] = "committed";
-      if (damage === "path") marker.backup = "../outside";
-      if (damage === "digest") marker["indexSha256"] = "invalid";
+    } else if ("extra" === damage || "phase" === damage || "path" === damage || "digest" === damage) {
+      if ("extra" === damage) marker["unexpected"] = true;
+      if ("phase" === damage) marker["phase"] = "committed";
+      if ("path" === damage) marker.backup = "../outside";
+      if ("digest" === damage) marker["indexSha256"] = "invalid";
       await writeFile(sourceFile, JSON.stringify(marker));
-    } else if (damage === "backup") {
+    } else if ("backup" === damage) {
       await writeFile(path.join(parent, marker.backup, "store.tar"), "changed");
-    } else if (damage === "backup-mode") {
+    } else if ("backup-mode" === damage) {
       await chmod(path.join(parent, marker.backup), 0o755);
-    } else if (damage === "missing-manifest") {
+    } else if ("missing-manifest" === damage) {
       await rm(path.join(parent, marker.backup, "manifest.json"));
-    } else if (damage === "manifest-identity" || damage === "backup-key") {
+    } else if ("manifest-identity" === damage || "backup-key" === damage) {
       const manifestFile = path.join(parent, marker.backup, "manifest.json");
       const manifest = JSON.parse(await readFile(manifestFile, "utf8")) as { store: string; inventorySha256: string };
-      if (damage === "manifest-identity") manifest.store = "/another-store";
+      if ("manifest-identity" === damage) manifest.store = "/another-store";
       else manifest.inventorySha256 = "0".repeat(64);
       await writeFile(manifestFile, JSON.stringify(manifest));
-    } else if (damage === "archive-missing" || damage === "archive-index") {
+    } else if ("archive-missing" === damage || "archive-index" === damage) {
       const archiveRoot = path.join(parent, "archive-input");
       await mkdir(archiveRoot);
       await writeFile(path.join(archiveRoot, "sources.json"), "[]\n");
-      if (damage === "archive-index") await writeFile(path.join(archiveRoot, "index.db"), "changed");
+      if ("archive-index" === damage) await writeFile(path.join(archiveRoot, "index.db"), "changed");
       const archive = path.join(parent, marker.backup, "store.tar");
       execFileSync("/usr/bin/tar", [
         "-cf",
@@ -509,7 +509,7 @@ DatabaseSync.prototype.exec = function(sql) { if (sql.startsWith("CREATE TABLE s
         "-C",
         archiveRoot,
         "./sources.json",
-        ...(damage === "archive-index" ? ["./index.db"] : []),
+        ...("archive-index" === damage ? ["./index.db"] : []),
       ]);
       const manifestFile = path.join(parent, marker.backup, "manifest.json");
       const manifest = JSON.parse(await readFile(manifestFile, "utf8")) as { archiveSha256: string };
@@ -517,10 +517,10 @@ DatabaseSync.prototype.exec = function(sql) { if (sql.startsWith("CREATE TABLE s
         .update(await readFile(archive))
         .digest("hex");
       await writeFile(manifestFile, JSON.stringify(manifest));
-    } else if (damage === "catalog-hash") {
+    } else if ("catalog-hash" === damage) {
       const index = path.join(home, "index.db");
       await writeFile(index, Buffer.concat([await readFile(index), Buffer.from("changed")]));
-    } else if (damage === "journal") {
+    } else if ("journal" === damage) {
       await writeFile(path.join(home, "index.db-journal"), "unrelated journal");
     } else {
       await writeFile(path.join(home, "index.db-journal"), Buffer.alloc(512));

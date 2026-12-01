@@ -343,7 +343,7 @@ test("lock export API reads sorted source entries and closes the catalog", async
     const prepareDescriptor = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare");
     assert.ok(prepareDescriptor?.value);
     const prepareMock = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-      if (sql === "SELECT id, hash AS revision, manifest, dir FROM skills WHERE source = ? ORDER BY id")
+      if ("SELECT id, hash AS revision, manifest, dir FROM skills WHERE source = ? ORDER BY id" === sql)
         throw new Error("inventory query reached");
       return (prepareDescriptor.value as typeof DatabaseSync.prototype.prepare).call(this, sql);
     });
@@ -391,7 +391,7 @@ test("lock verification compares the real snapshot, indexed inventory, manifest 
   }
   await symlink(path.join(dir, "skill"), path.join(dir, "link"));
   const scan = await scanSource(dir, false, dir);
-  assert.ok(scan.warnings.length > 0);
+  assert.ok(0 < scan.warnings.length);
   const entries = toEntries(rec.id, scan.skills, (d) => path.relative(dir, d));
   assert.equal(entries.length, 2);
   const entry = entries[0]!;
@@ -455,7 +455,7 @@ async function directRestoreFixture(home: string, selected: boolean) {
     commit,
     snapshot: `${commit}-${"d".repeat(16)}`,
     installedAt: "2026-01-01T00:00:00.000Z",
-    ...(selection === null ? {} : { selection }),
+    ...(null === selection ? {} : { selection }),
   };
   const dir = path.join(home, "snapshots", record.id, record.snapshot);
   for (const name of selected ? ["first", "second", "third"] : ["first", "second"]) {
@@ -466,7 +466,7 @@ async function directRestoreFixture(home: string, selected: boolean) {
   assert.equal(scan.skills.length, selected ? 3 : 2);
   const entries = toEntries(
     record.id,
-    scan.skills.filter((skill) => selection === null || selection.includes(skill.name)),
+    scan.skills.filter((skill) => null === selection || selection.includes(skill.name)),
     (d) => path.relative(dir, d),
   );
   const lock = parseLock({
@@ -562,15 +562,15 @@ for (const mode of ["success", "identity", "ref", "row", "already"] as const)
     const { marker, scan } = await directPending(home, fixture);
     const old = {
       ...fixture.record,
-      snapshot: mode === "already" ? fixture.record.snapshot : `${fixture.record.commit}-${"e".repeat(16)}`,
-      ...(mode === "ref" ? { ref: "refs/heads/other" } : {}),
-      ...(mode === "already" ? { scan } : {}),
+      snapshot: "already" === mode ? fixture.record.snapshot : `${fixture.record.commit}-${"e".repeat(16)}`,
+      ...("ref" === mode ? { ref: "refs/heads/other" } : {}),
+      ...("already" === mode ? { scan } : {}),
     };
-    if (mode === "success") await cp(fixture.dir, path.join(home, "snapshots", old.id, old.snapshot), { recursive: true });
+    if ("success" === mode) await cp(fixture.dir, path.join(home, "snapshots", old.id, old.snapshot), { recursive: true });
     const { local, entries: localEntries } = await unrelatedLocalFixture(home, fixture);
     assert.ok(local.id < fixture.record.id);
     await seedIndex([...localEntries, ...fixture.entries], [local, old]);
-    if (mode === "row") {
+    if ("row" === mode) {
       const db = new DatabaseSync(path.join(home, "index.db"));
       try {
         db.prepare("UPDATE skills SET manifest = ? WHERE id = ?").run("changed", fixture.entries[0]!.id);
@@ -582,7 +582,7 @@ for (const mode of ["success", "identity", "ref", "row", "already"] as const)
     const db = new DatabaseSync(path.join(home, "index.db"), { readOnly: true });
     const rows = indexedEntries(db, fixture.record.id).map((row) => ({ ...row }));
     const localRows = indexedEntries(db, local.id).map((row) => ({ ...row }));
-    if (mode === "success") {
+    if ("success" === mode) {
       await verifyInstalled(old, fixture.lock.sources[0]!, db);
       await verifyInstalled({ ...fixture.record, scan }, fixture.lock.sources[0]!, db);
     }
@@ -594,16 +594,16 @@ for (const mode of ["success", "identity", "ref", "row", "already"] as const)
     const contents = JSON.stringify({
       source: fixture.lock.sources[0],
       record: next,
-      original: mode === "identity" ? "f".repeat(64) : original,
+      original: "identity" === mode ? "f".repeat(64) : original,
     });
     await writeFile(marker, contents);
     const before = await readFile(path.join(home, "index.db"));
     const output: string[] = [];
     const restore = () => restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, (line) => output.push(line));
-    if (mode === "identity" || mode === "ref" || mode === "row") {
+    if ("identity" === mode || "ref" === mode || "row" === mode) {
       const real = fsp.readdir;
       let destinationReads = 0;
-      if (mode === "identity") {
+      if ("identity" === mode) {
         mock.method(fsp, "readdir", ((dir: string, ...args: unknown[]) => {
           if (dir === fixture.dir) destinationReads++;
           return (real as (...a: unknown[]) => Promise<unknown>)(dir, ...args);
@@ -612,7 +612,7 @@ for (const mode of ["success", "identity", "ref", "row", "already"] as const)
       }
       try {
         await assert.rejects(restore(), { message: `installed source differs from the lock: ${fixture.record.id}` });
-        if (mode === "identity") assert.equal(destinationReads, 0);
+        if ("identity" === mode) assert.equal(destinationReads, 0);
       } finally {
         mock.restoreAll();
         syncBuiltinESMExports();
@@ -622,8 +622,8 @@ for (const mode of ["success", "identity", "ref", "row", "already"] as const)
       assert.deepEqual(output, []);
     } else {
       await restore();
-      assert.deepEqual(output, [`${mode === "already" ? "already restored" : "restored"} ${fixture.record.id}`]);
-      assert.deepEqual(catalogRecords(home), [local, mode === "already" ? originalRecord : next]);
+      assert.deepEqual(output, [`${"already" === mode ? "already restored" : "restored"} ${fixture.record.id}`]);
+      assert.deepEqual(catalogRecords(home), [local, "already" === mode ? originalRecord : next]);
       const after = new DatabaseSync(path.join(home, "index.db"), { readOnly: true });
       try {
         assert.deepEqual(
@@ -637,7 +637,7 @@ for (const mode of ["success", "identity", "ref", "row", "already"] as const)
       } finally {
         after.close();
       }
-      if (mode === "already") assert.deepEqual(await readFile(path.join(home, "index.db")), before);
+      if ("already" === mode) assert.deepEqual(await readFile(path.join(home, "index.db")), before);
       assert.equal(existsSync(marker), false);
     }
     assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
@@ -691,8 +691,8 @@ test("lock restore direct compares the recorded tree before its own scan", async
   mock.method(fsp, "readdir", (async (p: string, ...args: unknown[]) => {
     const entries = await (real as (...a: unknown[]) => Promise<{ name: string }[]>)(p, ...args);
     // The first listing is the hash compared with the recorded tree, so a difference is refused before the scan runs.
-    if (p === fixture.dir && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++count === 1)
-      return entries.filter((entry) => entry.name !== "second");
+    if (p === fixture.dir && true === (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes && 1 === ++count)
+      return entries.filter((entry) => "second" !== entry.name);
     return entries;
   }) as typeof fsp.readdir);
   syncBuiltinESMExports();
@@ -736,8 +736,8 @@ test("lock restore direct compares the recorded tree before its scan when it res
     const entries = await (real as (...a: unknown[]) => Promise<{ name: string }[]>)(p, ...args);
     // The staged clone is the one directory named after the source that sits under a restore- stage.
     const staged = p.endsWith(`${path.sep}${id}`) && p.includes(`${path.sep}staging${path.sep}restore-`);
-    if (staged && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++listings === 1)
-      return entries.filter((entry) => entry.name !== "skills");
+    if (staged && true === (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes && 1 === ++listings)
+      return entries.filter((entry) => "skills" !== entry.name);
     return entries;
   }) as typeof fsp.readdir);
   syncBuiltinESMExports();
@@ -767,7 +767,7 @@ const installedWithLock = async (t: TestContext): Promise<{ home: string; id: st
 };
 
 test("lock restore direct replaces an installed snapshot with a skill file it cannot read", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  if (0 === process.getuid?.()) return t.skip("a file mode of 000 does not stop root");
   const installed = await installedWithLock(t);
   const { home, id, lock, snapshot } = installed;
   const file = path.join(home, "snapshots", id, snapshot, "skills", "react-perf", "SKILL.md");
@@ -781,7 +781,7 @@ test("lock restore direct replaces an installed snapshot with a skill file it ca
 });
 
 test("lock restore direct leaves a snapshot alone when only a file outside the skills cannot be read", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  if (0 === process.getuid?.()) return t.skip("a file mode of 000 does not stop root");
   const installed = await installedWithLock(t);
   const { home, id, lock, snapshot } = installed;
   const readme = path.join(home, "snapshots", id, snapshot, "README.md");
@@ -794,7 +794,7 @@ test("lock restore direct leaves a snapshot alone when only a file outside the s
 });
 
 test("lock restore direct fails while a pending snapshot cannot be read, until it can", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  if (0 === process.getuid?.()) return t.skip("a file mode of 000 does not stop root");
   const home = await tmp("mg-home-");
   useHome(t, home);
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -839,8 +839,8 @@ for (const mode of ["ref", "snapshot", "matching"] as const)
     const next = { ...fixture.record, scan: pending.scan };
     const competing = {
       ...next,
-      ...(mode === "ref" ? { ref: "refs/heads/other" } : {}),
-      ...(mode === "snapshot" ? { snapshot: `${fixture.record.commit}-${"e".repeat(16)}` } : {}),
+      ...("ref" === mode ? { ref: "refs/heads/other" } : {}),
+      ...("snapshot" === mode ? { snapshot: `${fixture.record.commit}-${"e".repeat(16)}` } : {}),
     };
     const competingEntry = { ...fixture.entries[0]!, dir: "competing-directory" };
     const hook = changeAtLock(t, 3, () => {
@@ -849,7 +849,7 @@ for (const mode of ["ref", "snapshot", "matching"] as const)
     });
     const output: string[] = [];
     const restore = () => restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, (line) => output.push(line));
-    if (mode === "matching") {
+    if ("matching" === mode) {
       await restore();
       assert.deepEqual(output, [`restored ${fixture.record.id}`]);
       assert.deepEqual(catalogRecords(home), [local, next]);
@@ -867,7 +867,7 @@ for (const mode of ["ref", "snapshot", "matching"] as const)
         indexedEntries(after, local.id).map((row) => ({ ...row })),
         localRows,
       );
-      const expected = mode === "matching" ? fixture.entries : [competingEntry];
+      const expected = "matching" === mode ? fixture.entries : [competingEntry];
       assert.deepEqual(
         indexedEntries(after, fixture.record.id).map((row) => ({ ...row })),
         expected.map(({ id, revision, manifest, dir }) => ({ id, revision, manifest, dir })).sort((a, b) => a.id.localeCompare(b.id)),
@@ -893,7 +893,7 @@ test("lock restore direct verifies an installed source after an unrelated source
   const close = mock.method(DatabaseSync.prototype, "close");
   try {
     await restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, (line) => output.push(line));
-    const preflight = prepare.mock.calls.find(({ arguments: [sql] }) => sql === "SELECT id, record FROM sources ORDER BY position")?.this;
+    const preflight = prepare.mock.calls.find(({ arguments: [sql] }) => "SELECT id, record FROM sources ORDER BY position" === sql)?.this;
     assert.ok(preflight);
     assert.equal(close.mock.calls.filter((call) => call.this === preflight).length, 1);
   } finally {
@@ -1000,7 +1000,7 @@ for (const mode of ["success", "row", "destination", "stat"] as const)
     const ctx = { log: (): void => {}, allowUnsafe: false };
     const { id } = await installSource(repo.url, null, ctx);
     const lock = await exportLock([]);
-    if (mode === "row") {
+    if ("row" === mode) {
       const db = new DatabaseSync(path.join(home, "index.db"));
       try {
         db.prepare("UPDATE skills SET manifest = ? WHERE id = ?").run("changed", lock.sources[0]!.skills[0]!.id);
@@ -1026,23 +1026,23 @@ for (const mode of ["success", "row", "destination", "stat"] as const)
     const output: string[] = [];
     const error = Object.assign(new Error("final destination denied"), { code: "EACCES" });
     let reads = 0;
-    if (mode === "stat") {
+    if ("stat" === mode) {
       const real = fsp.lstat;
       mock.method(fsp, "lstat", ((file: string, ...args: unknown[]) =>
-        file === destination && ++reads === 2
+        file === destination && 2 === ++reads
           ? Promise.reject(error)
           : (real as (...a: unknown[]) => Promise<unknown>)(file, ...args)) as typeof fsp.lstat);
       syncBuiltinESMExports();
     }
     const hook =
-      mode === "destination"
+      "destination" === mode
         ? changeAtLock(t, 3, () => {
             mkdirSync(destination, { recursive: true });
             writeFileSync(path.join(destination, "competitor"), "retained");
           })
         : undefined;
     const restore = () => restoreLock(lock, ctx, (line) => output.push(line));
-    if (mode === "success") {
+    if ("success" === mode) {
       await restore();
       assert.deepEqual(output, [`restored ${id}`]);
       assert.deepEqual(catalogRecords(home), [next]);
@@ -1059,20 +1059,20 @@ for (const mode of ["success", "row", "destination", "stat"] as const)
     } else {
       await assert.rejects(
         restore(),
-        mode === "stat"
+        "stat" === mode
           ? (err: unknown) => err === error
           : {
-              message: `${mode === "row" ? "installed source differs from the lock" : "pending restore record is malformed"}: ${id}`,
+              message: `${"row" === mode ? "installed source differs from the lock" : "pending restore record is malformed"}: ${id}`,
             },
       );
       assert.deepEqual(await readFile(path.join(home, "index.db")), before);
       assert.equal(await readFile(marker, "utf8"), contents);
       assert.deepEqual(output, []);
-      if (mode === "destination") {
+      if ("destination" === mode) {
         assert.equal(hook!.fired(), true);
         assert.equal(await readFile(path.join(destination, "competitor"), "utf8"), "retained");
       }
-      if (mode === "stat") assert.equal(reads, 2);
+      if ("stat" === mode) assert.equal(reads, 2);
     }
     assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
   });
@@ -1087,7 +1087,7 @@ for (const mode of ["original-record", "original-row", "verified-row", "marker",
       await rm(home, { recursive: true, force: true });
     });
     const fixture = await directRestoreFixture(home, false);
-    const originalBacked = mode === "original-record" || mode === "original-row" || mode === "reuse";
+    const originalBacked = "original-record" === mode || "original-row" === mode || "reuse" === mode;
     const old = { ...fixture.record, snapshot: originalBacked ? `${fixture.record.commit}-${"e".repeat(16)}` : fixture.record.snapshot };
     await seedIndex(fixture.entries, [old]);
     const originalRecord = catalogRecords(home)[0]!;
@@ -1102,7 +1102,7 @@ for (const mode of ["original-record", "original-row", "verified-row", "marker",
     const contents = JSON.stringify({ source: fixture.lock.sources[0], record: next, original });
     if (originalBacked) await writeFile(pending.marker, contents);
     else await rm(pending.marker);
-    if (mode === "reuse") {
+    if ("reuse" === mode) {
       const real = fsp.rename;
       mock.method(fsp, "rename", ((from: string, to: string) =>
         to === pending.marker ? Promise.reject(new Error("marker replacement attempted")) : real(from, to)) as typeof fsp.rename);
@@ -1111,11 +1111,11 @@ for (const mode of ["original-record", "original-row", "verified-row", "marker",
     const competing = catalogRecords(home);
     competing[0]!.installedAt = "competing writer";
     const hook =
-      mode === "reuse"
+      "reuse" === mode
         ? undefined
         : changeAtLock(t, 3, () => {
-            if (mode === "original-record") writeCatalogRecords(home, competing);
-            else if (mode === "marker") writeFileSync(pending.marker, pending.contents);
+            if ("original-record" === mode) writeCatalogRecords(home, competing);
+            else if ("marker" === mode) writeFileSync(pending.marker, pending.contents);
             else
               writeIndexRows(home, (writer) => {
                 writer.prepare("UPDATE skills SET dir = ? WHERE id = ?").run("competing-directory", fixture.entries[0]!.id);
@@ -1123,21 +1123,21 @@ for (const mode of ["original-record", "original-row", "verified-row", "marker",
           });
     const output: string[] = [];
     const restore = () => restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, (line) => output.push(line));
-    if (mode === "reuse") {
+    if ("reuse" === mode) {
       await restore();
       assert.deepEqual(output, [`restored ${fixture.record.id}`]);
       assert.deepEqual(catalogRecords(home), [next]);
       assert.equal(existsSync(pending.marker), false);
     } else {
       await assert.rejects(restore(), {
-        message: `${mode === "marker" ? "restore is pending for a different lock source" : "installed source differs from the lock"}: ${fixture.record.id}`,
+        message: `${"marker" === mode ? "restore is pending for a different lock source" : "installed source differs from the lock"}: ${fixture.record.id}`,
       });
       assert.equal(hook!.fired(), true);
       assert.deepEqual(output, []);
-      assert.deepEqual(catalogRecords(home), mode === "original-record" ? competing : [originalRecord]);
-      if (mode === "marker") assert.equal(await readFile(pending.marker, "utf8"), pending.contents);
+      assert.deepEqual(catalogRecords(home), "original-record" === mode ? competing : [originalRecord]);
+      if ("marker" === mode) assert.equal(await readFile(pending.marker, "utf8"), pending.contents);
       if (originalBacked) assert.equal(await readFile(pending.marker, "utf8"), contents);
-      if (mode === "original-row" || mode === "verified-row") {
+      if ("original-row" === mode || "verified-row" === mode) {
         const after = new DatabaseSync(path.join(home, "index.db"), { readOnly: true });
         try {
           assert.equal(
@@ -1167,7 +1167,7 @@ test("lock restore direct propagates a failure from the first scan", async (t) =
   const error = new Error("snapshot listing");
   let count = 0;
   mock.method(fsp, "readdir", ((p: string, ...args: unknown[]) => {
-    if (p === fixture.dir && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++count === 2)
+    if (p === fixture.dir && true === (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes && 2 === ++count)
       return Promise.reject(error);
     return (real as (...a: unknown[]) => unknown)(p, ...args);
   }) as typeof fsp.readdir);
@@ -1201,7 +1201,7 @@ test("lock restore direct propagates a failure from the final tree hash", async 
   const real = fsp.readdir;
   let count = 0;
   mock.method(fsp, "readdir", ((p: string, ...args: unknown[]) => {
-    if (p === fixture.dir && (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes === true && ++count === 3)
+    if (p === fixture.dir && true === (args[0] as { withFileTypes?: boolean } | undefined)?.withFileTypes && 3 === ++count)
       return Promise.reject(error);
     return (real as (...a: unknown[]) => unknown)(p, ...args);
   }) as typeof fsp.readdir);
@@ -1226,29 +1226,29 @@ test("lock restore direct rejects empty, wrong revision, and selected snapshot d
   useHome(t, home);
   t.after(async () => rm(home, { recursive: true, force: true }));
   for (const mode of ["empty", "revision", "selected"] as const) {
-    const fixture = await directRestoreFixture(home, mode === "selected");
-    if (mode === "empty") {
+    const fixture = await directRestoreFixture(home, "selected" === mode);
+    if ("empty" === mode) {
       await rm(path.join(fixture.dir, "first"), { recursive: true });
       await rm(path.join(fixture.dir, "second"), { recursive: true });
       fixture.lock = parseLock({ version: 2, sources: [{ ...fixture.lock.sources[0]!, skills: [] }] });
-    } else if (mode === "revision") {
+    } else if ("revision" === mode) {
       const source = fixture.lock.sources[0]!;
       fixture.lock = parseLock({
         version: 2,
         sources: [
           {
             ...source,
-            skills: source.skills.map((skill, index) => (index === 0 ? { ...skill, revision: `sha256:${"c".repeat(64)}` } : skill)),
+            skills: source.skills.map((skill, index) => (0 === index ? { ...skill, revision: `sha256:${"c".repeat(64)}` } : skill)),
           },
         ],
       });
     }
     const { marker, contents } = await directPending(home, fixture);
-    if (mode === "selected") await rm(path.join(fixture.dir, "first", "SKILL.md"));
+    if ("selected" === mode) await rm(path.join(fixture.dir, "first", "SKILL.md"));
     await assert.rejects(
       restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}),
       {
-        message: `${mode === "selected" ? "installed source differs" : "staged skills differ"} from the lock: ${fixture.record.id}`,
+        message: `${"selected" === mode ? "installed source differs" : "staged skills differ"} from the lock: ${fixture.record.id}`,
       },
     );
     assert.equal(await readFile(marker, "utf8"), contents);
@@ -1280,7 +1280,7 @@ for (const prior of ["null-tree", "failed"] as const)
     });
     const fixture = await directRestoreFixture(home, false);
     const { marker, scan } = await directPending(home, fixture);
-    const priorScan = { ...scan, tree: prior === "null-tree" ? null : scan.tree, verdict: prior === "failed" ? "failed" : "clean" };
+    const priorScan = { ...scan, tree: "null-tree" === prior ? null : scan.tree, verdict: "failed" === prior ? "failed" : "clean" };
     const record = { ...fixture.record, scan: priorScan };
     const contents = JSON.stringify({ source: fixture.lock.sources[0], record });
     await writeFile(marker, contents);
@@ -1618,7 +1618,7 @@ test("restore syncs an interrupted snapshot before retry publication", async (t)
   let syncedFile = "";
   mock.method(fsp, "open", (async (file: string, ...args: unknown[]) => {
     const handle = await (realOpen as (...a: unknown[]) => ReturnType<typeof fsp.open>)(file, ...args);
-    if (typeof file === "string" && file.startsWith(path.join(home, "snapshots") + path.sep) && file.endsWith(relativeFile)) {
+    if ("string" === typeof file && file.startsWith(path.join(home, "snapshots") + path.sep) && file.endsWith(relativeFile)) {
       const sync = handle.sync.bind(handle);
       mock.method(handle, "sync", async () => {
         if (!interrupted) {
@@ -1794,7 +1794,7 @@ test("restore resumes a pending snapshot and rejects missing or non-directory de
   const originalLstat = fsp.lstat;
   let destinationReads = 0;
   mock.method(fsp, "lstat", ((file: string, ...args: unknown[]) =>
-    file === racingDestination && ++destinationReads === 2
+    file === racingDestination && 2 === ++destinationReads
       ? Promise.reject(Object.assign(new Error("publication stat denied"), { code: "EACCES" }))
       : (originalLstat as (...a: unknown[]) => Promise<unknown>)(file, ...args)) as typeof fsp.lstat);
   syncBuiltinESMExports();
@@ -1963,7 +1963,7 @@ test("restore refuses a source installed after preflight", async (t) => {
   const realRandomBytes = crypto.randomBytes;
   let nonceUsed = false;
   mock.method(crypto, "randomBytes", ((...args: unknown[]) => {
-    if (args.length === 1 && args[0] === 8) {
+    if (1 === args.length && 8 === args[0]) {
       nonceUsed = true;
       return nonce;
     }
@@ -2057,7 +2057,7 @@ test("restore recreates the pending marker when cleanup commit fails", async (t)
   const marker = path.join(home, "restore-pending", `${id}.json`);
   let published = false;
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "ROLLBACK" || sql === "COMMIT") {
+    if ("ROLLBACK" === sql || "COMMIT" === sql) {
       if (published && !existsSync(marker)) throw new Error("cleanup commit failed");
       if (existsSync(marker)) published = true;
     }

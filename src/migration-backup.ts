@@ -75,7 +75,7 @@ export async function verifyBackupFiles(
   const invalid = (): Error => new Error(`invalid backup: ${backup}`);
   const dir = await lstat(backup, { bigint: true });
   const currentUid = process.getuid?.();
-  if (!dir.isDirectory() || (dir.mode & 0o077n) !== 0n || currentUid === undefined || dir.uid !== BigInt(currentUid)) throw invalid();
+  if (!dir.isDirectory() || 0n !== (dir.mode & 0o077n) || currentUid === undefined || dir.uid !== BigInt(currentUid)) throw invalid();
   const args = ["--internal-verify-backup", dir.dev.toString(), dir.ino.toString(), path.resolve(indexDbFile()), copy ?? ""];
   const executable = process.execPath;
   if (!isSea()) args.unshift(fileURLToPath(import.meta.url));
@@ -98,14 +98,14 @@ export async function verifyBackupFiles(
     ])
     .safeParse(value);
   if (!result.success) throw invalid();
-  if (result.data.kind === "missing") return null;
-  if (result.data.kind === "syntax") throw new SyntaxError(result.data.message);
-  if (result.data.kind === "catalog-missing") {
+  if ("missing" === result.data.kind) return null;
+  if ("syntax" === result.data.kind) throw new SyntaxError(result.data.message);
+  if ("catalog-missing" === result.data.kind) {
     const err = new Error(`ENOENT: no such file or directory, lstat '${indexDbFile()}'`) as NodeJS.ErrnoException;
     err.code = "ENOENT";
     throw err;
   }
-  if (result.data.kind === "error") {
+  if ("error" === result.data.kind) {
     const err = new Error(`ENOENT: no such file or directory, open '${path.join(backup, result.data.file)}'`) as NodeJS.ErrnoException;
     err.code = "ENOENT";
     throw err;
@@ -132,19 +132,19 @@ async function verifyBackupArchive(archive: FileHandle, expected: string, copy: 
 
 export async function verifyBackupChild(args: string[]): Promise<void> {
   const [device, inode, catalogPath, copy] = args;
-  if (args.length !== 4 || catalogPath !== indexDbFile()) throw new Error("invalid directory");
+  if (4 !== args.length || catalogPath !== indexDbFile()) throw new Error("invalid directory");
   const dir = await lstat(".", { bigint: true });
   const currentUid = process.getuid?.();
   if (
     !dir.isDirectory() ||
     dir.dev.toString() !== device ||
     dir.ino.toString() !== inode ||
-    (dir.mode & 0o077n) !== 0n ||
+    0n !== (dir.mode & 0o077n) ||
     currentUid === undefined ||
     dir.uid !== BigInt(currentUid)
   )
     throw new Error("invalid directory");
-  if (process.platform === "darwin") {
+  if ("darwin" === process.platform) {
     const { stdout } = await execFileAsync("/bin/ls", ["-lde", "."], { env: {} });
     if (stdout.trimEnd().includes("\n")) throw new Error("invalid directory ACL");
   }
@@ -152,7 +152,7 @@ export async function verifyBackupChild(args: string[]): Promise<void> {
   try {
     manifestHandle = await open("manifest.json", READ_NO_FOLLOW);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+    if ("ENOENT" === (err as NodeJS.ErrnoException).code) {
       process.stdout.write(JSON.stringify({ kind: "missing" }));
       return;
     }
@@ -160,23 +160,23 @@ export async function verifyBackupChild(args: string[]): Promise<void> {
   }
   try {
     const stat = await manifestHandle.stat({ bigint: true });
-    if (!stat.isFile() || (stat.mode & 0o077n) !== 0n || stat.uid !== dir.uid) throw new Error("invalid manifest");
+    if (!stat.isFile() || 0n !== (stat.mode & 0o077n) || stat.uid !== dir.uid) throw new Error("invalid manifest");
     let archive;
     try {
       archive = await open("store.tar", READ_NO_FOLLOW);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      if ("ENOENT" !== (err as NodeJS.ErrnoException).code) throw err;
       process.stdout.write(JSON.stringify({ kind: "error", code: "ENOENT", file: "store.tar" }));
       return;
     }
     try {
       const archiveStat = await archive.stat({ bigint: true });
-      if (!archiveStat.isFile() || (archiveStat.mode & 0o077n) !== 0n || archiveStat.uid !== dir.uid) throw new Error("invalid archive");
+      if (!archiveStat.isFile() || 0n !== (archiveStat.mode & 0o077n) || archiveStat.uid !== dir.uid) throw new Error("invalid archive");
       let catalog;
       try {
         catalog = await lstat(catalogPath, { bigint: true });
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        if ("ENOENT" !== (err as NodeJS.ErrnoException).code) throw err;
         process.stdout.write(JSON.stringify({ kind: "catalog-missing" }));
         return;
       }
@@ -190,7 +190,7 @@ export async function verifyBackupChild(args: string[]): Promise<void> {
         return;
       }
       const manifest = parseBackupManifest(raw);
-      if (manifest === null) throw new Error("invalid manifest");
+      if (null === manifest) throw new Error("invalid manifest");
       await verifyBackupArchive(archive, manifest.archiveSha256, copy);
       process.stdout.write(JSON.stringify({ kind: "ok", manifest, owner: Number(dir.uid) }));
     } finally {
@@ -201,7 +201,7 @@ export async function verifyBackupChild(args: string[]): Promise<void> {
   }
 }
 
-if (!isSea() && import.meta.main && process.argv[2] === "--internal-verify-backup") {
+if (!isSea() && import.meta.main && "--internal-verify-backup" === process.argv[2]) {
   await verifyBackupChild(process.argv.slice(3));
 }
 
@@ -222,7 +222,7 @@ export async function hashLiveCatalog(file: string): Promise<string> {
   });
   await new Promise<void>((resolve, reject) => {
     child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(error))));
+    child.on("close", (code) => (0 === code ? resolve() : reject(new Error(error))));
   });
   return digest.digest("hex");
 }
@@ -243,7 +243,7 @@ async function backupInventory(store: string, sources: readonly SourceRecord[]):
     }
   }
   for (const source of sources) {
-    if (source.kind !== "git") continue;
+    if ("git" !== source.kind) continue;
     if (!validSource(source)) throw new Error("invalid source record");
     for (const dir of ["snapshots", path.join("snapshots", source.id)]) {
       const st = await lstat(path.join(store, dir));
@@ -253,11 +253,11 @@ async function backupInventory(store: string, sources: readonly SourceRecord[]):
     await add(path.join("snapshots", source.id, source.snapshot as string), true);
     const alias = path.join("sources", source.id);
     const sourceDir = await lstatIfExists(path.join(store, "sources"));
-    if (sourceDir !== null) {
+    if (null !== sourceDir) {
       if (!sourceDir.isDirectory()) throw new Error(`not a directory: ${path.join(store, "sources")}`);
       members.add("sources");
       const aliasStat = await lstatIfExists(path.join(store, alias));
-      if (aliasStat !== null) {
+      if (null !== aliasStat) {
         if (!aliasStat.isSymbolicLink()) throw new Error(`not a symbolic link: ${path.join(store, alias)}`);
         await add(alias, false);
       }
@@ -271,9 +271,9 @@ async function backupInventory(store: string, sources: readonly SourceRecord[]):
     const file = path.join(store, name);
     const st = await lstat(file, { bigint: true });
     const type = st.isDirectory() ? "directory" : st.isFile() ? "file" : st.isSymbolicLink() ? "symlink" : "special";
-    if (type === "special") throw new Error(`unsupported file type: ${file}`);
-    if (type === "directory") directories.push(name);
-    if ((name === "index.db" || name === "sources.json" || name === "catalog-published") && type !== "file")
+    if ("special" === type) throw new Error(`unsupported file type: ${file}`);
+    if ("directory" === type) directories.push(name);
+    if (("index.db" === name || "sources.json" === name || "catalog-published" === name) && "file" !== type)
       throw new Error(`not a regular file: ${file}`);
     inventory.push([
       name,
@@ -281,8 +281,8 @@ async function backupInventory(store: string, sources: readonly SourceRecord[]):
       st.uid.toString(),
       st.gid.toString(),
       st.mode.toString(),
-      ...(type === "directory" ? [] : [st.mtimeNs.toString(), st.ctimeNs.toString()]),
-      type === "file" ? await hashCatalogIdentity(file, st, catalog) : type === "symlink" ? await readlink(file) : null,
+      ...("directory" === type ? [] : [st.mtimeNs.toString(), st.ctimeNs.toString()]),
+      "file" === type ? await hashCatalogIdentity(file, st, catalog) : "symlink" === type ? await readlink(file) : null,
     ]);
   }
   const acls = await directoryAclInventory(store, directories);
@@ -299,14 +299,14 @@ export async function backupMigrationStore(from: 2 | 3, sources: readonly Source
     const catalogStat = await lstat(catalogPath, { bigint: true });
     const indexSha256 = await hashLiveCatalog(catalogPath);
     const sourcesPath = path.join(store, "sources.json");
-    const sourceStat = (await lstatIfExists(sourcesPath)) === null ? null : await lstat(sourcesPath, { bigint: true });
-    const sourcesSha256 = sourceStat === null ? null : await hashCatalogIdentity(sourcesPath, sourceStat, catalogStat);
+    const sourceStat = null === (await lstatIfExists(sourcesPath)) ? null : await lstat(sourcesPath, { bigint: true });
+    const sourcesSha256 = null === sourceStat ? null : await hashCatalogIdentity(sourcesPath, sourceStat, catalogStat);
     const key = sha256(JSON.stringify([store, from, indexSha256, sourcesSha256, inventory.digest]));
     const parent = path.dirname(store);
     const prefix = `.margrave-upgrade-v${from}-${key}-`;
     const verify = async (backup: string): Promise<boolean> => {
       const checked = await verifyBackupFiles(backup);
-      if (checked === null) return false;
+      if (null === checked) return false;
       const { manifest } = checked;
       if (
         manifest.store !== store ||
@@ -329,10 +329,10 @@ export async function backupMigrationStore(from: 2 | 3, sources: readonly Source
       return completed;
     }
     stage = await mkdtemp(path.join(parent, prefix));
-    if (process.platform === "darwin") await execFileAsync("/bin/chmod", ["-N", stage]);
+    if ("darwin" === process.platform) await execFileAsync("/bin/chmod", ["-N", stage]);
     const list = path.join(stage, "members");
     const archive = path.join(stage, "store.tar");
-    await writeFile(list, `${inventory.paths.map((name) => (name === "." ? "." : `./${name}`)).join("\0")}\0`, { mode: 0o600 });
+    await writeFile(list, `${inventory.paths.map((name) => ("." === name ? "." : `./${name}`)).join("\0")}\0`, { mode: 0o600 });
     await execFileAsync(
       "/usr/bin/tar",
       ["--acls", "--xattrs", "--format", "pax", "--no-recursion", "-cf", archive, "-C", store, "--null", "-T", list],
@@ -382,9 +382,9 @@ export async function writeMigrationRecord(backup: string): Promise<void> {
     checked = null;
   }
   if (
-    checked === null ||
+    null === checked ||
     checked.manifest.store !== store ||
-    checked.manifest.from !== 2 ||
+    2 !== checked.manifest.from ||
     checked.manifest.indexSha256 !== indexSha256 ||
     checked.manifest.sourcesSha256 !== sourcesSha256
   )

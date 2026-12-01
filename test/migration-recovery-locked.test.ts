@@ -84,9 +84,9 @@ test("migration recovery locked direct rejects each locked verification failure 
       let applied = false;
       try {
         mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-          if (sql === "BEGIN EXCLUSIVE" && this.location() === f.index) {
+          if ("BEGIN EXCLUSIVE" === sql && this.location() === f.index) {
             holders.set(f.index, this);
-            if (mode === "begin") {
+            if ("begin" === mode) {
               applied = true;
               throw injected;
             }
@@ -98,8 +98,8 @@ test("migration recovery locked direct rejects each locked verification failure 
         });
         mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
           const stat = await nativeLstat(...args);
-          if (locked && args[0] === f.index && typeof stat.dev === "bigint" && (mode === "device" || mode === "inode")) {
-            const field = mode === "device" ? "dev" : "ino";
+          if (locked && args[0] === f.index && "bigint" === typeof stat.dev && ("device" === mode || "inode" === mode)) {
+            const field = "device" === mode ? "dev" : "ino";
             Object.defineProperty(stat, field, { value: BigInt(stat[field]) + 1n });
             applied = true;
           }
@@ -108,10 +108,10 @@ test("migration recovery locked direct rejects each locked verification failure 
         mock.method(childProcess, "spawn", ((...args: Parameters<typeof childProcess.spawn>) => {
           if (
             locked &&
-            mode === "digest" &&
-            args[0] === "/bin/cat" &&
+            "digest" === mode &&
+            "/bin/cat" === args[0] &&
             Array.isArray(args[1]) &&
-            args[1].length === 1 &&
+            1 === args[1].length &&
             args[1][0] === f.index
           ) {
             applied = true;
@@ -121,7 +121,7 @@ test("migration recovery locked direct rejects each locked verification failure 
         }) as typeof childProcess.spawn);
         mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
           const statement = nativePrepare.call(this, sql);
-          if (locked && this === holders.get(f.index) && mode === "version" && sql === probe) {
+          if (locked && this === holders.get(f.index) && "version" === mode && sql === probe) {
             const get = statement.get.bind(statement);
             mock.method(statement, "get", (...args: Parameters<typeof statement.get>) => {
               applied = true;
@@ -131,7 +131,7 @@ test("migration recovery locked direct rejects each locked verification failure 
           return statement;
         });
         syncBuiltinESMExports();
-        await assert.rejects(recoverMigrationRecord(), mode === "begin" ? (err: unknown) => err === injected : f.journalError);
+        await assert.rejects(recoverMigrationRecord(), "begin" === mode ? (err: unknown) => err === injected : f.journalError);
         assert.equal(applied, true);
         const holder = holders.get(f.index);
         assert.ok(holder);
@@ -161,30 +161,30 @@ test("migration recovery locked direct verifies a journal introduced after the l
       try {
         mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
           const result = realExec.call(this, sql);
-          if (sql === "BEGIN EXCLUSIVE" && this.location() === f.index) {
+          if ("BEGIN EXCLUSIVE" === sql && this.location() === f.index) {
             holders.set(f.index, this);
             locked = true;
-            writeFileSync(f.journal, mode === "changed" ? Buffer.concat([journalBytes, Buffer.from([1])]) : journalBytes);
+            writeFileSync(f.journal, "changed" === mode ? Buffer.concat([journalBytes, Buffer.from([1])]) : journalBytes);
           }
           return result;
         });
         mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
           const stat = await nativeLstat(...args);
-          if ((mode === "backup-owner" || mode === "catalog-owner") && args[0] === f.index && typeof stat.uid === "bigint") {
+          if (("backup-owner" === mode || "catalog-owner" === mode) && args[0] === f.index && "bigint" === typeof stat.uid) {
             if (!locked) catalogCaptured = true;
             Object.defineProperty(stat, "uid", { value: BigInt(catalogOwner) });
           }
-          if (locked && args[0] === f.journal && typeof stat.uid === "number") {
+          if (locked && args[0] === f.journal && "number" === typeof stat.uid) {
             inspected = true;
-            if (mode === "non-file") Object.defineProperty(stat, "isFile", { value: () => false });
-            if (mode === "backup-owner" || mode === "catalog-owner")
-              Object.defineProperty(stat, "uid", { value: mode === "backup-owner" ? backupOwner : catalogOwner });
-            if (mode === "wrong-owner") Object.defineProperty(stat, "uid", { value: stat.uid + 1 });
+            if ("non-file" === mode) Object.defineProperty(stat, "isFile", { value: () => false });
+            if ("backup-owner" === mode || "catalog-owner" === mode)
+              Object.defineProperty(stat, "uid", { value: "backup-owner" === mode ? backupOwner : catalogOwner });
+            if ("wrong-owner" === mode) Object.defineProperty(stat, "uid", { value: stat.uid + 1 });
           }
           return stat;
         }) as typeof fs.lstat);
         syncBuiltinESMExports();
-        if (mode === "backup-owner" || mode === "catalog-owner") {
+        if ("backup-owner" === mode || "catalog-owner" === mode) {
           const result = await recoverMigrationRecord();
           assert.ok(result?.db);
           assert.equal(result.db, holders.get(f.index));
@@ -227,7 +227,7 @@ test("migration recovery locked direct rejects a new journal when its earlier ha
     }) as typeof fs.open);
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
       const result = realExec.call(this, sql);
-      if (sql === "BEGIN EXCLUSIVE" && this.location() === f.index) {
+      if ("BEGIN EXCLUSIVE" === sql && this.location() === f.index) {
         holders.set(f.index, this);
         locked = true;
         writeFileSync(f.journal, journalBytes);

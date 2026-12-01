@@ -61,13 +61,13 @@ export const unfinishedWriteMessage = (file: string): string =>
 /** lstat of index.db: null when missing. Anything that is not a regular file (a planted symlink, a directory) is refused. */
 export async function statIndexDb(file: string): Promise<Stats | null> {
   const st = await lstatIfExists(file);
-  if (st !== null && !st.isFile()) throw new MargraveError(`${file} is not a regular catalog file`);
+  if (null !== st && !st.isFile()) throw new MargraveError(`${file} is not a regular catalog file`);
   return st;
 }
 
 /** The guard for a store that has sources: the index must exist. */
 function requireCurrentIndex(st: Stats | null): void {
-  if (st === null) throw new MargraveError("index.db is missing. Restore the complete store backup");
+  if (null === st) throw new MargraveError("index.db is missing. Restore the complete store backup");
 }
 
 interface OpenOptions {
@@ -99,20 +99,20 @@ export function readProbe(db: DatabaseSync, file: string): Probe {
     fts: number | bigint;
   };
   const version = Number(counts.user_version);
-  if (version !== 0 && version !== 2 && version !== 3 && version !== SCHEMA_VERSION) throw new MargraveError(foreignMessage(file));
-  if (version === 0 && Number(counts.total) > 0) throw new MargraveError(foreignMessage(file));
+  if (0 !== version && 2 !== version && 3 !== version && version !== SCHEMA_VERSION) throw new MargraveError(foreignMessage(file));
+  if (0 === version && 0 < Number(counts.total)) throw new MargraveError(foreignMessage(file));
   if (
-    version !== 0 &&
-    (Number(counts.indexes) !== 3 ||
-      Number(counts.base_columns) !== 9 ||
-      Number(counts.fts) !== 1 ||
-      Number(counts.fts_columns) !== 4 ||
-      Number(counts.extra_columns) !== 2)
+    0 !== version &&
+    (3 !== Number(counts.indexes) ||
+      9 !== Number(counts.base_columns) ||
+      1 !== Number(counts.fts) ||
+      4 !== Number(counts.fts_columns) ||
+      2 !== Number(counts.extra_columns))
   )
     throw new MargraveError(foreignMessage(file));
   if (
-    version >= 3 &&
-    Number(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'sources'").get()!["n"]) !== 1
+    3 <= version &&
+    1 !== Number(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'sources'").get()!["n"])
   )
     throw new MargraveError(foreignMessage(file));
   return { version };
@@ -145,7 +145,7 @@ function openCurrent(file: string, options: OpenOptions): DatabaseSync {
   const { db, probe } = openProbed(file, options);
   if (probe.version === SCHEMA_VERSION) return db;
   db.close();
-  if (probe.version === 2 || probe.version === 3)
+  if (2 === probe.version || 3 === probe.version)
     throw new MargraveError("store upgrade required. Open the store with the current Margrave CLI. See Upgrading in the README.");
   throw new MargraveError(foreignMessage(file));
 }
@@ -160,18 +160,18 @@ export function catalogSources(db: DatabaseSync): SourceRecord[] {
 
 async function pendingCatalogChanged(file: string): Promise<boolean> {
   const markerStat = await lstatIfExists(publishedMarker());
-  if (markerStat !== null && !markerStat.isFile()) throw new MargraveError("index.db is missing. Restore the complete store backup");
+  if (null !== markerStat && !markerStat.isFile()) throw new MargraveError("index.db is missing. Restore the complete store backup");
   const marker = await readIfExists(publishedMarker());
-  if (marker === null) return false;
+  if (null === marker) return false;
   const match = /^pending (\.catalog-\d+-[0-9a-f]{24}\.tmp)\n$/u.exec(marker);
   const pending = match?.[1];
   const temp = pending === undefined ? null : await lstatIfExists(path.join(home(), pending));
   const ownerFile = pending === undefined ? null : path.join(home(), `${pending}.owner`);
-  const ownerStat = ownerFile === null ? null : await lstatIfExists(ownerFile);
-  const owner = ownerStat?.isFile() === true ? await readIfExists(ownerFile as string) : null;
-  if ((await statIndexDb(file)) !== null) return true;
-  if (temp === null || !temp.isFile() || owner !== "margrave-catalog-v1\n") {
-    if ((await readIfExists(publishedMarker())) === null) return true;
+  const ownerStat = null === ownerFile ? null : await lstatIfExists(ownerFile);
+  const owner = true === ownerStat?.isFile() ? await readIfExists(ownerFile as string) : null;
+  if (null !== (await statIndexDb(file))) return true;
+  if (null === temp || !temp.isFile() || "margrave-catalog-v1\n" !== owner) {
+    if (null === (await readIfExists(publishedMarker()))) return true;
     throw new MargraveError("index.db is missing. Restore the complete store backup");
   }
   return false;
@@ -179,9 +179,9 @@ async function pendingCatalogChanged(file: string): Promise<boolean> {
 
 export async function readSources(): Promise<SourceRecord[]> {
   const file = indexDbFile();
-  if ((await statIndexDb(file)) === null) {
+  if (null === (await statIndexDb(file))) {
     if (await pendingCatalogChanged(file)) return readSources();
-    if ((await lstatIfExists(sourcesFile())) !== null)
+    if (null !== (await lstatIfExists(sourcesFile())))
       throw new MargraveError("store upgrade required. Open the store with the current Margrave CLI. See Upgrading in the README.");
     return [];
   }
@@ -204,7 +204,7 @@ async function attemptWriterLock(db: DatabaseSync, deadline: number): Promise<Da
     db.exec("BEGIN IMMEDIATE");
     return db;
   } catch (err) {
-    if ((err as { errcode?: number }).errcode !== 5) throw err;
+    if (5 !== (err as { errcode?: number }).errcode) throw err;
     if (Date.now() >= deadline) throw new MargraveError("another Margrave writer holds the store lock. Try the command again");
   }
   await setTimeout(25);
@@ -246,13 +246,13 @@ export async function cleanupCatalogTemps(): Promise<void> {
     if (!/^\.catalog-\d+-[0-9a-f]{24}\.tmp\.owner$/u.test(name)) continue;
     const marker = path.join(home(), name);
     const markerStat = await lstatIfExists(marker);
-    if (markerStat === null || !markerStat.isFile() || (await readFile(marker, "utf8")) !== "margrave-catalog-v1\n") continue;
+    if (null === markerStat || !markerStat.isFile() || "margrave-catalog-v1\n" !== (await readFile(marker, "utf8"))) continue;
     const file = marker.slice(0, -".owner".length);
     const files = [file, `${file}-journal`, `${file}-wal`, `${file}-shm`];
     const stats = await Promise.all(files.map(lstatIfExists));
-    if (stats.some((st) => st !== null && !st.isFile())) continue;
-    if ((await readIfExists(publishedMarker())) === `pending ${path.basename(file)}\n` && stats[0] !== null) {
-      if ((await statIndexDb(indexDbFile())) !== null) continue;
+    if (stats.some((st) => null !== st && !st.isFile())) continue;
+    if ((await readIfExists(publishedMarker())) === `pending ${path.basename(file)}\n` && null !== stats[0]) {
+      if (null !== (await statIndexDb(indexDbFile()))) continue;
       await rm(publishedMarker());
       await syncPath(home());
     }
@@ -264,21 +264,21 @@ export async function cleanupCatalogTemps(): Promise<void> {
 export async function temporaryCatalog(): Promise<{ db: DatabaseSync; file: string }> {
   const active = indexDbFile();
   const existing = await statIndexDb(active);
-  if (existing !== null) {
+  if (null !== existing) {
     const checked = openCurrent(active, { readOnly: true, timeout: READ_TIMEOUT_MS });
     checked.close();
   } else await readSources();
   const file = await catalogTempPath();
   let db: DatabaseSync | undefined;
   try {
-    if (existing !== null) {
+    if (null !== existing) {
       await copyFile(active, file, 1);
       const checked = openCurrent(file, { readOnly: true, timeout: READ_TIMEOUT_MS });
       checked.close();
     }
     db = new DatabaseSync(file, { readBigInts: true, timeout: READ_TIMEOUT_MS });
     db.exec("PRAGMA journal_mode = DELETE");
-    if (existing === null) db.exec(SCHEMA);
+    if (null === existing) db.exec(SCHEMA);
     return { db, file };
   } catch (err) {
     db?.close();
@@ -290,7 +290,7 @@ export async function temporaryCatalog(): Promise<{ db: DatabaseSync; file: stri
 
 export async function publishCatalog(file: string): Promise<void> {
   await syncPath(file);
-  if ((await statIndexDb(indexDbFile())) === null) {
+  if (null === (await statIndexDb(indexDbFile()))) {
     await atomicWrite(publishedMarker(), `pending ${path.basename(file)}\n`);
     await syncPath(home());
   }
@@ -312,9 +312,9 @@ export async function openIndexRead(): Promise<DatabaseSync> {
 
 export async function openCatalogReadOptional(): Promise<DatabaseSync | null> {
   const file = indexDbFile();
-  if ((await statIndexDb(file)) !== null) return openCurrent(file, { readOnly: true, timeout: READ_TIMEOUT_MS });
+  if (null !== (await statIndexDb(file))) return openCurrent(file, { readOnly: true, timeout: READ_TIMEOUT_MS });
   await readSources();
-  return (await statIndexDb(file)) === null ? null : openCurrent(file, { readOnly: true, timeout: READ_TIMEOUT_MS });
+  return null === (await statIndexDb(file)) ? null : openCurrent(file, { readOnly: true, timeout: READ_TIMEOUT_MS });
 }
 
 export function deleteAllSkills(db: DatabaseSync): void {

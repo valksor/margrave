@@ -113,7 +113,7 @@ async function startServer(
     onStderr(stderr);
   });
   const stop = async (signal: NodeJS.Signals = "SIGTERM"): Promise<void> => {
-    if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+    if (null === child.exitCode && null === child.signalCode) child.kill(signal);
     const timer = setTimeout(() => child.kill("SIGKILL"), 10000);
     try {
       assert.deepEqual(await exited, [0, null]);
@@ -127,7 +127,7 @@ async function startServer(
     child.stdout.on("data", (chunk: Buffer) => {
       output += chunk.toString();
       const newline = output.indexOf("\n");
-      if (newline !== -1) resolve(output.slice(0, newline));
+      if (-1 !== newline) resolve(output.slice(0, newline));
     });
   });
   const line = await Promise.race([
@@ -222,13 +222,13 @@ test("HTTP skill catalog distinguishes empty, invalid, and legacy stores", async
   for (const store of ["empty", "invalid", "legacy"] as const) {
     const home = path.join(root, store);
     await mkdir(home);
-    if (store === "invalid") await writeFile(path.join(home, "index.db"), "not a database");
-    if (store === "legacy") await copyLegacyStoreFixture(home);
+    if ("invalid" === store) await writeFile(path.join(home, "index.db"), "not a database");
+    if ("legacy" === store) await copyLegacyStoreFixture(home);
     const inventory = await readdir(home);
-    const bytes = store === "empty" ? null : await readFile(path.join(home, "index.db"));
-    const sources = store === "legacy" ? await readFile(path.join(home, "sources.json")) : null;
+    const bytes = "empty" === store ? null : await readFile(path.join(home, "index.db"));
+    const sources = "legacy" === store ? await readFile(path.join(home, "sources.json")) : null;
     const { base } = await startServer(t, { MARGRAVE_HOME: home, MARGRAVE_ALLOWED_HOSTS: "", MARGRAVE_ALLOWED_ORIGINS: "" });
-    if (store === "invalid") {
+    if ("invalid" === store) {
       const port = Number(new URL(base).port);
       for (const method of ["GET", "HEAD"]) {
         for (const [requestHeaders, status] of [
@@ -241,12 +241,12 @@ test("HTTP skill catalog distinguishes empty, invalid, and legacy stores", async
       }
     }
     const response = await fetch(`${base}/skills.json`);
-    assert.equal(response.status, store === "empty" ? 200 : 500);
-    if (store !== "empty") assert.equal(await response.text(), "");
+    assert.equal(response.status, "empty" === store ? 200 : 500);
+    if ("empty" !== store) assert.equal(await response.text(), "");
     else assert.deepEqual(await response.json(), { sources: [], skills: [] });
     assert.deepEqual(await readdir(home), inventory);
-    if (store !== "empty") assert.deepEqual(await readFile(path.join(home, "index.db")), bytes);
-    if (store === "legacy") assert.deepEqual(await readFile(path.join(home, "sources.json")), sources);
+    if ("empty" !== store) assert.deepEqual(await readFile(path.join(home, "index.db")), bytes);
+    if ("legacy" === store) assert.deepEqual(await readFile(path.join(home, "sources.json")), sources);
   }
 });
 
@@ -330,7 +330,7 @@ test("HTTP CLI serves the catalog and enforces its boundary", async (t) => {
   const client = new Client({ name: "test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
   t.after(() => client.close());
-  assert.ok((await client.listTools()).tools.some((tool) => tool.name === "find_skills"));
+  assert.ok((await client.listTools()).tools.some((tool) => "find_skills" === tool.name));
   assert.match((await call(client, "find_skills", { category: "general", task: "alpha" })).text, /alpha/u);
   assert.match((await call(client, "load_skill", { id: `${id}/alpha` })).text, /alpha/u);
   const notification = await fetch(`${base}/mcp`, {
@@ -362,14 +362,14 @@ test("HTTP CLI serves the catalog and enforces its boundary", async (t) => {
         resolve(res.statusCode!);
       });
       req.on("error", (err: NodeJS.ErrnoException) => {
-        if (err.code === "EPIPE" || err.code === "ECONNRESET") resolve("reset");
+        if ("EPIPE" === err.code || "ECONNRESET" === err.code) resolve("reset");
         else reject(err);
       });
       req.write(Buffer.alloc(5 * 1024 * 1024));
     });
   let chunked: number | "reset";
-  for (let attempt = 0; (chunked = await chunkedRequest()) === "reset"; attempt++) {
-    assert.ok(attempt < 20, "the server never answered the chunked request");
+  for (let attempt = 0; "reset" === (chunked = await chunkedRequest()); attempt++) {
+    assert.ok(20 > attempt, "the server never answered the chunked request");
   }
   assert.equal(chunked, 413);
   const disconnected = connect(port, "127.0.0.1");
@@ -557,7 +557,7 @@ test("a non-loopback bind requires explicit allowed hosts", async (t) => {
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
   const result = await waitForExit(child);
-  if (result === null) {
+  if (null === result) {
     child.kill("SIGKILL");
     assert.fail(`serve did not exit within ${STARTUP_LIMIT_MS} ms: ${stderr}`);
   }

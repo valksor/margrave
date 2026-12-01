@@ -70,7 +70,7 @@ test("Git install and update refuse staged changes during the scan", async (t) =
       let scans = 0;
       mock.method(fsp, "readdir", (async (dir: string, ...args: unknown[]) => {
         // The staged root is hashed, then listed by the scan, then hashed again after ripwire.
-        if (!fired && dir.includes(`${path.sep}staging${path.sep}`) && dir.endsWith(`${path.sep}repo`) && ++scans === 2) {
+        if (!fired && dir.includes(`${path.sep}staging${path.sep}`) && dir.endsWith(`${path.sep}repo`) && 2 === ++scans) {
           fired = true;
           await writeFile(path.join(dir, "skills", "react-perf", "SKILL.md"), "changed\n");
         }
@@ -159,12 +159,12 @@ test("selection expansion rejects a source replaced between reads", async (t) =>
     const realLstat = fsp.lstat;
     let reads = 0;
     mock.method(fsp, "lstat", (async (file: string, ...args: unknown[]) => {
-      if (file === path.join(home, "index.db") && ++reads === 3) writeCatalogRecords(home, records);
+      if (file === path.join(home, "index.db") && 3 === ++reads) writeCatalogRecords(home, records);
       return (realLstat as (...a: unknown[]) => Promise<unknown>)(file, ...args);
     }) as typeof fsp.lstat);
     syncBuiltinESMExports();
     await assert.rejects(updateSources(id, quiet, null, ["alpha"]), /already installs all skills/u);
-    assert.ok(reads >= 3);
+    assert.ok(3 <= reads);
   });
 });
 
@@ -189,11 +189,11 @@ test("update of all sources: a rejection that is not an Error, or a source that 
     const { id } = await installSource(dir, null, quiet);
 
     // The first read (updateSources) works; the second (updateOne) rejects with a string.
-    mockSourcesRead((nth) => (nth === 2 ? { error: "boom, not an Error" } : undefined));
+    mockSourcesRead((nth) => (2 === nth ? { error: "boom, not an Error" } : undefined));
     assert.deepEqual(await updateSources(null, quiet), { results: [], errors: [{ id, message: "boom, not an Error" }] });
 
     // The second read finds no sources: someone removed this one in between.
-    mockSourcesRead((nth) => (nth === 2 ? { empty: true } : undefined));
+    mockSourcesRead((nth) => (2 === nth ? { empty: true } : undefined));
     assert.deepEqual(await updateSources(null, quiet), { results: [], errors: [{ id, message: `no source "${id}"` }] });
   });
 });

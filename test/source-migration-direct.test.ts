@@ -206,7 +206,7 @@ test("source migration direct rejects independent source record conflicts", asyn
       observer.mock.restore();
       syncBuiltinESMExports();
     }
-    if (records[0]!.id === "other" || records[0]!.subpath === "other") assert.equal(lookups, 0);
+    if ("other" === records[0]!.id || "other" === records[0]!.subpath) assert.equal(lookups, 0);
     assert.deepEqual(await readFile(f.sourcesFile), bytes);
     assert.deepEqual(await readFile(path.join(f.home, "index.db")), index);
     assert.deepEqual(await readFile(f.skill), skill);
@@ -266,7 +266,7 @@ test("source migration direct rejects invalid snapshot metadata before scanning"
     const nativeReaddir = fs.readdir;
     const statSpy = mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
       const stat = await nativeLstat(...args);
-      if (args[0] === snapshot && ++stats === 1 && variant === "type") {
+      if (args[0] === snapshot && 1 === ++stats && "type" === variant) {
         const altered = Object.create(stat) as typeof stat;
         altered.isDirectory = () => false;
         return altered;
@@ -274,7 +274,7 @@ test("source migration direct rejects invalid snapshot metadata before scanning"
       return stat;
     }) as typeof fs.lstat);
     const pathSpy = mock.method(fs, "realpath", (async (...args: Parameters<typeof fs.realpath>) => {
-      if (args[0] === snapshot && ++paths === 1 && variant === "path") return canonicalHome;
+      if (args[0] === snapshot && 1 === ++paths && "path" === variant) return canonicalHome;
       return nativeRealpath(...args);
     }) as typeof fs.realpath);
     const scanSpy = mock.method(fs, "readdir", (async (...args: Parameters<typeof fs.readdir>) => {
@@ -293,7 +293,7 @@ test("source migration direct rejects invalid snapshot metadata before scanning"
       syncBuiltinESMExports();
     }
     assert.equal(stats, 1);
-    assert.equal(paths, variant === "type" ? 0 : 1);
+    assert.equal(paths, "type" === variant ? 0 : 1);
     assert.equal(scans, 0);
     assert.equal(await realpath(f.home), canonicalHome);
     assert.equal(await realpath(snapshot), canonicalSnapshot);
@@ -312,7 +312,7 @@ test("source migration direct checks legacy Git path boundaries and unknown inde
   const originalDir = before[0]!["dir"] as string;
   const marker = `${path.sep}snapshots${path.sep}${f.source.id}${path.sep}${f.source.snapshot}`;
   const at = originalDir.lastIndexOf(marker);
-  assert.ok(at >= 0);
+  assert.ok(0 <= at);
   const wrongSeparator = originalDir.slice(0, at) + marker + "\\" + originalDir.slice(at + marker.length + 1);
   writeIndexRows(f.home, (db) => db.prepare("UPDATE skills SET dir = ?").run(wrongSeparator));
   const changed = await readFile(path.join(f.home, "index.db"));
@@ -503,7 +503,7 @@ test("source migration direct upgrades a schema 3 local catalog", async (t) => {
   for (const term of ["alpha", "orchard", "tangerin"]) assert.deepEqual(matches(home, term), [{ id: entries[0]!.id }]);
   await assert.rejects(readFile(path.join(home, "sources.json")), { code: "ENOENT" });
   assert.deepEqual(
-    (await readdir(home)).filter((name) => name.includes("tmp") || name === "sources.json"),
+    (await readdir(home)).filter((name) => name.includes("tmp") || "sources.json" === name),
     [],
   );
   const backupName = (await readdir(parent)).find((name) => name.startsWith(".margrave-upgrade-v3-"));

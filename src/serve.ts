@@ -16,12 +16,12 @@ function list(value: string | undefined): string[] {
 }
 
 function hostname(host: string): string {
-  return isIP(host) === 6 ? new URL(`http://[${host}]/`).hostname : host;
+  return 6 === isIP(host) ? new URL(`http://[${host}]/`).hostname : host;
 }
 
 function loopback(host: string): boolean {
   const normalized = hostname(host);
-  return host.startsWith("127.") || normalized === "[::1]" || /^\[::ffff:7f[0-9a-f]{2}:/u.test(normalized);
+  return host.startsWith("127.") || "[::1]" === normalized || /^\[::ffff:7f[0-9a-f]{2}:/u.test(normalized);
 }
 
 function early(req: IncomingMessage, res: ServerResponse, status: number, headers: Record<string, string> = {}, body = ""): void {
@@ -30,7 +30,7 @@ function early(req: IncomingMessage, res: ServerResponse, status: number, header
 }
 
 async function respondMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.method !== "POST") return early(req, res, 405, { Allow: "POST" });
+  if ("POST" !== req.method) return early(req, res, 405, { Allow: "POST" });
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     const header = value as string | string[];
@@ -53,7 +53,7 @@ async function respondMcp(req: IncomingMessage, res: ServerResponse): Promise<vo
   }
   if (!req.complete) res.shouldKeepAlive = false;
   res.writeHead(response.status, Object.fromEntries(response.headers));
-  if (response.body === null) res.end();
+  if (null === response.body) res.end();
   else await pipeline(Readable.fromWeb(response.body), res);
 }
 
@@ -61,18 +61,18 @@ async function respond(req: IncomingMessage, res: ServerResponse, hosts: Set<str
   try {
     // Node supplies the URL for server requests.
     const route = req.url!.split("?", 1)[0];
-    if (route === "/api/health") {
-      if (req.method !== "GET" && req.method !== "HEAD") return early(req, res, 405, { Allow: "GET, HEAD" });
+    if ("/api/health" === route) {
+      if ("GET" !== req.method && "HEAD" !== req.method) return early(req, res, 405, { Allow: "GET, HEAD" });
       return early(req, res, 200, { "Content-Type": "application/json", "Content-Length": "15" }, '{"status":"ok"}');
     }
-    if (route !== "/mcp" && route !== "/skills.json") return early(req, res, 404);
+    if ("/mcp" !== route && "/skills.json" !== route) return early(req, res, 404);
     const host = req.headersDistinct.host;
-    const authority = host?.length === 1 ? host[0] : undefined;
+    const authority = 1 === host?.length ? host[0] : undefined;
     if (authority === undefined || !hosts.has(authority.toLowerCase())) return early(req, res, 421);
     const origin = req.headersDistinct.origin ?? [];
-    if (origin.length > 1 || (origin.length === 1 && !origins.has(origin[0]!))) return early(req, res, 403);
-    if (route === "/skills.json") {
-      if (req.method !== "GET" && req.method !== "HEAD") return early(req, res, 405, { Allow: "GET, HEAD" });
+    if (1 < origin.length || (1 === origin.length && !origins.has(origin[0]!))) return early(req, res, 403);
+    if ("/skills.json" === route) {
+      if ("GET" !== req.method && "HEAD" !== req.method) return early(req, res, 405, { Allow: "GET, HEAD" });
       const body = JSON.stringify(await listSkillCatalog());
       return early(
         req,
@@ -93,7 +93,7 @@ async function respond(req: IncomingMessage, res: ServerResponse, hosts: Set<str
 export async function serveHttp(host: string, port: number): Promise<void> {
   const configured = list(process.env["MARGRAVE_ALLOWED_HOSTS"]);
   const origins = new Set(list(process.env["MARGRAVE_ALLOWED_ORIGINS"]));
-  if (!loopback(host) && configured.length === 0) throw new UsageError("MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind");
+  if (!loopback(host) && 0 === configured.length) throw new UsageError("MARGRAVE_ALLOWED_HOSTS is required for a non-loopback bind");
   const hosts = new Set<string>();
   const server = createServer(
     { requireHostHeader: false, headersTimeout: 10000, requestTimeout: 15000, connectionsCheckingInterval: 1000 },
@@ -108,7 +108,7 @@ export async function serveHttp(host: string, port: number): Promise<void> {
   const address = server.address() as AddressInfo;
   const defaults = ["127.0.0.1", "localhost", "[::1]", hostname(host)];
   const names =
-    configured.length > 0
+    0 < configured.length
       ? configured
       : defaults.flatMap((name) => {
           const authority = `${name}:${address.port}`;

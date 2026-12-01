@@ -404,7 +404,7 @@ syncBuiltinESMExports();\n`,
     const failed = await runCli(["migrate"], { home, nodeArgs: ["--import", preload] });
     assert.equal(failed.code, 1);
     assert.match(failed.stderr, /source metadata denied/u);
-    if (before !== null) assert.deepEqual(await readFile(index), before);
+    if (null !== before) assert.deepEqual(await readFile(index), before);
     else await assert.rejects(readFile(index), { code: "ENOENT" });
   }
 });
@@ -449,7 +449,7 @@ syncBuiltinESMExports();\n`,
     assert.equal(failed.code, 1, operation);
     assert.match(
       failed.stderr,
-      operation === "lstat" ? /late metadata denied/u : /cannot upgrade the v0\.2\.1 catalog: late source read failed/u,
+      "lstat" === operation ? /late metadata denied/u : /cannot upgrade the v0\.2\.1 catalog: late source read failed/u,
     );
     assert.deepEqual(await readFile(index), before);
     assert.equal((await runCli(["migrate"], { home })).code, 0);
@@ -465,7 +465,7 @@ test("migration handles catalog changes between its probes", async () => {
     const before = await readFile(index);
     const preload = path.join(parent, "change-probe.mjs");
     const replacement = path.join(parent, "current.db");
-    if (change === "current") {
+    if ("current" === change) {
       const other = path.join(parent, "other");
       await copyLegacyStoreFixture(other);
       assert.equal((await runCli(["migrate"], { home: other })).code, 0);
@@ -493,10 +493,10 @@ fs.lstat = async function(file, ...args) {
 }; syncBuiltinESMExports();\n`,
     );
     const result = await runCli(["migrate"], { home, nodeArgs: ["--import", preload] });
-    if (change === "current" || change === "gone") {
+    if ("current" === change || "gone" === change) {
       assert.equal(result.code, 0, result.stderr);
       assert.equal(result.stdout, "store is current\n");
-      if (change === "gone") {
+      if ("gone" === change) {
         assert.deepEqual(await readFile(index), before);
         assert.equal((await runCli(["migrate"], { home })).code, 0);
       }
@@ -504,10 +504,10 @@ fs.lstat = async function(file, ...args) {
       assert.equal(result.code, 1, change);
       assert.match(
         result.stderr,
-        change === "missing" ? /index\.db is missing/u : change === "probe-error" ? /probe failure/u : /unfinished v0\.2\.1 write/u,
+        "missing" === change ? /index\.db is missing/u : "probe-error" === change ? /probe failure/u : /unfinished v0\.2\.1 write/u,
       );
-      if (change === "missing") await rename(`${index}.saved`, index);
-      else if (change === "journal") await rm(`${index}-journal`);
+      if ("missing" === change) await rename(`${index}.saved`, index);
+      else if ("journal" === change) await rm(`${index}-journal`);
       assert.deepEqual(await readFile(index), before);
       assert.equal((await runCli(["migrate"], { home })).code, 0);
     }
@@ -631,7 +631,7 @@ test("stdio upgrades an untouched released store before serving", async (t) => {
   });
   const lines = createInterface({ input: child.stdout });
   t.after(async () => {
-    if (child.exitCode === null && child.signalCode === null) child.stdin.end();
+    if (null === child.exitCode && null === child.signalCode) child.stdin.end();
     await exited;
     lines.close();
     await rm(parent, { recursive: true, force: true });
@@ -695,7 +695,7 @@ DatabaseSync.prototype.exec = function(sql) {
     });
     const lines = createInterface({ input: child.stdout });
     t.after(async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill();
+      if (null === child.exitCode && null === child.signalCode) child.kill();
       await exited;
       lines.close();
       await rm(parent, { recursive: true, force: true });
@@ -724,7 +724,7 @@ DatabaseSync.prototype.exec = function(sql) {
     );
     child.stdin.end();
     assert.equal((await exited)[0], 0, stderr);
-    assert.equal(stderr.includes("store upgraded. Backup:"), checkpoint !== "committed", checkpoint);
+    assert.equal(stderr.includes("store upgraded. Backup:"), "committed" !== checkpoint, checkpoint);
     assert.equal((await readdir(parent)).filter((name) => name.startsWith(".margrave-upgrade-v2-")).length, 1);
     const current = catalogRecords(home)[0]!;
     assert.deepEqual([current.id, current.ref, current.commit], [original[0]!.id, original[0]!.ref, original[0]!.commit]);
@@ -742,7 +742,7 @@ test("concurrent first use publishes one backup", async (t) => {
   ]);
   for (const result of results) {
     assert.equal(result.code, 0, result.stderr);
-    assert.ok(JSON.parse(result.stdout).results.length > 0);
+    assert.ok(0 < JSON.parse(result.stdout).results.length);
   }
   assert.equal(results.filter((result) => result.stderr.includes("store upgraded. Backup:")).length, 1);
   assert.equal((await readdir(parent)).filter((name) => name.startsWith(".margrave-upgrade-v2-")).length, 1);
@@ -766,8 +766,8 @@ test("usage and setup commands do not upgrade a legacy store", async (t) => {
     ["update", "source", "--ref", "bad"],
   ]) {
     const result = await runCli(args, { home });
-    assert.equal(result.code, args[0] === "find" || args[0] === "update" ? 2 : 0, result.stderr);
-    if (args[0] === "find") assert.match(result.stderr, /--category/u);
+    assert.equal(result.code, "find" === args[0] || "update" === args[0] ? 2 : 0, result.stderr);
+    if ("find" === args[0]) assert.match(result.stderr, /--category/u);
     assert.deepEqual(await readFile(path.join(home, "index.db")), index);
     assert.deepEqual(await readFile(path.join(home, "sources.json")), sources);
   }

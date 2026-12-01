@@ -28,7 +28,7 @@ async function readPending(source: LockedSource): Promise<PendingRestore | undef
   try {
     data = await readFile(pendingPath(source.id));
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if ("ENOENT" === (err as NodeJS.ErrnoException).code) return undefined;
     throw err;
   }
   let pending: PendingRestore;
@@ -75,17 +75,17 @@ async function scanLockedDirectory(
   prior?: ScanOutcome,
 ): Promise<{ entries: NewEntry[]; scan: Awaited<ReturnType<typeof scanWithRipwire>> }> {
   const root = await resolveScanRoot(dir, source.subpath);
-  const acceptedScan = prior !== undefined && prior.verdict !== "failed" && prior.tree !== null ? prior : null;
+  const acceptedScan = prior !== undefined && "failed" !== prior.verdict && null !== prior.tree ? prior : null;
   const failed = (err: unknown): never => {
     throw scanFailure(source.id, err);
   };
   // Taken before the scan on every path, so the hashes bracket the scan and ripwire.
   const tree = await scanInventory(root).catch(failed);
-  if (prior?.tree !== undefined && prior.tree !== null && tree !== prior.tree)
+  if (prior?.tree !== undefined && null !== prior.tree && tree !== prior.tree)
     throw new MargraveError(`installed source differs from the lock: ${source.id}`);
   const scan = await scanSource(root, false, await realpath(dir)).catch(failed);
   logWarnings(ctx, scan.warnings);
-  if (scan.skills.length === 0) throw new MargraveError(`staged skills differ from the lock: ${source.id}`);
+  if (0 === scan.skills.length) throw new MargraveError(`staged skills differ from the lock: ${source.id}`);
   const accepted = acceptedScan ?? (await scanWithRipwire(root, { ...ctx, sourceId: source.id, skills: scan.skills, tree }));
   const entries = toEntries(source.id, selectSkills(source.id, scan, source.selection ?? undefined), (d) => d);
   if ((await scanInventory(root)) !== accepted.tree) throw new MargraveError(`installed source differs from the lock: ${source.id}`);
@@ -111,7 +111,7 @@ async function stageLockedCommit(
 ): Promise<{ dir: string; entries: NewEntry[]; scan: Awaited<ReturnType<typeof scanWithRipwire>> }> {
   const clone = path.join(stage, source.id);
   try {
-    await git(["init", "--quiet", ...(source.commit.length === 64 ? ["--object-format=sha256"] : []), clone]);
+    await git(["init", "--quiet", ...(64 === source.commit.length ? ["--object-format=sha256"] : []), clone]);
     await git(["-C", clone, "remote", "add", "origin", source.url]);
     await git(["-C", clone, "fetch", "--depth", "1", "origin", source.commit]);
     await git(["-C", clone, "checkout", "--detach", "FETCH_HEAD"]);
@@ -142,7 +142,7 @@ async function preflightPending(
   const originalMatches = marker.original !== undefined && recoveryIdentity(rec!, indexedEntries(db!, source.id)) === marker.original;
   if (rec !== undefined && (!matchesLock(rec, source) || (rec.snapshot !== marker.record.snapshot && !originalMatches)))
     throw new MargraveError(`installed source differs from the lock: ${source.id}`);
-  if (exists !== null) {
+  if (null !== exists) {
     if (!exists.isDirectory() || exists.isSymbolicLink()) throw new MargraveError(`pending restore record is malformed: ${source.id}`);
     const { entries } = await scanLockedDirectory(destination, source, ctx, marker.record.scan);
     let verified = false;
@@ -163,7 +163,7 @@ async function preflightPending(
       entries,
       marker,
       verified,
-      indexed: db === null ? undefined : JSON.stringify(indexedEntries(db, source.id)),
+      indexed: null === db ? undefined : JSON.stringify(indexedEntries(db, source.id)),
       ...(originalMatches ? { original: rec } : {}),
     };
   }
@@ -229,7 +229,7 @@ async function preflightSource(
     snapshot: `${source.commit}-${randomBytes(8).toString("hex")}`,
     installedAt: new Date().toISOString(),
     scan: staged.scan,
-    ...(source.selection == null ? {} : { selection: source.selection }),
+    ...(null == source.selection ? {} : { selection: source.selection }),
   };
   return { ...staged, record, marker, verified: false };
 }
@@ -269,7 +269,7 @@ async function publishSource(source: LockedSource, plan: RestorePlan): Promise<v
     if (plan.marker === undefined) await atomicWrite(pendingPath(source.id), `${JSON.stringify(markerFor(source, plan), null, 2)}\n`);
     if (plan.dir !== destination) {
       await mkdir(path.dirname(destination), { recursive: true });
-      if ((await lstatOrMissing(destination)) !== null) {
+      if (null !== (await lstatOrMissing(destination))) {
         throw new MargraveError(`pending restore record is malformed: ${source.id}`);
       }
       await rename(plan.dir as string, destination);
@@ -302,7 +302,7 @@ async function clearMarker(source: LockedSource, expected: PendingRestore): Prom
 export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: string) => void): Promise<void> {
   const pending = new Map<string, PendingRestore | undefined>();
   for (const source of lock.sources) pending.set(source.id, await readPending(source));
-  if (lock.sources.length === 0) return;
+  if (0 === lock.sources.length) return;
   await ensureDirs();
   const stage = await ownedStage("restore-");
   let completed = 0;
@@ -310,7 +310,7 @@ export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: strin
     const plans = new Map<string, RestorePlan>();
     const db = await openCatalogReadOptional();
     try {
-      const initial = db === null ? undefined : catalogSources(db);
+      const initial = null === db ? undefined : catalogSources(db);
       for (const source of lock.sources) {
         plans.set(
           source.id,
@@ -335,7 +335,7 @@ export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: strin
       if (plan.marker !== undefined || !plan.verified) await clearMarker(source, plan.marker ?? markerFor(source, plan));
     }
   } catch (err) {
-    if (completed > 0) throw new MargraveError(`restore partially completed: ${err instanceof Error ? err.message : String(err)}`);
+    if (0 < completed) throw new MargraveError(`restore partially completed: ${err instanceof Error ? err.message : String(err)}`);
     throw err;
   } finally {
     await stage.close();

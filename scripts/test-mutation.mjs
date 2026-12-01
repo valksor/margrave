@@ -131,7 +131,7 @@ const targetOverrides = new Map([
 ]);
 
 const aggregateOptions = new Set(["concurrency", "maxConcurrentTestRunners", "logLevel", "fileLogLevel", "allowConsoleColors"]);
-if (process.argv.length === 3 && (process.argv[2] === "--help" || process.argv[2] === "-h")) {
+if (3 === process.argv.length && ("--help" === process.argv[2] || "-h" === process.argv[2])) {
   console.log(
     `pnpm run test:mutation runs the whole-source gate. Allowed options: ${[...aggregateOptions].map((option) => `--${option}`).join(", ")}.`,
   );
@@ -154,7 +154,7 @@ new StrykerCli([...process.argv.slice(0, 2), "run", ...process.argv.slice(2)], u
   try {
     await runAll(options, failedTargets);
   } finally {
-    if (failedTargets.size > 0) console.error(`Failed mutation targets: ${[...failedTargets].join(", ")}`);
+    if (0 < failedTargets.size) console.error(`Failed mutation targets: ${[...failedTargets].join(", ")}`);
   }
   return [];
 }).run();
@@ -164,9 +164,9 @@ async function runAll(options, failedTargets) {
   const mapped = new Set(Object.keys(targets).map((target) => `src/${target}.ts`));
   const missing = [...discovered].filter((file) => !mapped.has(file)).sort((a, b) => a.localeCompare(b));
   const stale = [...mapped].filter((file) => !discovered.has(file)).sort((a, b) => a.localeCompare(b));
-  if (missing.length > 0) console.error(`Missing mutation targets: ${missing.join(", ")}`);
-  if (stale.length > 0) console.error(`Stale mutation targets: ${stale.join(", ")}`);
-  if (missing.length > 0 || stale.length > 0) process.exit(1);
+  if (0 < missing.length) console.error(`Missing mutation targets: ${missing.join(", ")}`);
+  if (0 < stale.length) console.error(`Stale mutation targets: ${stale.join(", ")}`);
+  if (0 < missing.length || 0 < stale.length) process.exit(1);
 
   for (const [target, testArgs] of Object.entries(targets)) {
     const sourceFile = `src/${target}.ts`;
@@ -189,7 +189,7 @@ async function runAll(options, failedTargets) {
       force,
     });
     const mutants = await stryker.runMutationTest();
-    const clean = (target === "store" || mutants.length > 0) && mutants.every((mutant) => mutant.status === "Killed");
+    const clean = ("store" === target || 0 < mutants.length) && mutants.every((mutant) => "Killed" === mutant.status);
     if (!clean) {
       console.error(`${target}: each generated mutant must be killed by a test`);
       process.exitCode = 1;

@@ -281,9 +281,9 @@ test("source files publication direct commit rolls back undefined and publishes 
   const events: string[] = [];
   const execSpy = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
     const file = this.location("main");
-    if (sql === "BEGIN IMMEDIATE" && file === writerPath) handles.set(writerPath, this);
+    if ("BEGIN IMMEDIATE" === sql && file === writerPath) handles.set(writerPath, this);
     if (
-      sql === "BEGIN IMMEDIATE" &&
+      "BEGIN IMMEDIATE" === sql &&
       file &&
       path.dirname(file) === home &&
       /^\.catalog-\d+-[0-9a-f]{24}\.tmp$/u.test(path.basename(file))
@@ -291,7 +291,7 @@ test("source files publication direct commit rolls back undefined and publishes 
       handles.set(file, this);
       tempPath = file;
     }
-    if (this === handles.get(tempPath) && (sql === "COMMIT" || sql === "ROLLBACK")) events.push(sql);
+    if (this === handles.get(tempPath) && ("COMMIT" === sql || "ROLLBACK" === sql)) events.push(sql);
     return realExec.call(this, sql);
   });
   const closeSpy = mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {
@@ -357,9 +357,9 @@ test("source files publication direct commit preserves callback errors and relea
     let sqlRollbacks = 0;
     const execSpy = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
       const file = this.isOpen ? this.location("main") : null;
-      if (sql === "BEGIN IMMEDIATE" && file === writerPath) handles.set(writerPath, this);
+      if ("BEGIN IMMEDIATE" === sql && file === writerPath) handles.set(writerPath, this);
       if (
-        sql === "BEGIN IMMEDIATE" &&
+        "BEGIN IMMEDIATE" === sql &&
         file &&
         path.dirname(file) === home &&
         /^\.catalog-\d+-[0-9a-f]{24}\.tmp$/u.test(path.basename(file))
@@ -367,15 +367,15 @@ test("source files publication direct commit preserves callback errors and relea
         handles.set(file, this);
         tempPath = file;
       }
-      if (this === handles.get(tempPath) && sql === "ROLLBACK") {
+      if (this === handles.get(tempPath) && "ROLLBACK" === sql) {
         sqlRollbacks++;
-        if (mode === "rollback-fails") throw new Error("rollback failed");
+        if ("rollback-fails" === mode) throw new Error("rollback failed");
       }
       return realExec.call(this, sql);
     });
     const realRename = fsp.rename;
     const renameSpy = mock.method(fsp, "rename", (async (from: string, to: string) => {
-      if (mode === "rename" && from === tempPath && to === path.join(home, "index.db")) {
+      if ("rename" === mode && from === tempPath && to === path.join(home, "index.db")) {
         assert.equal(handles.get(tempPath)?.isOpen, false);
         throw failure;
       }
@@ -391,15 +391,15 @@ test("source files publication direct commit preserves callback errors and relea
         commit(
           (_fresh, db) => {
             insertSkills(db, [newEntry("initial", "discard")]);
-            if (mode !== "rename") throw failure;
+            if ("rename" !== mode) throw failure;
             return [source];
           },
-          mode === "no-rollback" ? undefined : rollback,
+          "no-rollback" === mode ? undefined : rollback,
         ),
         (error) => error === failure,
       );
-      assert.equal(rollbackCalls, mode === "no-rollback" ? 0 : 1);
-      assert.equal(sqlRollbacks, mode === "rename" ? 0 : 1);
+      assert.equal(rollbackCalls, "no-rollback" === mode ? 0 : 1);
+      assert.equal(sqlRollbacks, "rename" === mode ? 0 : 1);
       assert.ok(handles.get(tempPath));
       assert.equal(handles.get(tempPath)?.isOpen, false);
       assert.equal(handles.get(writerPath)?.isOpen, false);
@@ -427,8 +427,8 @@ test("source files publication direct commit releases writer after initial clean
   const writerPath = path.join(home, "writer-lock.db");
   const statements: string[] = [];
   const execSpy = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (this.location("main") === writerPath && sql === "BEGIN IMMEDIATE") handles.set(writerPath, this);
-    if (sql === "ROLLBACK") statements.push(sql);
+    if (this.location("main") === writerPath && "BEGIN IMMEDIATE" === sql) handles.set(writerPath, this);
+    if ("ROLLBACK" === sql) statements.push(sql);
     return realExec.call(this, sql);
   });
   const readSpy = mock.method(fsp, "readdir", ((file: string, ...args: unknown[]) => {
@@ -499,7 +499,7 @@ test("source files publication direct repair removes the moved temporary link wi
     return realRename(from, to);
   }) as typeof fsp.rename);
   const remove = mock.method(fsp, "rm", (async (file: string, options: unknown) => {
-    if (file === temporary && temporary !== "") {
+    if (file === temporary && "" !== temporary) {
       events.push("remove");
       assert.deepEqual(options, { force: true });
       await assert.rejects(readlink(file), { code: "ENOENT" });

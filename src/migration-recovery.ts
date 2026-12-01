@@ -28,7 +28,7 @@ function invalidRecovery(store: string): MargraveError {
 function preparedMarker(raw: string | null): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(String(raw));
-    return isRecord(value) && value["kind"] === "margrave-store-migration" ? value : null;
+    return isRecord(value) && "margrave-store-migration" === value["kind"] ? value : null;
   } catch {
     return null;
   }
@@ -56,7 +56,7 @@ async function extractBackupMember(archive: string, member: "./index.db" | "./so
       env: { ...process.env, TAR_OPTIONS: undefined },
     });
     const [[code], stderr] = await Promise.all([once(child, "close") as Promise<[number | null]>, text(child.stderr!)]);
-    if (code !== 0) throw new Error(stderr);
+    if (0 !== code) throw new Error(stderr);
   } finally {
     await output.close();
   }
@@ -71,7 +71,7 @@ async function lockRecoveredCatalog(
   const file = indexDbFile();
   const journal = `${file}-journal`;
   const journalError = (): MargraveError => recoveryVerificationError(`the Margrave upgrade journal at ${journal}`);
-  if ((await lstatIfExists(`${file}-wal`)) !== null || (await lstatIfExists(`${file}-shm`)) !== null) throw journalError();
+  if (null !== (await lstatIfExists(`${file}-wal`)) || null !== (await lstatIfExists(`${file}-shm`))) throw journalError();
   // The prepared record makes legacy writers reject application writes after they take the SQLite lock.
   // A legacy connection can still complete SQLite rollback while this connection waits for that lock.
   const db = new DatabaseSync(file, { readBigInts: true, timeout: WRITE_TIMEOUT_MS });
@@ -79,7 +79,7 @@ async function lockRecoveredCatalog(
     try {
       db.exec("BEGIN EXCLUSIVE");
     } catch (err) {
-      if ((err as { errcode?: number }).errcode === 5)
+      if (5 === (err as { errcode?: number }).errcode)
         throw new MargraveError("another Margrave writer holds the legacy catalog lock. Try the command again");
       throw err;
     }
@@ -88,11 +88,11 @@ async function lockRecoveredCatalog(
     if (
       !sameFileIdentity(locked, catalog) ||
       (await hashLiveCatalog(file)) !== expectedHash ||
-      (afterJournal !== null &&
+      (null !== afterJournal &&
         (journalHash === undefined || !(await isVerifiedJournal(afterJournal, journalHash, journal, owner, catalog))))
     )
       throw journalError();
-    if (readProbe(db, file).version !== 2) throw journalError();
+    if (2 !== readProbe(db, file).version) throw journalError();
     await checkLegacyJournalMode(db);
     return db;
   } catch (err) {
@@ -112,9 +112,9 @@ async function validateMigrationJournal(
   const journal = `${indexDbFile()}-journal`;
   const journalStat = await lstatIfExists(journal);
   let verifiedJournal: string | undefined;
-  if (journalStat !== null) {
+  if (null !== journalStat) {
     try {
-      if (!journalStat.isFile() || journalStat.size < 28 || !journalOwnerMatches(journalStat.uid, owner, catalog)) throw journalError();
+      if (!journalStat.isFile() || 28 > journalStat.size || !journalOwnerMatches(journalStat.uid, owner, catalog)) throw journalError();
       const headerFile = await open(journal, "r");
       const header = Buffer.alloc(28);
       try {
@@ -127,11 +127,11 @@ async function validateMigrationJournal(
       const pageSize = header.readUInt32BE(24);
       if (
         (!magic.equals(Buffer.alloc(8)) && !magic.equals(Buffer.from("d9d505f920a163d7", "hex"))) ||
-        sectorSize < 512 ||
-        (sectorSize & (sectorSize - 1)) !== 0 ||
-        pageSize < 512 ||
-        pageSize > 65536 ||
-        (pageSize & (pageSize - 1)) !== 0 ||
+        512 > sectorSize ||
+        0 !== (sectorSize & (sectorSize - 1)) ||
+        512 > pageSize ||
+        65536 < pageSize ||
+        0 !== (pageSize & (pageSize - 1)) ||
         journalStat.size < sectorSize
       )
         throw journalError();
@@ -155,7 +155,7 @@ async function validateMigrationJournal(
       const remaining = await lstatIfExists(journal);
       if (
         !sameFileIdentity(current, catalog) ||
-        (remaining === null
+        (null === remaining
           ? currentHash !== record.indexSha256
           : currentHash !== liveHash || !(await isVerifiedJournal(remaining, journalHash, journal, owner, catalog)))
       )
@@ -164,10 +164,10 @@ async function validateMigrationJournal(
         held = await lockRecoveredCatalog(catalog, record.indexSha256, journalHash, owner);
       } else {
         if (currentHash !== record.indexSha256) throw journalError();
-        if (remaining !== null) verifiedJournal = journalHash;
+        if (null !== remaining) verifiedJournal = journalHash;
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT" || (await lstatIfExists(journal)) !== null) throw err;
+      if ("ENOENT" !== (err as NodeJS.ErrnoException).code || null !== (await lstatIfExists(journal))) throw err;
       const current = await lstat(indexDbFile(), { bigint: true });
       if (!sameFileIdentity(current, catalog) || (await hashFile(indexDbFile())) !== record.indexSha256) throw journalError();
       held = await lockRecoveredCatalog(catalog, record.indexSha256, undefined, owner);
@@ -185,7 +185,7 @@ export async function recoverMigrationRecord(): Promise<{
 } | null> {
   const store = await realpath(home());
   const sourceStat = await lstatIfExists(sourcesFile());
-  if (sourceStat !== null && !sourceStat.isFile()) throw invalidRecovery(store);
+  if (null !== sourceStat && !sourceStat.isFile()) throw invalidRecovery(store);
   let raw: string | null;
   try {
     raw = await readIfExists(sourcesFile());
@@ -193,7 +193,7 @@ export async function recoverMigrationRecord(): Promise<{
     throw new MargraveError(`cannot upgrade the v0.2.1 catalog: ${err instanceof Error ? err.message : String(err)}`);
   }
   const value = preparedMarker(raw);
-  if (value === null) return null;
+  if (null === value) return null;
   const invalid = (): MargraveError => invalidRecovery(store);
   const normalize = (err: unknown): MargraveError => (err instanceof MargraveError ? err : invalid());
   const parsed = migrationRecordSchema.safeParse(value);
@@ -204,7 +204,7 @@ export async function recoverMigrationRecord(): Promise<{
   let held: DatabaseSync | undefined;
   try {
     scratch = await mkdtemp(path.join(path.dirname(store), ".margrave-upgrade-tmp-"));
-    if (process.platform === "darwin") await execFileAsync("/bin/chmod", ["-N", scratch]);
+    if ("darwin" === process.platform) await execFileAsync("/bin/chmod", ["-N", scratch]);
     const catalog = await lstat(indexDbFile(), { bigint: true });
     if (!catalog.isFile() || catalog.dev.toString() !== record.catalogDevice || catalog.ino.toString() !== record.catalogInode)
       throw invalid();
@@ -214,7 +214,7 @@ export async function recoverMigrationRecord(): Promise<{
     const { manifest, owner } = checked!;
     if (
       manifest.store !== store ||
-      manifest.from !== 2 ||
+      2 !== manifest.from ||
       manifest.indexSha256 !== record.indexSha256 ||
       manifest.sourcesSha256 !== record.sourcesSha256
     )
@@ -243,7 +243,7 @@ export async function recoverMigrationRecord(): Promise<{
     };
   } catch (err) {
     try {
-      if (held?.isOpen === true) held.close();
+      if (true === held?.isOpen) held.close();
       throw normalize(err);
     } finally {
       if (scratch !== undefined) await rm(scratch, { recursive: true, force: true });

@@ -103,7 +103,7 @@ test("sources install direct preserves unrelated local records and selection thr
       rows.filter((row) => row.source === first.id),
       originalRows,
     );
-    const scanned = (await scanSource(source, true)).skills.find((skill) => skill.name === "chosen")!;
+    const scanned = (await scanSource(source, true)).skills.find((skill) => "chosen" === skill.name)!;
     const db = await openIndexRead();
     try {
       const entry = resolveSkill(db, `${id}/chosen`);
@@ -292,7 +292,7 @@ test("sources install direct publishes selected Git snapshots and accepts manage
       if (
         p.startsWith(path.join(home, "staging") + path.sep) &&
         p.endsWith(`${path.sep}repo`) &&
-        (options as { withFileTypes?: boolean })?.withFileTypes === true
+        true === (options as { withFileTypes?: boolean })?.withFileTypes
       ) {
         scans++;
         stagedRoot = p;
@@ -354,7 +354,7 @@ test("sources install direct publishes selected Git snapshots and accepts manage
       await readFile(report, "utf8"),
       `<skillscan files="1" findings="1" skipped="0" verdict="warn"><f p="${path.join(stagedRoot, rel)}:1" rule="advisory" sev="warn"/></skillscan>\n`,
     );
-    const scanned = (await scanSource(repo.dir, false)).skills.find((skill) => skill.name === "react-perf")!;
+    const scanned = (await scanSource(repo.dir, false)).skills.find((skill) => "react-perf" === skill.name)!;
     const db = await openIndexRead();
     try {
       const entry = resolveSkill(db, `${id}/react-perf`);
@@ -482,7 +482,7 @@ test("sources install direct preserves the staged scan filesystem error", async 
     let lookups = 0;
     const reported = `${id}: skills/react-perf cannot be read (EACCES). Make it readable or remove it from the source.`;
     const scanSpy = mock.method(fsp, "readdir", ((p: string, options: unknown) => {
-      if (underStaging(p, `${path.sep}repo`) && (options as { withFileTypes?: boolean })?.withFileTypes === true) stagedRoot = p;
+      if (underStaging(p, `${path.sep}repo`) && true === (options as { withFileTypes?: boolean })?.withFileTypes) stagedRoot = p;
       return (readdir as (...a: unknown[]) => unknown)(p, options);
     }) as typeof fsp.readdir);
     // Only the scan resolves the skill directory: the tree hash reads the files but resolves no path.

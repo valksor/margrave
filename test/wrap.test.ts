@@ -142,7 +142,7 @@ test("wrap rejects an unknown agent, and adds a build note only when dist/cli.js
   });
   assert.throws(
     () => wrap("emacs"),
-    (e: unknown) => e instanceof UsageError && e.message === 'unknown agent "emacs"; use one of: claude, codex, bb, generic',
+    (e: unknown) => e instanceof UsageError && 'unknown agent "emacs"; use one of: claude, codex, bb, generic' === e.message,
   );
 
   const exists = mock.method(fs, "existsSync", () => false);

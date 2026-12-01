@@ -18,7 +18,7 @@ const NONE = path.join(tmpdir(), "mg-no-vendored-ripwire", "ripwire");
 function onPath(): string {
   for (const dir of (process.env["PATH"] ?? "").split(path.delimiter)) {
     const bin = path.join(dir, "ripwire");
-    if (dir !== "" && existsSync(bin)) return bin;
+    if ("" !== dir && existsSync(bin)) return bin;
   }
   return NONE;
 }

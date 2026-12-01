@@ -23,7 +23,7 @@ function entrySkill(entry: IndexEntry, limit?: number): Skill | undefined {
   try {
     fm = parseFrontmatter(frontmatter);
     JSON.stringify(fm, (_key, value: unknown) => {
-      if (typeof value === "number" && !Number.isFinite(value)) throw new TypeError();
+      if ("number" === typeof value && !Number.isFinite(value)) throw new TypeError();
       return value;
     });
   } catch {
@@ -33,22 +33,22 @@ function entrySkill(entry: IndexEntry, limit?: number): Skill | undefined {
   const fields = fm;
   const name = fields["name"];
   const description = fields["description"];
-  if (name !== entry.name || name.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name)) return undefined;
-  if (typeof description !== "string" || description.length === 0 || Array.from(description).length > 1024) return undefined;
+  if (name !== entry.name || 64 < name.length || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name)) return undefined;
+  if ("string" !== typeof description || 0 === description.length || 1024 < Array.from(description).length) return undefined;
   if (
     fields["compatibility"] !== undefined &&
-    (typeof fields["compatibility"] !== "string" || fields["compatibility"] === "" || Array.from(fields["compatibility"]).length > 500)
+    ("string" !== typeof fields["compatibility"] || "" === fields["compatibility"] || 500 < Array.from(fields["compatibility"]).length)
   )
     return undefined;
   if (
     fields["metadata"] !== undefined &&
-    (!isRecord(fields["metadata"]) || Object.values(fields["metadata"]).some((v) => typeof v !== "string"))
+    (!isRecord(fields["metadata"]) || Object.values(fields["metadata"]).some((v) => "string" !== typeof v))
   )
     return undefined;
   const manifest = JSON.parse(entry.manifest) as ManifestEntry[];
-  if (!manifest.some((item) => item.path === "SKILL.md") || manifest.some((item) => limit !== undefined && item.size > limit))
+  if (!manifest.some((item) => "SKILL.md" === item.path) || manifest.some((item) => limit !== undefined && item.size > limit))
     return undefined;
-  if (manifest.some((item) => item.path.split("/").some((part) => part === "" || part === "." || part === ".."))) return undefined;
+  if (manifest.some((item) => item.path.split("/").some((part) => "" === part || "." === part || ".." === part))) return undefined;
   return {
     uri: uri(entry, "SKILL.md"),
     frontmatter: { ...fields, name, description },
@@ -59,7 +59,7 @@ function entrySkill(entry: IndexEntry, limit?: number): Skill | undefined {
 function decodeUri(input: string): { source: string; revision: string; name: string; file: string } | undefined {
   if (!input.startsWith(prefix)) return undefined;
   const raw = input.slice(prefix.length).split("/");
-  if (raw.length < 4) return undefined;
+  if (4 > raw.length) return undefined;
   let parts: string[];
   let encodedParts: string[];
   try {
@@ -68,7 +68,7 @@ function decodeUri(input: string): { source: string; revision: string; name: str
   } catch {
     return undefined;
   }
-  if (parts.some((part, i) => part === "" || part === "." || part === ".." || encodedParts[i] !== raw[i])) return undefined;
+  if (parts.some((part, i) => "" === part || "." === part || ".." === part || encodedParts[i] !== raw[i])) return undefined;
   const [source, revision, name, ...file] = parts as [string, string, string, ...string[]];
   if (!/^sha256:[0-9a-f]{64}$/u.test(revision)) return undefined;
   return { source, revision, name, file: file.join("/") };
@@ -118,11 +118,11 @@ export function attachMargraveSkills(
         let after = "";
         if (cursor !== undefined) {
           after = Buffer.from(cursor, "base64url").toString("utf8");
-          if (after === "" || Buffer.from(after).toString("base64url") !== cursor)
+          if ("" === after || Buffer.from(after).toString("base64url") !== cursor)
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, "invalid cursor");
         }
         const found: { id: string; skill: Skill }[] = [];
-        if (ctx !== null) {
+        if (null !== ctx) {
           const scopeJson = scope === undefined ? null : JSON.stringify([...scope]);
           let rows: IndexEntry[];
           do {
@@ -135,28 +135,28 @@ export function attachMargraveSkills(
               after = row.id;
               const skill = entrySkill(row, limit);
               if (skill !== undefined) found.push({ id: row.id, skill });
-              if (found.length === 51) break;
+              if (51 === found.length) break;
             }
-          } while (rows.length === 51 && found.length !== 51);
+          } while (51 === rows.length && 51 !== found.length);
         }
         const page = found.slice(0, 50);
         return {
           skills: page.map((item) => item.skill),
-          ...(found.length > 50 ? { nextCursor: Buffer.from(page[49]!.id).toString("base64url") } : {}),
+          ...(50 < found.length ? { nextCursor: Buffer.from(page[49]!.id).toString("base64url") } : {}),
         };
       }),
     get: async (input) =>
       withContext((ctx) => {
-        if (ctx === null) return undefined;
+        if (null === ctx) return undefined;
         const item = selected(ctx, input, scope, limit);
-        return item?.file === "SKILL.md" ? item.skill : undefined;
+        return "SKILL.md" === item?.file ? item.skill : undefined;
       }),
     read: async (input) =>
       withContext(async (ctx) => {
-        if (ctx === null) return undefined;
+        if (null === ctx) return undefined;
         const item = selected(ctx, input, scope, limit);
         if (item === undefined) return undefined;
-        const git = ctx.sources.some((s) => s.id === item.entry.source && s.kind === "git");
+        const git = ctx.sources.some((s) => s.id === item.entry.source && "git" === s.kind);
         const bytes = await readSelectedFileBytes(item.entry, item.file, item.entry.revision, git ? "mcp" : undefined, limit);
         try {
           const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);

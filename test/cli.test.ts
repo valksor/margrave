@@ -140,7 +140,7 @@ process.stdout.write = function (...args) {
     const pkg = JSON.parse(await readFile(path.join(ROOT, "package.json"), "utf8")) as { version: string };
     assert.deepEqual(
       await runCli(["version"], { home: path.join(fixture, "home"), nodeArgs: ["--import", preload] }),
-      code === "EPIPE"
+      "EPIPE" === code
         ? { code: 0, stdout: `margrave ${pkg.version}\n`, stderr: "" }
         : { code: 1, stdout: "", stderr: "margrave: synthetic stdout failure\n" },
     );

@@ -23,7 +23,7 @@ if (dev) {
   try {
     symlinkSync(path.join(root, "vendor"), path.join(dir, "vendor"), "dir");
   } catch (error) {
-    if (error.code !== "EEXIST" || readlinkSync(path.join(dir, "vendor")) !== path.join(root, "vendor")) throw error;
+    if ("EEXIST" !== error.code || readlinkSync(path.join(dir, "vendor")) !== path.join(root, "vendor")) throw error;
   }
 }
 
@@ -39,7 +39,7 @@ await build({
   },
 });
 
-const tempDir = process.platform === "linux" ? mkdtempSync(path.join(tmpdir(), "margrave-sea-")) : undefined;
+const tempDir = "linux" === process.platform ? mkdtempSync(path.join(tmpdir(), "margrave-sea-")) : undefined;
 try {
   let seaConfigPath = config;
   if (tempDir) {
@@ -59,7 +59,7 @@ try {
 const executable = path.join(root, "build", ...(dev ? ["dev", "bin", "margrave-dev"] : ["margrave"]));
 
 // Apple Silicon kills an unsigned arm64 binary, so sign ad hoc.
-if (process.platform === "darwin") {
+if ("darwin" === process.platform) {
   execFileSync("strip", ["-S", "-x", executable], { stdio: "inherit" });
   execFileSync("codesign", ["--force", "--sign", "-", executable], { stdio: "inherit" });
 }

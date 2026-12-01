@@ -47,8 +47,8 @@ export function findSource(sources: readonly SourceRecord[], arg: string): Sourc
   const byId = sources.find((s) => s.id === arg);
   if (byId !== undefined) return byId;
   const bySpec = sources.filter((s) => s.spec === arg);
-  if (bySpec.length === 1) return bySpec[0]!;
-  if (bySpec.length !== 0) {
+  if (1 === bySpec.length) return bySpec[0]!;
+  if (0 !== bySpec.length) {
     throw new MargraveError(`"${arg}" matches several sources; use an id:\n${bySpec.map((s) => `  ${s.id}`).join("\n")}`);
   }
   throw new MargraveError(`no source "${arg}"; run: margrave list`);
@@ -96,7 +96,7 @@ export async function ownedStage(prefix: "s-" | "restore-"): Promise<{ dir: stri
 
 async function cleanupStages(): Promise<void> {
   const entries = await readdir(stagingRoot(), { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") return [];
+    if ("ENOENT" === err.code) return [];
     throw err;
   });
   for (const entry of entries) {
@@ -104,7 +104,7 @@ async function cleanupStages(): Promise<void> {
     const dir = path.join(stagingRoot(), entry.name);
     const file = path.join(dir, ".margrave-owner.db");
     const st = await lstatOrMissing(file);
-    if (st === null || !st.isFile()) continue;
+    if (null === st || !st.isFile()) continue;
     let owner: DatabaseSync | undefined;
     let abandoned = false;
     try {
@@ -115,8 +115,8 @@ async function cleanupStages(): Promise<void> {
       abandoned = true;
     } catch (err) {
       const code = (err as { errcode?: number }).errcode;
-      const missingOwner = code === 1 && err instanceof Error && /no such table: owner/u.test(err.message);
-      if (code !== 5 && code !== 26 && !missingOwner) throw err;
+      const missingOwner = 1 === code && err instanceof Error && /no such table: owner/u.test(err.message);
+      if (5 !== code && 26 !== code && !missingOwner) throw err;
       // A live owner, or an unrecognized SQLite file, is not ours to remove.
     } finally {
       if (abandoned) {
@@ -132,8 +132,8 @@ async function cleanupStages(): Promise<void> {
 
 /** subpath inside a clone: no "..", must exist, and its realpath must stay inside the clone. */
 export async function resolveScanRoot(clone: string, subpath: string): Promise<string> {
-  if (subpath === "") return clone;
-  if (subpath.split("/").some((s) => s === ".." || s === "")) {
+  if ("" === subpath) return clone;
+  if (subpath.split("/").some((s) => ".." === s || "" === s)) {
     throw new MargraveError(`refused subpath "${subpath}"`);
   }
   const target = path.join(clone, subpath);
@@ -141,7 +141,7 @@ export async function resolveScanRoot(clone: string, subpath: string): Promise<s
   try {
     real = await realpath(target);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    if ("ENOENT" !== (err as NodeJS.ErrnoException).code) throw err;
     throw new MargraveError(`subpath "${subpath}" does not exist in the repository`);
   }
   if (!isInside(real, await realpath(clone))) throw new MargraveError(`refused subpath "${subpath}": resolves outside the clone`);
@@ -202,7 +202,7 @@ export async function syncSnapshot(destination: string): Promise<void> {
 }
 
 export async function repairAliases(before: readonly SourceRecord[], after: readonly SourceRecord[]): Promise<void> {
-  const ids = new Set([...before, ...after].filter((s) => s.kind === "git").map((s) => s.id));
+  const ids = new Set([...before, ...after].filter((s) => "git" === s.kind).map((s) => s.id));
   await mkdir(sourcesRoot(), { recursive: true });
   for (const entry of await readdir(sourcesRoot(), { withFileTypes: true })) {
     if (entry.isSymbolicLink() && /^[A-Za-z0-9._-]+$/u.test(entry.name)) {
@@ -214,11 +214,11 @@ export async function repairAliases(before: readonly SourceRecord[], after: read
   }
   for (const id of ids) {
     const alias = sourceDir(id);
-    const desired = after.find((s) => s.id === id && s.kind === "git");
+    const desired = after.find((s) => s.id === id && "git" === s.kind);
     try {
       const existing = await lstatOrMissing(alias);
       const target = desired === undefined ? null : path.relative(path.dirname(alias), gitDir(desired));
-      if (existing !== null) {
+      if (null !== existing) {
         if (!existing.isSymbolicLink()) throw new Error("unexpected path");
         const old = await readlink(alias);
         if (old === target) continue;
@@ -226,8 +226,8 @@ export async function repairAliases(before: readonly SourceRecord[], after: read
         const relative = path.relative(root, path.resolve(path.dirname(alias), old));
         if (!SNAPSHOT_KEY.test(relative)) throw new Error("unexpected link");
       }
-      if (target === null) {
-        if (existing !== null) await rm(alias);
+      if (null === target) {
+        if (null !== existing) await rm(alias);
       } else {
         const temp = `${alias}.${randomBytes(8).toString("hex")}.new`;
         try {
@@ -247,7 +247,7 @@ export async function repairAliases(before: readonly SourceRecord[], after: read
 
 /** The index must be usable before the slow work (clone, scan) starts. A store with no sources has no index to check. */
 export async function checkIndex(sources: readonly SourceRecord[]): Promise<void> {
-  if (sources.length > 0) (await openIndexRead()).close();
+  if (0 < sources.length) (await openIndexRead()).close();
 }
 
 /** Build and publish the next catalog while holding the separate writer lock. */
@@ -279,7 +279,7 @@ export async function commit(
     await repairAliases(fresh, next);
   } catch (err) {
     if (rollback !== undefined) await rollback();
-    if (db?.isOpen === true && db.isTransaction) {
+    if (true === db?.isOpen && db.isTransaction) {
       try {
         db.exec("ROLLBACK");
       } catch {
@@ -289,7 +289,7 @@ export async function commit(
     throw err;
   } finally {
     try {
-      if (db?.isOpen === true) db.close();
+      if (true === db?.isOpen) db.close();
       if (file !== undefined) {
         await cleanupCatalogTemps();
       }
@@ -332,7 +332,7 @@ export function selectSkills(
 export async function scanLocal(rec: SourceRecord, ctx: Pick<Ctx, "log">): Promise<NewEntry[]> {
   // readSources() only returns a local record with a path.
   const root = await realpath(rec.path as string).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") throw new MargraveError(`${rec.path} is not readable; remove the source or restore the directory`);
+    if ("ENOENT" === err.code) throw new MargraveError(`${rec.path} is not readable; remove the source or restore the directory`);
     throw err;
   });
   const scan = await scanSource(root, true);
@@ -341,7 +341,7 @@ export async function scanLocal(rec: SourceRecord, ctx: Pick<Ctx, "log">): Promi
 }
 
 export async function scanInstalledSource(rec: SourceRecord, ctx: Pick<Ctx, "log">): Promise<NewEntry[]> {
-  if (rec.kind === "local") return scanLocal(rec, ctx);
+  if ("local" === rec.kind) return scanLocal(rec, ctx);
   const dir = gitDir(rec);
   const root = await resolveScanRoot(dir, rec.subpath);
   const scan = await scanSource(root, false, dir);

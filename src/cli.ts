@@ -83,14 +83,14 @@ const err = (s: string): void => {
 const ctx = (allowUnsafe: boolean = false): Ctx => ({ log: err, allowUnsafe });
 const json = (v: unknown): void => out(JSON.stringify(v, null, 2));
 
-const short = (sha: string | null): string => (sha === null ? "-" : sha.slice(0, 7));
+const short = (sha: string | null): string => (null === sha ? "-" : sha.slice(0, 7));
 
 function selection(values: string[] | undefined): string[] | undefined {
   if (values === undefined) return undefined;
   const seen = new Set<string>();
   for (const name of values) {
     if (seen.has(name)) throw new UsageError(`skill "${name}" was selected more than once`);
-    if (name === "" || name.trim() !== name) throw new UsageError("invalid skill name");
+    if ("" === name || name.trim() !== name) throw new UsageError("invalid skill name");
     seen.add(name);
   }
   return [...seen].sort();
@@ -99,21 +99,21 @@ function selection(values: string[] | undefined): string[] | undefined {
 async function updateCommand(rest: string[]): Promise<void> {
   const p = parse(rest, { ref: { type: "string" }, "allow-unsafe": { type: "boolean" }, skill: { type: "string", multiple: true } });
   const ref = p.values["ref"] as string | undefined;
-  if (ref !== undefined && p.positionals.length !== 1) throw new UsageError("update --ref requires one Git source");
+  if (ref !== undefined && 1 !== p.positionals.length) throw new UsageError("update --ref requires one Git source");
   const [source] = positionals(p, 0, 1, "update [source]");
   const selected = selection(p.values["skill"] as string[] | undefined);
   if (ref !== undefined) await validateUpdateRefSyntax(ref);
   await migrateStore();
-  const { results, errors } = await updateSources(source ?? null, ctx(p.values["allow-unsafe"] === true), ref, selected);
+  const { results, errors } = await updateSources(source ?? null, ctx(true === p.values["allow-unsafe"]), ref, selected);
   for (const r of results) {
-    out(r.kind === "git" ? `${clean(r.id)}: ${short(r.oldCommit)} → ${short(r.newCommit)}` : `${clean(r.id)}: reindexed`);
+    out("git" === r.kind ? `${clean(r.id)}: ${short(r.oldCommit)} → ${short(r.newCommit)}` : `${clean(r.id)}: reindexed`);
     for (const id of r.added) out(`  added: ${clean(id)}`);
     for (const id of r.changed) out(`  changed: ${clean(id)}`);
     for (const id of r.removed) out(`  removed: ${clean(id)}`);
   }
-  if (results.length === 0 && errors.length === 0) out(NO_SOURCES_MESSAGE);
+  if (0 === results.length && 0 === errors.length) out(NO_SOURCES_MESSAGE);
   for (const e of errors) err(`margrave: update ${clean(e.id)} failed: ${e.message}`);
-  if (errors.length > 0) process.exitCode = 1;
+  if (0 < errors.length) process.exitCode = 1;
 }
 
 async function checkCommand(rest: string[]): Promise<void> {
@@ -121,8 +121,8 @@ async function checkCommand(rest: string[]): Promise<void> {
   const [source] = positionals(p, 0, 1, "check [source] [--json]");
   await migrateStore();
   const results = await checkSources(source ?? null);
-  if (results.length === 0) out(NO_SOURCES_MESSAGE);
-  else if (p.values["json"] === true) {
+  if (0 === results.length) out(NO_SOURCES_MESSAGE);
+  else if (true === p.values["json"]) {
     json(
       results.map(({ id, updateAvailable, added, changed, removed, error }) => ({
         id: clean(id),
@@ -130,12 +130,12 @@ async function checkCommand(rest: string[]): Promise<void> {
         added: added.map(clean),
         changed: changed.map(clean),
         removed: removed.map(clean),
-        error: error === null ? null : cleanBlock(error),
+        error: null === error ? null : cleanBlock(error),
       })),
     );
   } else {
     for (const r of results) {
-      const drift = r.added.length + r.changed.length + r.removed.length > 0;
+      const drift = 0 < r.added.length + r.changed.length + r.removed.length;
       if (r.updateAvailable) out(`${clean(r.id)}: update available (${short(r.oldCommit)} → ${short(r.newCommit)})`);
       if (drift) {
         out(`${clean(r.id)}: installed files changed`);
@@ -143,24 +143,24 @@ async function checkCommand(rest: string[]): Promise<void> {
         for (const id of r.changed) out(`  changed: ${clean(id)}`);
         for (const id of r.removed) out(`  removed: ${clean(id)}`);
       }
-      if (r.error !== null) err(`${clean(r.id)}: ${r.error}`);
-      if (!r.updateAvailable && !drift && r.error === null) out(`${clean(r.id)}: current`);
+      if (null !== r.error) err(`${clean(r.id)}: ${r.error}`);
+      if (!r.updateAvailable && !drift && null === r.error) out(`${clean(r.id)}: current`);
     }
   }
-  if (results.some((r) => r.updateAvailable || r.added.length + r.changed.length + r.removed.length > 0 || r.error !== null))
+  if (results.some((r) => r.updateAvailable || 0 < r.added.length + r.changed.length + r.removed.length || null !== r.error))
     process.exitCode = 1;
 }
 
 async function lockCommand(rest: string[]): Promise<void> {
   const [action, ...args] = rest;
-  if (action === "export") {
+  if ("export" === action) {
     const p = parse(args, { source: { type: "string", multiple: true } });
     positionals(p, 0, 0, "lock export [--source <id> ...]");
     await migrateStore();
     json(await exportLock((p.values["source"] as string[] | undefined) ?? []));
     return;
   }
-  if (action === "restore") {
+  if ("restore" === action) {
     const [file] = positionals(parse(args, {}), 1, 1, "lock restore <file>");
     const locked = await readLock(file as string);
     await migrateStore();
@@ -174,18 +174,18 @@ async function listCommand(rest: string[]): Promise<void> {
   const p = parse(rest, { skills: { type: "boolean" }, json: { type: "boolean" } });
   positionals(p, 0, 0, "list [--skills] [--json]");
   await migrateStore();
-  const withSkills = p.values["skills"] === true;
-  if (p.values["json"] === true) {
+  const withSkills = true === p.values["skills"];
+  if (true === p.values["json"]) {
     json(withSkills ? await listSkillCatalog() : { sources: (await listSources(withSkills)).sources });
     return;
   }
   const { sources, skills } = await listSources(withSkills);
-  if (sources.length === 0) {
+  if (0 === sources.length) {
     out(NO_SOURCES_MESSAGE);
     return;
   }
   for (const s of sources) {
-    out(`${clean(s.id)}  ${s.kind}  ref=${s.ref === null ? "-" : clean(s.ref)}  commit=${short(s.commit)}  skills=${s.skillCount}`);
+    out(`${clean(s.id)}  ${s.kind}  ref=${null === s.ref ? "-" : clean(s.ref)}  commit=${short(s.commit)}  skills=${s.skillCount}`);
     for (const e of skills) {
       if (e.source === s.id) out(`  ${clean(e.id)}: ${clean(e.description)}`);
     }
@@ -209,21 +209,21 @@ async function findCommand(rest: string[]): Promise<void> {
   const { hits, noSources, suggestions, clarification } = await searchSkills(
     task,
     p.values["limit"],
-    p.values["explain"] === true,
-    process.env["MARGRAVE_SKILLS_SH"] === "1",
+    true === p.values["explain"],
+    "1" === process.env["MARGRAVE_SKILLS_SH"],
     undefined,
     p.values["catalog-query"] as string | undefined,
-    p.values["browse"] === true,
+    true === p.values["browse"],
     categoryQuery,
   );
-  if (p.values["json"] === true)
+  if (true === p.values["json"])
     json({
       task,
       results: hits,
       guidance: FIND_GUIDANCE,
       ...(clarification ? { clarification } : {}),
       ...(noSources ? { message: NO_SOURCES_MESSAGE } : {}),
-      ...(suggestions.length > 0 ? { suggestions } : {}),
+      ...(0 < suggestions.length ? { suggestions } : {}),
     });
   else
     out(
@@ -240,7 +240,7 @@ async function loadCommand(rest: string[]): Promise<void> {
   const [id] = positionals(p, 1, 1, "load <id>");
   await migrateStore();
   const c = await loadContext();
-  if (c === null)
+  if (null === c)
     throw revision === undefined ? new MargraveError(NO_SOURCES_MESSAGE) : new RequestError("skill revision changed; search again");
   let entry;
   try {
@@ -248,16 +248,16 @@ async function loadCommand(rest: string[]): Promise<void> {
   } finally {
     c.db.close();
   }
-  const gitDrift = c.sources.some((s) => s.id === entry.source && s.kind === "git") ? "cli" : undefined;
-  if (typeof p.values["file"] === "string") {
+  const gitDrift = c.sources.some((s) => s.id === entry.source && "git" === s.kind) ? "cli" : undefined;
+  if ("string" === typeof p.values["file"]) {
     const content = await readSelectedFile(entry, p.values["file"], revision, gitDrift);
-    if (p.values["json"] === true) json({ id: entry.id, path: p.values["file"], content });
+    if (true === p.values["json"]) json({ id: entry.id, path: p.values["file"], content });
     else process.stdout.write(content);
     return;
   }
   const r = await loadSkill(entry, c.sources, revision, gitDrift);
   // Written as is: the body is the payload, so no newline is added.
-  if (p.values["json"] === true) json(r);
+  if (true === p.values["json"]) json(r);
   else process.stdout.write(formatLoad(r));
 }
 
@@ -266,19 +266,19 @@ async function serveCommand(rest: string[]): Promise<void> {
   positionals(p, 0, 0, "serve [--host IP] [--port N]");
   const host = (p.values["host"] as string | undefined) ?? "127.0.0.1";
   const port = (p.values["port"] as string | undefined) ?? "8080";
-  if (host.includes("%") || isIP(host) === 0) throw new UsageError("--host must be an IP address");
-  if (!/^\d+$/u.test(port) || Number(port) > 65535) throw new UsageError("--port must be an integer from 0 to 65535");
+  if (host.includes("%") || 0 === isIP(host)) throw new UsageError("--host must be an IP address");
+  if (!/^\d+$/u.test(port) || 65535 < Number(port)) throw new UsageError("--port must be an integer from 0 to 65535");
   await serveHttp(host, Number(port));
 }
 
 async function run(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command === undefined) throw new UsageError("missing command");
-  if (command === "--help" || command === "-h" || command === "help") {
+  if ("--help" === command || "-h" === command || "help" === command) {
     out(USAGE);
     return;
   }
-  if (command === "--version" || command === "-v" || command === "version") {
+  if ("--version" === command || "-v" === command || "version" === command) {
     out(`margrave ${version()}`);
     return;
   }
@@ -290,8 +290,8 @@ async function run(argv: string[]): Promise<void> {
       const [spec] = positionals(p, 1, 1, "install <spec>");
       const r = await installSource(
         spec as string,
-        typeof p.values["ref"] === "string" ? p.values["ref"] : null,
-        ctx(p.values["allow-unsafe"] === true),
+        "string" === typeof p.values["ref"] ? p.values["ref"] : null,
+        ctx(true === p.values["allow-unsafe"]),
         selection(p.values["skill"] as string[] | undefined),
       );
       out(`installed ${clean(r.id)} (${r.skills.length} skills)`);
@@ -307,7 +307,7 @@ async function run(argv: string[]): Promise<void> {
       const [source] = positionals(p, 1, 1, "remove <source>");
       await migrateStore();
       const rec = await removeSource(source as string);
-      out(rec.kind === "local" ? `unregistered ${clean(rec.id)} (the directory was not touched)` : `removed ${clean(rec.id)}`);
+      out("local" === rec.kind ? `unregistered ${clean(rec.id)} (the directory was not touched)` : `removed ${clean(rec.id)}`);
       return;
     }
     case "list":
@@ -339,7 +339,7 @@ async function run(argv: string[]): Promise<void> {
       const p = parse(rest, {});
       const [agent] = positionals(p, 1, 1, "wrap <claude|codex|bb|generic>");
       const w = wrap(agent as string);
-      if (w.note !== null) err(w.note);
+      if (null !== w.note) err(w.note);
       out(w.text);
       return;
     }
@@ -350,10 +350,10 @@ async function run(argv: string[]): Promise<void> {
 
 // A closed pipe (`margrave load x | head`) is not an error.
 process.stdout.on("error", (e: NodeJS.ErrnoException) => {
-  if (e.code !== "EPIPE") throw e;
+  if ("EPIPE" !== e.code) throw e;
 });
 
-(isSea() && process.argv[2] === "--internal-verify-backup" ? verifyBackupChild(process.argv.slice(3)) : run(process.argv.slice(2))).catch(
+(isSea() && "--internal-verify-backup" === process.argv[2] ? verifyBackupChild(process.argv.slice(3)) : run(process.argv.slice(2))).catch(
   (e: unknown) => {
     const msg = e instanceof Error ? e.message : String(e);
     if (e instanceof UsageError) {

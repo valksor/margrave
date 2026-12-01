@@ -35,9 +35,9 @@ interface InstallResult {
 
 export async function installSource(spec: string, refArg: string | null, ctx: Ctx, selection?: string[]): Promise<InstallResult> {
   const parsed = parseSpec(spec);
-  const ref = refArg === null ? null : checkRef(refArg);
-  if (parsed.kind === "local") {
-    if (ref !== null) throw new UsageError("--ref is not allowed with a local source");
+  const ref = null === refArg ? null : checkRef(refArg);
+  if ("local" === parsed.kind) {
+    if (null !== ref) throw new UsageError("--ref is not allowed with a local source");
     await migrateStore();
     return installLocal(spec, parsed.path, ctx, selection);
   }
@@ -54,7 +54,7 @@ async function installLocal(spec: string, dir: string, ctx: Ctx, selection?: str
   const real = await realpath(dir)
     .then(async (resolved) => ((await stat(resolved)).isDirectory() ? resolved : null))
     .catch(() => null);
-  if (real === null) throw new MargraveError(`${dir} is not a directory that exists`);
+  if (null === real) throw new MargraveError(`${dir} is not a directory that exists`);
   const id = localId(real);
   await ensureDirs();
   const sources = await readSources();
@@ -66,7 +66,7 @@ async function installLocal(spec: string, dir: string, ctx: Ctx, selection?: str
   });
   logWarnings(ctx, scan.warnings);
   const skills = selectSkills(id, scan, selection);
-  if (scan.skills.length === 0) throw new MargraveError(`no valid skills (SKILL.md with name and description) found in ${real}`);
+  if (0 === scan.skills.length) throw new MargraveError(`no valid skills (SKILL.md with name and description) found in ${real}`);
   await scanWithRipwire(real, { ...ctx, sourceId: id, skills: scan.skills });
 
   const entries = toEntries(id, skills, (d) => d);
@@ -107,7 +107,7 @@ async function installGit(
   const sources = await readSources();
   if (sources.some((s) => s.id === id)) throw duplicate(id);
   const existing = await lstatOrMissing(final);
-  if (existing !== null) {
+  if (null !== existing) {
     if (!existing.isSymbolicLink()) throw duplicate(id);
     const target = path.resolve(path.dirname(final), await readlink(final));
     const rel = path.relative(path.join(home(), "snapshots", id), target);
@@ -133,7 +133,7 @@ async function installGit(
     const scan = await scanSource(scanRoot, false, realClone).catch(failed);
     logWarnings(ctx, scan.warnings);
     const skills = selectSkills(id, scan, selection);
-    if (scan.skills.length === 0) {
+    if (0 === scan.skills.length) {
       throw new MargraveError(`no valid skills (SKILL.md with name and description) found in ${spec}`);
     }
     const acceptedScan = await scanWithRipwire(scanRoot, { ...ctx, sourceId: id, skills: scan.skills, tree });
@@ -174,10 +174,10 @@ export async function updateSources(
   ref: string | null = null,
   expansion?: string[],
 ): Promise<{ results: UpdateResult[]; errors: { id: string; message: string }[] }> {
-  if (ref !== null && arg === null) throw new UsageError("update --ref requires one Git source");
+  if (null !== ref && null === arg) throw new UsageError("update --ref requires one Git source");
   const sources = await readSources();
   // A missing or invalid index fails once here, not once per source.
-  if (arg === null) await checkIndex(sources);
+  if (null === arg) await checkIndex(sources);
   const targets = updateTargets(sources, arg, expansion);
   await validateUpdateRef(ref, targets[0]);
   const results: UpdateResult[] = [];
@@ -186,7 +186,7 @@ export async function updateSources(
     try {
       results.push(await updateOne(t.id, ctx, ref, expansion));
     } catch (err) {
-      if (arg !== null) throw err;
+      if (null !== arg) throw err;
       errors.push({ id: t.id, message: err instanceof Error ? err.message : String(err) });
     }
   }
@@ -195,7 +195,7 @@ export async function updateSources(
 
 function updateTargets(sources: SourceRecord[], arg: string | null, expansion?: string[]): SourceRecord[] {
   if (expansion !== undefined && !sources.some((s) => s.id === arg)) throw new UsageError("skill selection requires an explicit source ID");
-  const targets = arg === null ? sources : [findSource(sources, arg)];
+  const targets = null === arg ? sources : [findSource(sources, arg)];
   if (expansion !== undefined && targets[0]!.selection === undefined)
     throw new MargraveError(`source "${arg}" already installs all skills`);
   return targets;
@@ -228,7 +228,7 @@ async function updateOne(id: string, ctx: Ctx, ref: string | null, expansion?: s
   if (expansion !== undefined && rec.selection === undefined) throw new MargraveError(`source "${id}" already installs all skills`);
   const selection = rec.selection === undefined ? undefined : [...new Set([...rec.selection, ...(expansion ?? [])])].sort();
   await checkIndex(sources);
-  if (rec.kind === "local") return updateLocal(rec, ctx, selection);
+  if ("local" === rec.kind) return updateLocal(rec, ctx, selection);
   return updateGit(rec, ctx, ref, selection);
 }
 
@@ -265,7 +265,7 @@ async function updateGit(rec: SourceRecord, ctx: Ctx, ref: string | null, select
     const scan = await scanSource(scanRoot, false, realClone);
     logWarnings(ctx, scan.warnings);
     const skills = selectSkills(id, scan, selection, true);
-    if (scan.skills.length === 0) throw new MargraveError(`no valid skills found in the new revision of ${id}; kept the old copy`);
+    if (0 === scan.skills.length) throw new MargraveError(`no valid skills found in the new revision of ${id}; kept the old copy`);
     // Compare against the accepted scan stored with the current snapshot.
     const acceptedScan = await scanWithRipwire(scanRoot, {
       ...ctx,

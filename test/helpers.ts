@@ -170,8 +170,8 @@ export function runCli(args: string[], opts: RunOptions): Promise<Run> {
         },
       },
       (err, stdout, stderr) => {
-        const raw = err === null ? 0 : (err as { code?: unknown }).code;
-        resolve({ code: typeof raw === "number" ? raw : 1, stdout, stderr });
+        const raw = null === err ? 0 : (err as { code?: unknown }).code;
+        resolve({ code: "number" === typeof raw ? raw : 1, stdout, stderr });
       },
     );
   });
@@ -198,7 +198,7 @@ export function git(cwd: string, ...args: string[]): Promise<string> {
         encoding: "utf8",
         env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
       },
-      (err, stdout, stderr) => (err === null ? resolve(stdout) : reject(new Error(`git ${args.join(" ")}: ${stderr}`))),
+      (err, stdout, stderr) => (null === err ? resolve(stdout) : reject(new Error(`git ${args.join(" ")}: ${stderr}`))),
     );
   });
 }
@@ -367,7 +367,7 @@ export function changeAtLock(
   let begins = 0;
   let fired = false;
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && ++begins === nth) {
+    if ("BEGIN IMMEDIATE" === sql && ++begins === nth) {
       fired = true;
       change();
     }
@@ -404,7 +404,7 @@ export async function cliSnapshot(home: string): Promise<{ sources: string | nul
     () => JSON.stringify(indexRows(home)),
     () => null,
   );
-  return { sources: index === null ? null : JSON.stringify(catalogRecords(home)), index };
+  return { sources: null === index ? null : JSON.stringify(catalogRecords(home)), index };
 }
 
 export function sourceId(r: Run): string {
@@ -463,7 +463,7 @@ export const passRename = (): void => {
 };
 
 export const read = async (home: string, file: string): Promise<string | null> => {
-  if (file === "sources.json") {
+  if ("sources.json" === file) {
     try {
       return JSON.stringify(catalogRecords(home));
     } catch {
@@ -481,7 +481,7 @@ export function mockSourcesRead(answer: (nth: number) => { error: unknown } | { 
   };
   let nth = 0;
   mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-    if (sql === "SELECT id, record FROM sources ORDER BY position") {
+    if ("SELECT id, record FROM sources ORDER BY position" === sql) {
       const given = answer(++nth);
       if (given !== undefined && "error" in given) throw given.error;
       if (given !== undefined && "empty" in given) return { all: () => [] } as unknown as ReturnType<DatabaseSync["prepare"]>;
@@ -535,7 +535,7 @@ export async function scanWithRipwire(dir: string, options: ReturnType<typeof op
   const baseline =
     baselineDir === undefined
       ? undefined
-      : baselineDir === null
+      : null === baselineDir
         ? null
         : await scan(baselineDir, { ...rest, allowUnsafe: true, log: () => {}, tree: await scanInventory(baselineDir) });
   return scan(dir, { ...rest, ...(baseline === undefined ? {} : { baseline }) });
@@ -584,7 +584,7 @@ export async function scriptedRipwire(spec: { code?: number; stdout?: string; st
   const dir = await tmp("mg-scripted-");
   await writeFile(path.join(dir, "out.txt"), spec.stdout ?? "");
   await writeFile(path.join(dir, "err.txt"), spec.stderr ?? "");
-  const tail = spec.signal === true ? "kill -TERM $$" : `exit ${spec.code ?? 0}`;
+  const tail = true === spec.signal ? "kill -TERM $$" : `exit ${spec.code ?? 0}`;
   const file = path.join(dir, "ripwire");
   await writeFile(file, `#!/bin/sh\nd=$(dirname "$0")\ncat "$d/err.txt" >&2\ncat "$d/out.txt"\n${tail}\n`);
   await chmod(file, 0o755);
@@ -640,7 +640,7 @@ export interface ToolText {
 
 export async function call(client: Client, name: string, args: Record<string, unknown>): Promise<ToolText> {
   const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text: string }[] };
-  return { isError: r.isError === true, text: r.content.map((c) => c.text).join("\n") };
+  return { isError: true === r.isError, text: r.content.map((c) => c.text).join("\n") };
 }
 
 /** A client of handleHostedMcp. The fetch goes straight to the handler, so no network is used. */

@@ -18,8 +18,8 @@ import { execFileAsync, hashFile } from "./migration-backup.ts";
 import { MargraveError, indexDbFile, lstatIfExists } from "./store-files.ts";
 export async function openLegacyCatalog(): Promise<{ db: DatabaseSync; version: number } | null> {
   const file = indexDbFile();
-  if ((await statIndexDb(file)) === null) return null;
-  if ((await lstatIfExists(`${file}-journal`)) !== null)
+  if (null === (await statIndexDb(file))) return null;
+  if (null !== (await lstatIfExists(`${file}-journal`)))
     throw new MargraveError(`${file} has an unfinished v0.2.1 write. Restore a complete backup before migrating`);
   const opened = openProbed(file, { readOnly: true, timeout: READ_TIMEOUT_MS });
   return { db: opened.db, version: opened.probe.version };
@@ -27,16 +27,16 @@ export async function openLegacyCatalog(): Promise<{ db: DatabaseSync; version: 
 
 export async function probeMigrationCatalog(): Promise<"current" | "missing" | "legacy" | "journal"> {
   const file = indexDbFile();
-  if ((await statIndexDb(file)) === null) return "missing";
+  if (null === (await statIndexDb(file))) return "missing";
   const journal = await lstatIfExists(`${file}-journal`);
   let db: DatabaseSync | undefined;
   let state: "current" | "legacy" | "journal";
   try {
     db = new DatabaseSync(file, { readOnly: true, timeout: 0 });
-    state = readProbe(db, file).version === SCHEMA_VERSION ? "current" : journal === null ? "legacy" : "journal";
+    state = readProbe(db, file).version === SCHEMA_VERSION ? "current" : null === journal ? "legacy" : "journal";
   } catch (err) {
     try {
-      if (journal !== null || (await lstatIfExists(`${file}-journal`)) !== null) return "journal";
+      if (null !== journal || null !== (await lstatIfExists(`${file}-journal`))) return "journal";
       throw err instanceof MargraveError ? err : openError(file, err, "open");
     } finally {
       db?.close();
@@ -49,7 +49,7 @@ export async function probeMigrationCatalog(): Promise<"current" | "missing" | "
 export async function checkLegacyJournalMode(db: DatabaseSync): Promise<void> {
   const file = indexDbFile();
   const mode = db.prepare("PRAGMA journal_mode").get()!["journal_mode"];
-  if (mode !== "delete" || (await lstatIfExists(`${file}-wal`)) !== null || (await lstatIfExists(`${file}-shm`)) !== null)
+  if ("delete" !== mode || null !== (await lstatIfExists(`${file}-wal`)) || null !== (await lstatIfExists(`${file}-shm`)))
     throw new MargraveError(unfinishedWriteMessage(file));
 }
 
@@ -73,13 +73,13 @@ async function lockLegacyCatalogUntil(
     reader.prepare("PRAGMA user_version").get();
     await checkLegacyJournalMode(reader);
     const beforeJournal = await lstatIfExists(`${file}-journal`);
-    if (beforeJournal !== null && !beforeJournal.isFile()) throw new MargraveError(unfinishedWriteMessage(file));
+    if (null !== beforeJournal && !beforeJournal.isFile()) throw new MargraveError(unfinishedWriteMessage(file));
     writer = new DatabaseSync(file, { readBigInts: true, timeout: 0 });
     writer.exec("BEGIN IMMEDIATE");
     const afterJournal = await lstatIfExists(`${file}-journal`);
     const catalogOwner = (await lstat(file)).uid;
     if (
-      afterJournal !== null &&
+      null !== afterJournal &&
       (verifiedJournal === undefined ||
         !afterJournal.isFile() ||
         (afterJournal.uid !== process.getuid?.() && afterJournal.uid !== catalogOwner) ||
@@ -93,10 +93,10 @@ async function lockLegacyCatalogUntil(
     return { db: writer, version };
   } catch (err) {
     writer?.close();
-    if (reader?.isOpen === true) reader.close();
+    if (true === reader?.isOpen) reader.close();
     const code = (err as { errcode?: number }).errcode;
     if (code === SQLITE_READONLY_ROLLBACK) throw new MargraveError(unfinishedWriteMessage(file));
-    if (code !== 5) throw err;
+    if (5 !== code) throw err;
     if (Date.now() >= deadline) throw new MargraveError("another Margrave writer holds the legacy catalog lock. Try the command again");
     await delay(25);
     return lockLegacyCatalogUntil(file, deadline, verifiedJournal);

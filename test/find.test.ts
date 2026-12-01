@@ -75,7 +75,7 @@ test("frozen search benchmark", async (t) => {
     falseRecommendations = 0;
   for (const [query, expected] of cases) {
     const ids = findSkillsWithCount(db, query, 5).hits.map((hit) => hit.id);
-    if (expected.length === 0) falseRecommendations += Number(ids.length > 0);
+    if (0 === expected.length) falseRecommendations += Number(0 < ids.length);
     else {
       top += Number(expected.includes(ids[0] ?? ""));
       recall += expected.filter((id) => ids.includes(id)).length;
@@ -88,9 +88,9 @@ test("frozen search benchmark", async (t) => {
   }
   console.log(`benchmark top-1 ${top}/10, recall@5 ${recall}/11, false recommendations ${falseRecommendations}/4`);
   // Baseline at 4fa4c0f: top-1 6/10, recall@5 7/11, false recommendations 0/4.
-  assert.ok(top >= 6);
-  assert.ok(recall >= 7);
-  assert.ok(falseRecommendations <= 0);
+  assert.ok(6 <= top);
+  assert.ok(7 <= recall);
+  assert.ok(0 >= falseRecommendations);
   assert.equal(top, 10);
   assert.equal(recall, 11);
   assert.deepEqual(findSkillsWithCount(db, "summaries", 5).hits, []);
@@ -186,9 +186,9 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
         q,
         q,
       ) as unknown as { id: string }[];
-      if (expected === null) {
-        falseRecommendations += Number(hits.length > 0);
-        baselineFalseRecommendations += Number(oldHits.length > 0);
+      if (null === expected) {
+        falseRecommendations += Number(0 < hits.length);
+        baselineFalseRecommendations += Number(0 < oldHits.length);
       } else {
         recall += Number(hits.some((hit) => hit.id === `${source}/${expected}`));
         baselineRecall += Number(oldHits.some((hit) => hit.id === `${source}/${expected}`));
@@ -256,9 +256,9 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
   for (const [name, query, expected, kind] of cases) {
     await t.test(name, () => {
       const ids = findSkillsWithCount(index, query, undefined).hits.map((hit) => hit.id);
-      if (kind === "empty") assert.deepEqual(ids, []);
-      else if (kind === "first") assert.equal(ids[0], `${source}/${expected}`);
-      else if (kind === "top-three") assert.ok(ids.slice(0, 3).includes(`${source}/${expected}`), ids.join(", "));
+      if ("empty" === kind) assert.deepEqual(ids, []);
+      else if ("first" === kind) assert.equal(ids[0], `${source}/${expected}`);
+      else if ("top-three" === kind) assert.ok(ids.slice(0, 3).includes(`${source}/${expected}`), ids.join(", "));
       else for (const skill of ["github-ci", "gitlab-ci"]) assert.ok(ids.includes(`${source}/${skill}`), ids.join(", "));
     });
   }

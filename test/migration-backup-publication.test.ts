@@ -85,7 +85,7 @@ test("migration backup publication direct records the verified version 2 backup"
   const calls: unknown[][] = [];
   const nativeLstat = fs.lstat.bind(fs);
   const observer = mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
-    if ((args[0] === path.join(store, "index.db") || args[0] === path.join(store, "sources.json")) && args.length > 1) calls.push(args);
+    if ((args[0] === path.join(store, "index.db") || args[0] === path.join(store, "sources.json")) && 1 < args.length) calls.push(args);
     return nativeLstat(...args);
   }) as typeof fs.lstat);
   syncBuiltinESMExports();
@@ -219,7 +219,7 @@ for (const name of ["index.db", "sources.json", "catalog-published"]) {
   test(`migration backup publication direct rejects ${name} when it is not a regular file`, async (t) => {
     const { store } = await fixture(t);
     const file = path.join(store, name);
-    if (name !== "catalog-published") await rm(file);
+    if ("catalog-published" !== name) await rm(file);
     await mkdir(file);
     await assert.rejects(backupMigrationStore(2, []), {
       message: `cannot back up the Margrave store at ${await realpath(store)}: not a regular file: ${file}`,
@@ -339,8 +339,8 @@ test("migration backup publication direct does not descend into an alias replace
       if (args[1]?.bigint) visits.push("bigint");
       else {
         ordinaryVisits++;
-        visits.push(ordinaryVisits % 2 === 1 ? "guard" : "add");
-        if (ordinaryVisits % 2 === 1) return linkStat;
+        visits.push(1 === ordinaryVisits % 2 ? "guard" : "add");
+        if (1 === ordinaryVisits % 2) return linkStat;
       }
     }
     return nativeLstat(...args);
@@ -397,21 +397,21 @@ async function observePublication<T>(
     await nativeWriteFile(...args);
     const file = args[0];
     if (
-      typeof file === "string" &&
+      "string" === typeof file &&
       path.dirname(path.dirname(file)) === parent &&
       ["members", "manifest.tmp"].includes(path.basename(file))
     ) {
-      if (path.basename(file) === "manifest.tmp" || path.basename(path.dirname(file)).startsWith(".margrave-upgrade-v2-"))
+      if ("manifest.tmp" === path.basename(file) || path.basename(path.dirname(file)).startsWith(".margrave-upgrade-v2-"))
         memberModes.push([path.basename(file), args[2], (await lstat(file)).mode & 0o777]);
     }
   }) as typeof fs.writeFile);
   const openObserver = mock.method(fs, "open", (async (...args: Parameters<typeof fs.open>) => {
     const file = args[0];
     const handle = await nativeOpen(...args);
-    if (typeof file !== "string") return handle;
-    if (path.basename(file) === "store.tar" && path.dirname(path.dirname(file)) === parent && args[1] === "r+") stage = path.dirname(file);
+    if ("string" !== typeof file) return handle;
+    if ("store.tar" === path.basename(file) && path.dirname(path.dirname(file)) === parent && "r+" === args[1]) stage = path.dirname(file);
     let label: string | undefined;
-    if (stage !== undefined && file === path.join(stage, "store.tar") && args[1] === "r+") label = "archive";
+    if (stage !== undefined && file === path.join(stage, "store.tar") && "r+" === args[1]) label = "archive";
     else if (stage !== undefined && file === path.join(stage, "manifest.tmp")) label = "manifest";
     else if (stage !== undefined && file === stage) label = "backup";
     else if (file === parent) label = "parent";
@@ -421,7 +421,7 @@ async function observePublication<T>(
     const nativeChmod = handle.chmod.bind(handle);
     mock.method(handle, "sync", async () => {
       events.push(`${label}:sync`);
-      if ((fault === "archive-sync" && label === "archive") || (fault === "backup-sync" && label === "backup"))
+      if (("archive-sync" === fault && "archive" === label) || ("backup-sync" === fault && "backup" === label))
         throw new Error("injected sync failure");
       await nativeSync();
     });
@@ -429,7 +429,7 @@ async function observePublication<T>(
       events.push(`${label}:close`);
       await nativeClose();
     });
-    if (label === "archive")
+    if ("archive" === label)
       mock.method(handle, "chmod", async (mode: Parameters<typeof nativeChmod>[0]) => {
         events.push(`archive:chmod:${mode}`);
         await nativeChmod(mode);
@@ -440,7 +440,7 @@ async function observePublication<T>(
     if (stage !== undefined && args[0] === path.join(stage, "manifest.tmp") && args[1] === path.join(stage, "manifest.json")) {
       events.push("manifest:rename");
       memberModes.push(["store.tar", (await lstat(path.join(stage, "store.tar"))).mode & 0o777]);
-      if (fault === "rename") throw new Error("injected rename failure");
+      if ("rename" === fault) throw new Error("injected rename failure");
     }
     await nativeRename(...args);
   }) as typeof fs.rename);
@@ -518,7 +518,7 @@ for (const [fault, expected, events] of [
       fault,
     );
     assert.deepEqual(result.events, events);
-    if (fault === "rename") {
+    if ("rename" === fault) {
       assert.deepEqual(result.removals, [[result.stage, { recursive: true, force: true }]]);
       assert.deepEqual(result.memberModes, [
         ["members", { mode: 0o600 }, 0o600],
@@ -527,7 +527,7 @@ for (const [fault, expected, events] of [
       ]);
     }
     const candidates = (await readdir(parent)).filter((name) => name.startsWith(".margrave-upgrade-v2-"));
-    if (fault === "backup-sync") {
+    if ("backup-sync" === fault) {
       assert.deepEqual(candidates, [path.basename(result.stage!)]);
       assert.ok((await lstat(path.join(result.stage!, "manifest.json"))).isFile());
       assert.equal(await backupMigrationStore(2, []), result.stage);

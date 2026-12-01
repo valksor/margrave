@@ -8,16 +8,16 @@ fs.open = async (...args: Parameters<typeof fs.open>) => {
   const handle = await originalOpen(...args);
   const [file, flags] = args;
   if (
-    typeof file === "string" &&
-    flags === "r" &&
-    path.basename(file) === "directories.tar" &&
+    "string" === typeof file &&
+    "r" === flags &&
+    "directories.tar" === path.basename(file) &&
     path.basename(path.dirname(file)).startsWith(".margrave-upgrade-tmp-")
   ) {
     const originalRead = handle.read.bind(handle);
     let previous: number | bigint | undefined;
     handle.read = (...readArgs: unknown[]) => {
       const [, , length, position] = readArgs;
-      if ((typeof position === "number" || typeof position === "bigint") && typeof length === "number" && length > 0) {
+      if (("number" === typeof position || "bigint" === typeof position) && "number" === typeof length && 0 < length) {
         assert.ok(previous === undefined || position > previous, "metadata archive read positions must strictly increase");
         previous = position;
       }

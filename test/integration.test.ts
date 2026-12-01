@@ -428,7 +428,7 @@ function newFindings(text: string): string[] {
   const out: string[] = [];
   let on = false;
   for (const l of text.split("\n")) {
-    if (l === "  new findings:") on = true;
+    if ("  new findings:" === l) on = true;
     else if (on && l.startsWith("    ")) out.push(l.trim());
     else on = false;
   }
@@ -990,7 +990,7 @@ test("update of all sources reports the one that fails and still updates the res
 });
 
 test("update of a local source with a file of a skill it cannot read fails and names the file", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  if (0 === process.getuid?.()) return t.skip("a file mode of 000 does not stop root");
   const env = await setup();
   const source = await tmp("mg-locked-");
   const skill = await writeSkill(source, "alpha", "alpha skill");
@@ -1107,7 +1107,7 @@ test("a closed stdout pipe is not an error: `margrave load` piped into a reader 
   });
   const [code] = (await once(child, "close")) as [number | null];
   assert.match(stderr, /^(stdout error: EPIPE;)+$/u);
-  assert.ok(received > 0 && received < 3_000_000, `the reader got ${received} bytes of more than 3 MB`);
+  assert.ok(0 < received && 3_000_000 > received, `the reader got ${received} bytes of more than 3 MB`);
   assert.equal(code, 0);
 });
 
@@ -1293,9 +1293,9 @@ for (const aliasState of ["missing", "incorrect"] as const) {
     const target = await readlink(alias);
     const expected = await readFile(path.join(alias, "skills", "react-perf", "SKILL.md"), "utf8");
     await rm(alias);
-    if (aliasState === "incorrect") await link(repo.dir, alias);
+    if ("incorrect" === aliasState) await link(repo.dir, alias);
     const restored = await mg(env, ["lock", "restore", file]);
-    if (aliasState === "missing") {
+    if ("missing" === aliasState) {
       assert.equal(restored.code, 0, restored.stderr);
       assert.equal(await readlink(alias), target);
       assert.equal(await readFile(path.join(alias, "skills", "react-perf", "SKILL.md"), "utf8"), expected);

@@ -115,7 +115,7 @@ test("CLI Git direct install, check, update, list and remove", async (t) => {
   await writeSkill(localDir, "local-skill", "Local skill");
   assert.equal((await cli(["install", localDir])).code, 0);
   const records = catalogRecords(home);
-  const local = records.find((source) => source.kind === "local")!;
+  const local = records.find((source) => "local" === source.kind)!;
   const currentGit = records.find((source) => source.id === id)!;
   assert.notEqual(local.id, id);
   const gitSkillId = `${id}/react-perf`;

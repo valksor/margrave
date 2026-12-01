@@ -157,15 +157,15 @@ test("migration backup verify direct cat preserves spawn errors and combines std
     try {
       const bounded = withCatDeadline(hashLiveCatalog("fixture"));
       assert.deepEqual(encodingCalls, ["utf8"]);
-      if (result === "error") child.emit("error", failure);
+      if ("error" === result) child.emit("error", failure);
       else {
         const bytes = Buffer.from("first ☃ second");
         child.stderr.write(bytes.subarray(0, 7));
         child.stderr.write(bytes.subarray(7, 8));
         child.stderr.write(bytes.subarray(8));
-        child.emit("close", result === "exit" ? 1 : null, result === "signal" ? "SIGTERM" : null);
+        child.emit("close", "exit" === result ? 1 : null, "signal" === result ? "SIGTERM" : null);
       }
-      await assert.rejects(bounded, result === "error" ? (error: unknown) => error === failure : { message: "first ☃ second" });
+      await assert.rejects(bounded, "error" === result ? (error: unknown) => error === failure : { message: "first ☃ second" });
     } finally {
       mock.restoreAll();
       syncBuiltinESMExports();
@@ -178,7 +178,7 @@ test("migration backup verify direct cat preserves spawn errors and combines std
 test("migration backup verify direct accepts private backup versions and missing manifest", async (t) => {
   const f = await fixture(t);
   for (const from of [2, 3]) {
-    const manifest = { ...f.manifest, from, sourcesSha256: from === 3 ? null : f.manifest.sourcesSha256 };
+    const manifest = { ...f.manifest, from, sourcesSha256: 3 === from ? null : f.manifest.sourcesSha256 };
     await writeFile(f.manifestFile, JSON.stringify(manifest));
     assert.deepEqual(await verifyBackupFiles(f.backup), { manifest, owner: (await lstat(f.backup)).uid });
   }
@@ -213,7 +213,7 @@ test("migration backup verifier propagates a manifest read failure", async (t) =
   const failure = new Error("manifest read failed");
   mock.method(fs, "open", (async (...args: Parameters<typeof fs.open>) => {
     const handle = await original(...args);
-    if (args[0] === "manifest.json") mock.method(handle, "readFile", () => Promise.reject(failure));
+    if ("manifest.json" === args[0]) mock.method(handle, "readFile", () => Promise.reject(failure));
     return handle;
   }) as typeof fs.open);
   syncBuiltinESMExports();
@@ -465,7 +465,7 @@ test("migration backup verify direct rejects owner faults on each fixture path",
           Object.defineProperty(result, "uid", { value: BigInt(process.getuid!() + 1) });
           return result;
         }) as typeof handle.stat);
-        if (target === "manifest.json") mock.method(handle, "readFile", () => Promise.reject(new Error("read before validation")));
+        if ("manifest.json" === target) mock.method(handle, "readFile", () => Promise.reject(new Error("read before validation")));
         else
           mock.method(handle, "createReadStream", () => {
             throw new Error("read before validation");
@@ -584,7 +584,7 @@ test("migration backup verify direct validates prepared record encoding", () => 
 
 test(
   "migration backup verify direct skips directory ACL listing on alternate platform",
-  { skip: process.platform !== "darwin" },
+  { skip: "darwin" !== process.platform },
   async (t) => {
     const f = await fixture(t);
     const user = execFileSync("/usr/bin/id", ["-un"], { encoding: "utf8" }).trim();
@@ -604,7 +604,7 @@ test(
   },
 );
 
-test("migration backup verify direct clears staging ACLs only on macOS", { skip: process.platform !== "darwin" }, async (t) => {
+test("migration backup verify direct clears staging ACLs only on macOS", { skip: "darwin" !== process.platform }, async (t) => {
   const parent = await hostedUseHome(t);
   t.after(() => rm(parent, { recursive: true, force: true }));
   const user = execFileSync("/usr/bin/id", ["-un"], { encoding: "utf8" }).trim();
@@ -635,7 +635,7 @@ test("migration backup verify direct clears staging ACLs only on macOS", { skip:
       return dir;
     }) as typeof fs.mkdtemp);
     mock.method(fs, "open", (async (...args: Parameters<typeof fs.open>) => {
-      if (typeof args[0] === "string" && path.basename(args[0]) === "directories.tar" && metadataStages.has(path.dirname(args[0]))) {
+      if ("string" === typeof args[0] && "directories.tar" === path.basename(args[0]) && metadataStages.has(path.dirname(args[0]))) {
         metadataAcls.push(hasDirectoryAcl(path.dirname(args[0])));
       }
       return originalOpen(...args);
@@ -644,9 +644,9 @@ test("migration backup verify direct clears staging ACLs only on macOS", { skip:
     try {
       Object.defineProperty(process, "platform", { ...descriptor, value: platform });
       const backup = await backupMigrationStore(2, []);
-      assert.deepEqual(metadataAcls, [platform === "linux", platform === "linux"]);
+      assert.deepEqual(metadataAcls, ["linux" === platform, "linux" === platform]);
       assert.deepEqual(stageAcls, [backup]);
-      assert.equal(hasDirectoryAcl(backup), platform === "linux");
+      assert.equal(hasDirectoryAcl(backup), "linux" === platform);
     } finally {
       Object.defineProperty(process, "platform", descriptor);
       mock.restoreAll();
@@ -693,7 +693,7 @@ test("migration backup verifier rejects bad member types and modes in process", 
   await writeFile(f.manifestFile, "{", { mode: 0o600 });
   const syntax = JSON.parse(await verifierChildOutput(f)) as { kind: string; message: string };
   assert.equal(syntax.kind, "syntax");
-  assert.ok(syntax.message.length > 0);
+  assert.ok(0 < syntax.message.length);
   await writeFile(f.manifestFile, "{}", { mode: 0o600 });
   await assert.rejects(runVerifierChild(f.backup, f.catalog), { message: "invalid manifest" });
 });
@@ -709,7 +709,7 @@ test("migration backup verifier validates archive digests, copies and directory 
   await writeFile(f.manifestFile, JSON.stringify(f.manifest), { mode: 0o600 });
   await runVerifierChildWith(f.backup, f.catalog, copy);
   assert.deepEqual(await fs.readFile(copy), Buffer.from([0, 255, 2, 128, 17]));
-  await assert.rejects(runVerifierChildWith(f.backup, f.catalog, copy), (err: unknown) => (err as NodeJS.ErrnoException).code === "EEXIST");
+  await assert.rejects(runVerifierChildWith(f.backup, f.catalog, copy), (err: unknown) => "EEXIST" === (err as NodeJS.ErrnoException).code);
   await rm(copy);
   await chmod(f.backup, 0o755);
   await assert.rejects(runVerifierChild(f.backup, f.catalog), { message: "invalid directory" });
@@ -717,7 +717,7 @@ test("migration backup verifier validates archive digests, copies and directory 
   const realLstat = fs.lstat;
   mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
     const result = await realLstat(...args);
-    if (args[0] === ".") Object.defineProperty(result, "uid", { value: BigInt(process.getuid!() + 1) });
+    if ("." === args[0]) Object.defineProperty(result, "uid", { value: BigInt(process.getuid!() + 1) });
     return result;
   }) as typeof fs.lstat);
   syncBuiltinESMExports();
@@ -798,7 +798,7 @@ test("migration backup verifier guards its command line entry points", async (t)
       }),
     (err: unknown) => {
       const failure = err as { status?: number; stderr?: string | Buffer };
-      return failure.status === 1 && /invalid directory/u.test(String(failure.stderr));
+      return 1 === failure.status && /invalid directory/u.test(String(failure.stderr));
     },
   );
 });

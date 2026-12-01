@@ -14,7 +14,7 @@ const { values, positionals } = parseArgs({
   strict: true,
 });
 
-if (positionals.length === 0) throw new Error("At least one test file is required");
+if (0 === positionals.length) throw new Error("At least one test file is required");
 
 const control = new AbortController();
 run({

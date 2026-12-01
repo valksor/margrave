@@ -98,7 +98,7 @@ function* tokens(input: string): Generator<string> {
     const ascii = /^[a-z0-9]+$/u.test(raw);
     if (STOPWORDS.has(raw)) continue;
     const word = ascii ? stemmer(raw) : raw;
-    if ((ascii && word.length < 2) || STOPWORDS.has(word)) continue;
+    if ((ascii && 2 > word.length) || STOPWORDS.has(word)) continue;
     yield word;
   }
 }
@@ -114,10 +114,10 @@ export type MatchedTerms = Record<Field, string[]>;
 
 /** Test indexed evidence for a non-exact search candidate. Such a candidate has at least one query term. */
 export function hasRecommendationEvidence(terms: readonly string[], matched: MatchedTerms): boolean {
-  if (terms.length === 1) return matched.name.length > 0;
+  if (1 === terms.length) return 0 < matched.name.length;
   const all = new Set(FIELDS.flatMap((field) => matched[field]));
   const prominent = new Set([...matched.name, ...matched.description, ...matched.headings]);
-  return all.size === terms.length || (prominent.size >= 2 && prominent.size * 3 >= terms.length);
+  return all.size === terms.length || (2 <= prominent.size && prominent.size * 3 >= terms.length);
 }
 
 /** Build the token strings for one skill. Body is cut to its first 2000 tokens; duplicates stay, so term frequency is kept. */

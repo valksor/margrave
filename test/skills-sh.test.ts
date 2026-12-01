@@ -56,7 +56,7 @@ test("catalog fallback uses visible sources and validates responses", async (t) 
   const limits: (string | null)[] = [];
   globalThis.fetch = (input, init) => {
     calls++;
-    assert.ok(typeof input === "string");
+    assert.ok("string" === typeof input);
     const url = new URL(input);
     assert.equal(url.origin, "https://skills.sh");
     assert.equal(url.pathname, "/api/search");
@@ -130,13 +130,13 @@ test("catalog fallback uses visible sources and validates responses", async (t) 
   assert.equal(visible.noSources, false);
   assert.equal(visible.suggestions[0]?.id, "other/project/two");
   assert.deepEqual(limits, ["2", "2", "25"]);
-  assert.ok((await searchSkills("", 2, false, true, undefined, "terraform modules")).suggestions.length > 0);
-  assert.ok((await searchSkills("terraform modules", 2, false, true, undefined, "terraform modules")).suggestions.length > 0);
+  assert.ok(0 < (await searchSkills("", 2, false, true, undefined, "terraform modules")).suggestions.length);
+  assert.ok(0 < (await searchSkills("terraform modules", 2, false, true, undefined, "terraform modules")).suggestions.length);
   assert.deepEqual(await readdir(home), before);
   assert.deepEqual(await readFile(path.join(home, "index.db")), indexBytes);
   const requestedLimits: number[] = [];
   globalThis.fetch = (input) => {
-    assert.ok(typeof input === "string");
+    assert.ok("string" === typeof input);
     const requested = Number(new URL(input).searchParams.get("limit"));
     requestedLimits.push(requested);
     return Promise.resolve(
@@ -475,7 +475,7 @@ test("CLI, stdio and hosted support catalog opt-in", async (t) => {
   );
   try {
     const tools = await client.listTools();
-    assert.match(tools.tools.find((tool) => tool.name === "find_skills")?.description ?? "", /Wait for an explicit request/u);
+    assert.match(tools.tools.find((tool) => "find_skills" === tool.name)?.description ?? "", /Wait for an explicit request/u);
     for (const catalogQuery of [undefined, "  "]) {
       const local = await client.callTool({
         name: "find_skills",
@@ -497,7 +497,7 @@ test("CLI, stdio and hosted support catalog opt-in", async (t) => {
   let calls = 0;
   globalThis.fetch = (input) => {
     calls++;
-    assert.ok(typeof input === "string");
+    assert.ok("string" === typeof input);
     assert.equal(new URL(input).searchParams.get("q"), "terraform modules");
     assert.ok(!input.includes("private-prompt-marker"));
     return Promise.resolve(Response.json({ skills: [{ source: "owner/repo", skillId: "skill" }] }));
@@ -541,7 +541,7 @@ test("CLI, stdio and hosted support catalog opt-in", async (t) => {
       }),
     );
     try {
-      const description = (await hosted.listTools()).tools.find((tool) => tool.name === "find_skills")?.description ?? "";
+      const description = (await hosted.listTools()).tools.find((tool) => "find_skills" === tool.name)?.description ?? "";
       assert.equal(description.includes(hostedGuidance), enabledHosted);
       for (const catalogQuery of [undefined, "  "]) {
         const local = await hosted.callTool({

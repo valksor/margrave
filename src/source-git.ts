@@ -13,7 +13,7 @@ export function sanitizeId(s: string): string {
 }
 
 export function checkId(id: string): string {
-  if (id === "." || id === ".." || !ID_RE.test(id)) {
+  if ("." === id || ".." === id || !ID_RE.test(id)) {
     throw new UsageError(`cannot derive a valid source id (got "${id}")`);
   }
   return id;
@@ -22,7 +22,7 @@ export function checkId(id: string): string {
 export type ParsedSpec = { kind: "local"; path: string } | { kind: "git"; url: string; subpath: string; id: string };
 
 export function checkRef(ref: string): string {
-  if (ref === "" || ref.startsWith("-")) throw new UsageError(`refused --ref "${ref}": must not be empty or start with "-"`);
+  if ("" === ref || ref.startsWith("-")) throw new UsageError(`refused --ref "${ref}": must not be empty or start with "-"`);
   return ref;
 }
 
@@ -35,7 +35,7 @@ function gitUrlId(spec: string): string {
   let rawPath: string;
   if (spec.startsWith("git@")) {
     const m = /^git@([^:/]+):(.+)$/u.exec(spec);
-    if (m === null) throw new UsageError(`cannot parse git URL "${spec}"`);
+    if (null === m) throw new UsageError(`cannot parse git URL "${spec}"`);
     // Both groups take part in every match.
     host = m[1] as string;
     rawPath = m[2] as string;
@@ -49,11 +49,11 @@ function gitUrlId(spec: string): string {
     host = u.hostname;
     rawPath = u.pathname;
   }
-  const segs = rawPath.split("/").filter((s) => s !== "");
+  const segs = rawPath.split("/").filter((s) => "" !== s);
   const last = segs.length - 1;
-  if (last >= 0) segs[last] = stripGit(segs[last] as string);
+  if (0 <= last) segs[last] = stripGit(segs[last] as string);
   const id = [host, ...segs]
-    .filter((s) => s !== "")
+    .filter((s) => "" !== s)
     .map(sanitizeId)
     .join("__");
   return checkId(id);
@@ -64,12 +64,12 @@ function gitUrlId(spec: string): string {
  * 1. ./ ../ / ~ : local path. 2. https:// git@ file:// : git URL. 3. owner/repo[/sub/path] : GitHub.
  */
 export function parseSpec(spec: string): ParsedSpec {
-  if (spec === "") throw new UsageError("source spec is empty");
+  if ("" === spec) throw new UsageError("source spec is empty");
   if (spec.startsWith("-")) throw new UsageError(`refused spec "${spec}": must not start with "-"`);
 
   if (/^(\.\/|\.\.\/|\/|~)/u.test(spec)) {
     let p = spec;
-    if (p === "~" || p.startsWith("~/")) p = path.join(homedir(), p.slice(1));
+    if ("~" === p || p.startsWith("~/")) p = path.join(homedir(), p.slice(1));
     else if (p.startsWith("~")) throw new UsageError(`unsupported spec "${spec}": only ~ and ~/path are expanded`);
     return { kind: "local", path: path.resolve(p) };
   }
@@ -79,19 +79,19 @@ export function parseSpec(spec: string): ParsedSpec {
   }
 
   const segs = spec.replace(/\/+$/u, "").split("/");
-  if (segs.length < 2 || segs.some((s) => s === "")) {
+  if (2 > segs.length || segs.some((s) => "" === s)) {
     throw new UsageError(
       `unrecognized source "${spec}": use owner/repo, a git URL (https://, git@, file://), or a path starting with ./ ../ / or ~`,
     );
   }
-  if (segs.some((s) => s === "..")) throw new UsageError(`refused spec "${spec}": ".." is not allowed`);
-  if (segs.some((s) => s === "." || !ID_RE.test(s))) {
+  if (segs.some((s) => ".." === s)) throw new UsageError(`refused spec "${spec}": ".." is not allowed`);
+  if (segs.some((s) => "." === s || !ID_RE.test(s))) {
     throw new UsageError(`unrecognized source "${spec}": use owner/repo[/sub/path] with letters, digits, ".", "_", "-"`);
   }
   // At least two segments, none empty: checked above.
   const owner = segs[0] as string;
   const repo = stripGit(segs[1] as string);
-  if (repo === "") throw new UsageError(`unrecognized source "${spec}"`);
+  if ("" === repo) throw new UsageError(`unrecognized source "${spec}"`);
   const sub = segs.slice(2);
   const id = checkId([owner, repo, ...sub].map(sanitizeId).join("__"));
   return {
@@ -123,12 +123,12 @@ export function git(args: string[]): Promise<string> {
         env: { ...process.env, GIT_ALLOW_PROTOCOL: GIT_ENV_PROTOCOLS, GIT_TERMINAL_PROMPT: "0" },
       },
       (err, stdout, stderr) => {
-        if (err === null) {
+        if (null === err) {
           resolve(stdout);
           return;
         }
         const cmd = `git ${args.join(" ")}`;
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        if ("ENOENT" === (err as NodeJS.ErrnoException).code) {
           reject(new MargraveError(`git was not found on PATH (command: ${cmd})`, { cause: err }));
           return;
         }
@@ -141,7 +141,7 @@ export function git(args: string[]): Promise<string> {
 export async function gitClone(url: string, ref: string | null, dest: string): Promise<string> {
   const qualified = qualifiedRef(ref);
   const args = ["clone", "--depth", "1"];
-  if (ref !== null && !qualified) args.push("--branch", ref);
+  if (null !== ref && !qualified) args.push("--branch", ref);
   args.push("--", url, dest);
   await git(args);
   if (qualified) {
@@ -153,15 +153,15 @@ export async function gitClone(url: string, ref: string | null, dest: string): P
 
 export async function installedRef(clone: string, ref: string | null): Promise<string> {
   if (qualifiedRef(ref)) return ref;
-  if (ref === null) return (await git(["-C", clone, "symbolic-ref", "HEAD"])).trim();
+  if (null === ref) return (await git(["-C", clone, "symbolic-ref", "HEAD"])).trim();
   return git(["-C", clone, "symbolic-ref", "-q", "HEAD"])
     .then((head) => head.trim())
     .catch(() => `refs/tags/${ref}`);
 }
 
 export async function validateUpdateRef(ref: string | null, source: SourceRecord | undefined): Promise<void> {
-  if (ref === null) return;
-  if (source?.kind !== "git") throw new UsageError("update --ref requires one Git source");
+  if (null === ref) return;
+  if ("git" !== source?.kind) throw new UsageError("update --ref requires one Git source");
   await validateUpdateRefSyntax(ref);
 }
 
@@ -174,7 +174,7 @@ export async function validateGitRef(ref: string, message?: string): Promise<voi
   try {
     await git(["check-ref-format", ref]);
   } catch (err) {
-    if (err instanceof MargraveError && (err.cause as { code?: string | number } | undefined)?.code === 1) {
+    if (err instanceof MargraveError && 1 === (err.cause as { code?: string | number } | undefined)?.code) {
       throw new UsageError(message ?? err.message);
     }
     throw err;

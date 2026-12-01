@@ -25,12 +25,12 @@ Object.defineProperty(recordingExecFile, promisify.custom, {
     const archivePath = args[args.indexOf("-cf") + 1];
     if (
       metadataParent !== undefined &&
-      file === "/usr/bin/tar" &&
+      "/usr/bin/tar" === file &&
       archivePath !== undefined &&
       path.dirname(path.dirname(archivePath)) === metadataParent &&
-      ((path.basename(archivePath) === "directories.tar" &&
+      (("directories.tar" === path.basename(archivePath) &&
         path.basename(path.dirname(archivePath)).startsWith(".margrave-upgrade-tmp-")) ||
-        (path.basename(archivePath) === "store.tar" && path.basename(path.dirname(archivePath)).startsWith(".margrave-upgrade-v2-")))
+        ("store.tar" === path.basename(archivePath) && path.basename(path.dirname(archivePath)).startsWith(".margrave-upgrade-v2-")))
     ) {
       const env = options.env;
       metadataCalls.push({
@@ -38,7 +38,7 @@ Object.defineProperty(recordingExecFile, promisify.custom, {
         args: [...args],
         tarOptionsOwn: Object.hasOwn(env ?? {}, "TAR_OPTIONS"),
         tarOptions: env?.["TAR_OPTIONS"],
-        copyfileDisable: path.basename(archivePath) === "directories.tar" ? env?.["COPYFILE_DISABLE"] : undefined,
+        copyfileDisable: "directories.tar" === path.basename(archivePath) ? env?.["COPYFILE_DISABLE"] : undefined,
         inherited: env?.["MARGRAVE_ACL_TEST_INHERITED"],
       });
     }
@@ -145,12 +145,12 @@ async function withArchive<T>(
   const isStage = (dir: string): boolean => path.dirname(dir) === parent && path.basename(dir).startsWith(".margrave-upgrade-tmp-");
   mock.method(fs, "writeFile", (async (...args: Parameters<typeof fs.writeFile>) => {
     const [file, , options] = args;
-    if (typeof file === "string" && path.basename(file) === "members" && isStage(path.dirname(file))) {
+    if ("string" === typeof file && "members" === path.basename(file) && isStage(path.dirname(file))) {
       assert.deepEqual(options, { mode: 0o600 });
       await originalWriteFile(...args);
       assert.deepEqual(
         await readFile(file),
-        Buffer.from(`${expectedDirectories.map((name) => (name === "." ? "." : `./${name}`)).join("\0")}\0`),
+        Buffer.from(`${expectedDirectories.map((name) => ("." === name ? "." : `./${name}`)).join("\0")}\0`),
       );
       assert.equal((await lstat(file)).mode & 0o777, 0o600);
       lists.push(path.dirname(file));
@@ -160,7 +160,7 @@ async function withArchive<T>(
   }) as typeof fs.writeFile);
   mock.method(fs, "rm", (async (...args: Parameters<typeof fs.rm>) => {
     const [file, options] = args;
-    if (typeof file === "string" && isStage(file)) {
+    if ("string" === typeof file && isStage(file)) {
       assert.deepEqual(options, { recursive: true, force: true });
       removed.push(file);
     }
@@ -169,11 +169,11 @@ async function withArchive<T>(
   mock.method(fs, "open", (async (...args: Parameters<typeof fs.open>) => {
     const [file, flags] = args;
     if (
-      typeof file !== "string" ||
-      flags !== "r" ||
+      "string" !== typeof file ||
+      "r" !== flags ||
       path.dirname(path.dirname(file)) !== parent ||
       !path.basename(path.dirname(file)).startsWith(".margrave-upgrade-tmp-") ||
-      path.basename(file) !== "directories.tar"
+      "directories.tar" !== path.basename(file)
     )
       return originalOpen(...args);
     await fs.writeFile(file, bytes);
@@ -183,7 +183,7 @@ async function withArchive<T>(
     const sync = handle.sync.bind(handle);
     let calls = 0;
     mock.method(handle, "read", (async (buffer: Buffer, offset: number, length: number, position: number) => {
-      if (++calls > 40) throw new Error("metadata read limit exceeded");
+      if (40 < ++calls) throw new Error("metadata read limit exceeded");
       reads.push([length, position]);
       return read(buffer, offset, length, position);
     }) as typeof handle.read);
@@ -200,7 +200,7 @@ async function withArchive<T>(
   syncBuiltinESMExports();
   try {
     const value = await run();
-    assert.ok(lists.length > 0);
+    assert.ok(0 < lists.length);
     assert.deepEqual(removed, lists);
     return { value, reads, closed, synced };
   } finally {
@@ -221,8 +221,8 @@ async function expectedDigest(store: string, acl: (string | null)[][]): Promise<
       st.uid.toString(),
       st.gid.toString(),
       st.mode.toString(),
-      ...(type === "directory" ? [] : [st.mtimeNs.toString(), st.ctimeNs.toString()]),
-      type === "directory" ? null : type === "symlink" ? "z-file" : hash(await readFile(path.join(store, name))),
+      ...("directory" === type ? [] : [st.mtimeNs.toString(), st.ctimeNs.toString()]),
+      "directory" === type ? null : "symlink" === type ? "z-file" : hash(await readFile(path.join(store, name))),
     ]);
   }
   return hash(JSON.stringify([inventory, acl]));
@@ -241,8 +241,8 @@ test("migration backup metadata direct passes exact tar arguments and environmen
       } finally {
         metadataParent = undefined;
       }
-      const directoryCalls = metadataCalls.filter((call) => path.basename(call.args[6]!) === "directories.tar");
-      const publicationCalls = metadataCalls.filter((call) => path.basename(call.args[6]!) === "store.tar");
+      const directoryCalls = metadataCalls.filter((call) => "directories.tar" === path.basename(call.args[6]!));
+      const publicationCalls = metadataCalls.filter((call) => "store.tar" === path.basename(call.args[6]!));
       assert.equal(directoryCalls.length, 2);
       assert.deepEqual(
         publicationCalls.map((call) => call.args[6]),
@@ -360,7 +360,7 @@ test("migration backup metadata direct records sorted managed directories and AC
       );
       assert.equal(result.closed, 2);
       assert.equal(result.synced, 0);
-      assert.ok(result.reads.some(([length]) => length! > 512));
+      assert.ok(result.reads.some(([length]) => 512 < length!));
       const manifest = JSON.parse(await readFile(path.join(result.value, "manifest.json"), "utf8")) as { inventorySha256: string };
       const encoded = [access!, defaults!, ace!].map((value) => Buffer.from(value).toString("base64"));
       const acl = directories.map((name) => [name, ...(name === snapshot ? encoded : [null, null, null])]);

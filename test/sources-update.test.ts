@@ -54,7 +54,7 @@ test("sources update direct validates arguments and preserves state", async (t) 
     return (nativeLstat as (...args: unknown[]) => unknown)(p, ...args);
   }) as typeof fsp.lstat);
   const prepare = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-    if (sql === "SELECT id, record FROM sources ORDER BY position") catalogReads++;
+    if ("SELECT id, record FROM sources ORDER BY position" === sql) catalogReads++;
     return nativePrepare.call(this, sql);
   });
   syncBuiltinESMExports();
@@ -87,7 +87,7 @@ test("sources update direct validates arguments and preserves state", async (t) 
   const selectionPrepare = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
     if (this.location("main") === path.join(home, "index.db")) {
       if (sql.includes("FROM sqlite_master") && sql.includes("pragma_user_version")) probes.push(this);
-      if (sql === "SELECT id, record FROM sources ORDER BY position") readers.push(this);
+      if ("SELECT id, record FROM sources ORDER BY position" === sql) readers.push(this);
     }
     return nativePrepare.call(this, sql);
   });
@@ -202,9 +202,9 @@ test("sources update direct checks a vanished catalog once for all sources", asy
   const readers = new WeakSet<DatabaseSync>();
   let removed = false;
   const prepare = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-    if (sql === "SELECT id, record FROM sources ORDER BY position") {
+    if ("SELECT id, record FROM sources ORDER BY position" === sql) {
       const dbs = nativePrepare.call(this, "PRAGMA database_list").all() as unknown as { name: string; file: string }[];
-      if (dbs.some((db) => db.name === "main" && db.file === path.join(home, "index.db"))) readers.add(this);
+      if (dbs.some((db) => "main" === db.name && db.file === path.join(home, "index.db"))) readers.add(this);
     }
     return nativePrepare.call(this, sql);
   });
@@ -241,7 +241,7 @@ test("sources update direct validates an explicit selection target before an add
   const spy = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
     if (this.location("main") === path.join(home, "index.db")) {
       if (sql.includes("FROM sqlite_master") && sql.includes("pragma_user_version")) probes.push(this);
-      if (sql === "SELECT id, record FROM sources ORDER BY position") readers.push(this);
+      if ("SELECT id, record FROM sources ORDER BY position" === sql) readers.push(this);
     }
     return nativePrepare.call(this, sql);
   });
@@ -279,7 +279,7 @@ test("sources update direct publishes a new Git revision and retains its old sna
     if (
       p.startsWith(path.join(home, "staging") + path.sep) &&
       p.endsWith(`${path.sep}repo`) &&
-      (options as { withFileTypes?: boolean })?.withFileTypes === true
+      true === (options as { withFileTypes?: boolean })?.withFileTypes
     )
       scans++;
     return (nativeReaddir as (...args: unknown[]) => unknown)(p, options);

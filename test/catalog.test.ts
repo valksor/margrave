@@ -189,7 +189,7 @@ async function withBoundedIndexProbes<T>(home: string, action: () => Promise<T>)
   const lstat = fsp.lstat;
   let probes = 0;
   const bounded = mock.method(fsp, "lstat", ((target: string, ...args: unknown[]) => {
-    if (target === file) assert.ok(++probes <= 10, "too many index probes during setup");
+    if (target === file) assert.ok(10 >= ++probes, "too many index probes during setup");
     return (lstat as (...values: unknown[]) => unknown)(target, ...args);
   }) as typeof fsp.lstat);
   syncBuiltinESMExports();
@@ -307,8 +307,8 @@ test("catalog write direct cleanup respects ownership and regular files", async 
   const bytes = "margrave-catalog-v1\n";
   for (const kind of ["valid", "prefix", "suffix", "missing", "symlink", "directory", "wal", "shm"] as const) {
     for (const entry of await readdir(home)) await rm(path.join(home, entry), { recursive: true, force: true });
-    if (kind === "prefix" || kind === "suffix") {
-      const marker = kind === "prefix" ? path.join(home, `.extra${name}.owner`) : `${owner}.extra`;
+    if ("prefix" === kind || "suffix" === kind) {
+      const marker = "prefix" === kind ? path.join(home, `.extra${name}.owner`) : `${owner}.extra`;
       const derived = marker.slice(0, -".owner".length);
       await writeFile(derived, "catalog");
       await writeFile(marker, bytes);
@@ -318,14 +318,14 @@ test("catalog write direct cleanup respects ownership and regular files", async 
       continue;
     }
     await writeFile(file, "catalog");
-    if (kind === "symlink") {
+    if ("symlink" === kind) {
       await writeFile(path.join(home, "owner-text"), bytes);
       await symlink(path.join(home, "owner-text"), owner);
-    } else if (kind === "directory") await mkdir(owner);
+    } else if ("directory" === kind) await mkdir(owner);
     else await writeFile(owner, bytes);
-    if (kind === "valid" || kind === "wal" || kind === "shm") {
+    if ("valid" === kind || "wal" === kind || "shm" === kind) {
       for (const ext of ["-journal", "-wal", "-shm"]) await writeFile(file + ext, ext);
-      if (kind !== "valid") {
+      if ("valid" !== kind) {
         await rm(`${file}-${kind}`);
         await mkdir(`${file}-${kind}`);
       }
@@ -333,7 +333,7 @@ test("catalog write direct cleanup respects ownership and regular files", async 
     const before = (await readdir(home)).sort();
     const lstat = fsp.lstat;
     const probe = mock.method(fsp, "lstat", (async (target: string, ...args: unknown[]) => {
-      if (kind === "missing" && target === owner) await rm(owner);
+      if ("missing" === kind && target === owner) await rm(owner);
       return (lstat as (...values: unknown[]) => Promise<unknown>)(target, ...args);
     }) as typeof fsp.lstat);
     syncBuiltinESMExports();
@@ -343,7 +343,7 @@ test("catalog write direct cleanup respects ownership and regular files", async 
       probe.mock.restore();
       syncBuiltinESMExports();
     }
-    const expected = kind === "valid" ? [] : kind === "missing" ? [name] : before;
+    const expected = "valid" === kind ? [] : "missing" === kind ? [name] : before;
     assert.deepEqual((await readdir(home)).sort(), expected, kind);
   }
 });
@@ -359,7 +359,7 @@ test("catalog write direct allocates and syncs the ownership marker", async (t) 
     const name = String(args[0]);
     const kind =
       name === home ? "directory" : name.startsWith(path.join(home, ".catalog-")) && name.endsWith(".tmp.owner") ? "marker" : null;
-    if (kind !== null) {
+    if (null !== kind) {
       const sync = handle.sync.bind(handle);
       const close = handle.close.bind(handle);
       handle.sync = async () => {
@@ -396,8 +396,8 @@ test("catalog write direct pending cleanup preserves or removes the correct file
     const file = path.join(home, name);
     const marker = path.join(home, "catalog-published");
     await writeFile(`${file}.owner`, "margrave-catalog-v1\n");
-    if (mode !== "missing") await writeFile(file, "stage");
-    if (mode === "active") await writeFile(path.join(home, "index.db"), "active");
+    if ("missing" !== mode) await writeFile(file, "stage");
+    if ("active" === mode) await writeFile(path.join(home, "index.db"), "active");
     await writeFile(marker, `pending ${name}\n`);
     const events: string[] = [];
     const open = fsp.open;
@@ -425,9 +425,9 @@ test("catalog write direct pending cleanup preserves or removes the correct file
       syncBuiltinESMExports();
     }
     const expected =
-      mode === "active" ? [name, `${name}.owner`, "catalog-published", "index.db"] : mode === "missing" ? ["catalog-published"] : [];
+      "active" === mode ? [name, `${name}.owner`, "catalog-published", "index.db"] : "missing" === mode ? ["catalog-published"] : [];
     assert.deepEqual((await readdir(home)).sort(), expected.sort());
-    assert.deepEqual(events, mode === "stage" ? ["sync", "close"] : []);
+    assert.deepEqual(events, "stage" === mode ? ["sync", "close"] : []);
   }
 });
 
@@ -449,7 +449,7 @@ test("catalog write direct publication syncs each phase in order", async (t) => 
     const openSpy = mock.method(fsp, "open", (async (...args: Parameters<typeof open>) => {
       const handle = await open(...args);
       const kind = args[0] === stage ? "stage" : args[0] === home ? "directory" : null;
-      if (kind !== null) {
+      if (null !== kind) {
         const sync = handle.sync.bind(handle);
         const close = handle.close.bind(handle);
         handle.sync = async () => {
@@ -466,7 +466,7 @@ test("catalog write direct publication syncs each phase in order", async (t) => 
     const renameSpy = mock.method(fsp, "rename", (async (from, to) => {
       if (from === stage && to === index) {
         const bytes = await readFile(marker, "utf8").catch((err: NodeJS.ErrnoException) => {
-          if (err.code === "ENOENT") return null;
+          if ("ENOENT" === err.code) return null;
           throw err;
         });
         events.push(`rename ${bytes ?? "absent"}`);
@@ -526,21 +526,21 @@ test("catalog write direct writer lock returns its transaction and preserves err
   let attempts = 0;
   const handles = new Map<DatabaseSync, string | null>();
   const exec = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === lockPath) {
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === lockPath) {
       handles.set(this, this.location("main"));
-      if (injecting && ++attempts === 1) throw failure;
+      if (injecting && 1 === ++attempts) throw failure;
     }
     return realExec.call(this, sql);
   });
   const close = mock.method(DatabaseSync.prototype, "close");
-  const now = mock.method(Date, "now", () => (attempts === 0 ? 0 : 30000));
+  const now = mock.method(Date, "now", () => (0 === attempts ? 0 : 30000));
   const delay = mock.method(timers, "setTimeout", (() => Promise.reject(new Error("unexpected lock retry"))) as typeof timers.setTimeout);
   syncBuiltinESMExports();
   try {
     const lock = await writerLock();
     try {
       assert.equal(lock.isTransaction, true);
-      assert.equal(exec.mock.calls.find((call) => call.arguments[0] === "BEGIN IMMEDIATE")?.this, lock);
+      assert.equal(exec.mock.calls.find((call) => "BEGIN IMMEDIATE" === call.arguments[0])?.this, lock);
     } finally {
       lock.close();
     }
@@ -552,7 +552,7 @@ test("catalog write direct writer lock returns its transaction and preserves err
       }),
       (err: unknown) => err === failure,
     );
-    const handle: unknown = exec.mock.calls.filter((call) => call.arguments[0] === "BEGIN IMMEDIATE").at(-1)?.this;
+    const handle: unknown = exec.mock.calls.filter((call) => "BEGIN IMMEDIATE" === call.arguments[0]).at(-1)?.this;
     assert.ok(handle instanceof DatabaseSync);
     assert.equal(handles.get(handle), lockPath);
     assert.equal(attempts, 1);
@@ -578,19 +578,19 @@ test("catalog write direct writer lock retries busy only before the deadline", a
   let deadline = false;
   const handles = new Map<DatabaseSync, string | null>();
   const exec = mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE" && this.location("main") === lockPath) {
+    if ("BEGIN IMMEDIATE" === sql && this.location("main") === lockPath) {
       handles.set(this, this.location("main"));
-      if (++attempts === 1) throw busy;
+      if (1 === ++attempts) throw busy;
     }
     return realExec.call(this, sql);
   });
   const close = mock.method(DatabaseSync.prototype, "close");
   let clock = 0;
-  const now = mock.method(Date, "now", () => (clock++ === 0 ? 0 : deadline ? 30000 : 29999));
+  const now = mock.method(Date, "now", () => (0 === clock++ ? 0 : deadline ? 30000 : 29999));
   let delays = 0;
   const delay = mock.method(timers, "setTimeout", ((ms: number) => {
     assert.equal(ms, 25);
-    if (++delays > 1) return Promise.reject(new Error("unexpected lock retry"));
+    if (1 < ++delays) return Promise.reject(new Error("unexpected lock retry"));
     return Promise.resolve();
   }) as typeof timers.setTimeout);
   syncBuiltinESMExports();
@@ -614,7 +614,7 @@ test("catalog write direct writer lock retries busy only before the deadline", a
         return db;
       }),
       (err: unknown) =>
-        err instanceof MargraveError && err.message === "another Margrave writer holds the store lock. Try the command again",
+        err instanceof MargraveError && "another Margrave writer holds the store lock. Try the command again" === err.message,
     );
     const handle: unknown = exec.mock.calls.at(-1)?.this;
     assert.ok(handle instanceof DatabaseSync);
@@ -674,7 +674,7 @@ test("catalog write direct temporary catalogs initialize and copy real rows", as
       assert.ok(sql.every((query) => !query.includes("CREATE TABLE IF NOT EXISTS skills")));
       assert.ok(!preparedSql.includes("SELECT id, record FROM sources ORDER BY position"));
       assert.equal(
-        exec.mock.calls.filter((call) => call.this === copy.db && call.arguments[0] === "PRAGMA journal_mode = DELETE").length,
+        exec.mock.calls.filter((call) => call.this === copy.db && "PRAGMA journal_mode = DELETE" === call.arguments[0]).length,
         1,
       );
       assert.equal(copy.db.prepare("SELECT id FROM skills").get()?.["id"], "s/a");
@@ -703,7 +703,7 @@ test("catalog write direct copy failures clean owned artifacts and preserve the 
     const failure = new Error("copy failure");
     const copy = fsp.copyFile;
     const spy = mock.method(fsp, "copyFile", (async (from, to, flags) => {
-      if (from === index && typeof to === "string" && to.startsWith(path.join(home, ".catalog-")) && to.endsWith(".tmp")) {
+      if (from === index && "string" === typeof to && to.startsWith(path.join(home, ".catalog-")) && to.endsWith(".tmp")) {
         if (disappear) {
           await copy(from, to, flags);
           await rm(to);
@@ -732,7 +732,7 @@ test("catalog read direct openIndexRead rejects missing and invalid files withou
   const file = path.join(home, "index.db");
   await assert.rejects(
     openIndexRead(),
-    (err: unknown) => err instanceof MargraveError && err.message === "index.db is missing. Restore the complete store backup",
+    (err: unknown) => err instanceof MargraveError && "index.db is missing. Restore the complete store backup" === err.message,
   );
   assert.deepEqual(await readdir(home), []);
   await mkdir(file);
@@ -943,25 +943,25 @@ test("catalog read direct source records validate identity, order, and connectio
       writer.close();
       const reader = new DatabaseSync(file, { readOnly: true });
       try {
-        if (record === null) assert.deepEqual(catalogSources(reader), records);
-        else if (record === "{") assert.throws(() => catalogSources(reader), SyntaxError);
+        if (null === record) assert.deepEqual(catalogSources(reader), records);
+        else if ("{" === record) assert.throws(() => catalogSources(reader), SyntaxError);
         else
           assert.throws(
             () => catalogSources(reader),
-            (err: unknown) => err instanceof MargraveError && err.message === "cannot upgrade the v0.2.1 catalog: malformed source records",
+            (err: unknown) => err instanceof MargraveError && "cannot upgrade the v0.2.1 catalog: malformed source records" === err.message,
           );
       } finally {
         reader.close();
       }
       assert.equal(close.mock.calls.filter((call) => call.this === reader).length, 1);
-      if (record === null) assert.deepEqual(await readSources(), records);
-      else if (record === "{") await assert.rejects(readSources(), SyntaxError);
+      if (null === record) assert.deepEqual(await readSources(), records);
+      else if ("{" === record) await assert.rejects(readSources(), SyntaxError);
       else
         await assert.rejects(
           readSources(),
-          (err: unknown) => err instanceof MargraveError && err.message === "cannot upgrade the v0.2.1 catalog: malformed source records",
+          (err: unknown) => err instanceof MargraveError && "cannot upgrade the v0.2.1 catalog: malformed source records" === err.message,
         );
-      const calls = prepare.mock.calls.filter((call) => call.arguments[0] === "SELECT id, record FROM sources ORDER BY position");
+      const calls = prepare.mock.calls.filter((call) => "SELECT id, record FROM sources ORDER BY position" === call.arguments[0]);
       const handle = calls.at(-1)?.this;
       assert.ok(handle instanceof DatabaseSync);
       assert.equal(close.mock.calls.filter((call) => call.this === handle).length, 1);
@@ -984,7 +984,7 @@ test("catalog read direct missing index states and publication evidence", async 
   const lstat = fsp.lstat;
   let probes = 0;
   mock.method(fsp, "lstat", ((target: string, ...args: unknown[]) => {
-    if (target === file) assert.ok(++probes <= 4, "too many index probes");
+    if (target === file) assert.ok(4 >= ++probes, "too many index probes");
     return (lstat as (...values: unknown[]) => unknown)(target, ...args);
   }) as typeof fsp.lstat);
   syncBuiltinESMExports();
@@ -1007,7 +1007,7 @@ test("catalog read direct missing index states and publication evidence", async 
     readSources(),
     (err: unknown) =>
       err instanceof MargraveError &&
-      err.message === "store upgrade required. Open the store with the current Margrave CLI. See Upgrading in the README.",
+      "store upgrade required. Open the store with the current Margrave CLI. See Upgrading in the README." === err.message,
   );
 });
 
@@ -1037,27 +1037,27 @@ test("catalog read direct rejects invalid pending publication evidence without c
     const marker = path.join(home, "catalog-published");
     const file = path.join(home, "index.db");
     const name =
-      kind === "pid"
+      "pid" === kind
         ? `.catalog-x-${"a".repeat(24)}.tmp`
-        : kind === "width"
+        : "width" === kind
           ? `.catalog-12345-${"a".repeat(23)}.tmp`
-          : kind === "nonce"
+          : "nonce" === kind
             ? `.catalog-12345-${"g".repeat(24)}.tmp`
             : valid;
     const temp = path.join(home, name);
     const owner = `${temp}.owner`;
-    const text = `${kind === "prefix" ? "extra " : ""}pending ${name}\n${kind === "trailing" ? "extra" : ""}`;
-    if (kind === "marker-directory") await mkdir(marker);
-    else if (kind === "marker-symlink") {
+    const text = `${"prefix" === kind ? "extra " : ""}pending ${name}\n${"trailing" === kind ? "extra" : ""}`;
+    if ("marker-directory" === kind) await mkdir(marker);
+    else if ("marker-symlink" === kind) {
       await writeFile(path.join(home, "marker-target"), text);
       await symlink(path.join(home, "marker-target"), marker);
     } else await writeFile(marker, text);
-    if (kind === "temp-directory") await mkdir(temp);
-    else if (kind !== "temp-missing") await writeFile(temp, "stage");
-    if (kind === "owner-symlink") {
+    if ("temp-directory" === kind) await mkdir(temp);
+    else if ("temp-missing" !== kind) await writeFile(temp, "stage");
+    if ("owner-symlink" === kind) {
       await writeFile(path.join(home, "owner-target"), "margrave-catalog-v1\n");
       await symlink(path.join(home, "owner-target"), owner);
-    } else if (kind !== "owner-missing") await writeFile(owner, kind === "owner-content" ? "wrong\n" : "margrave-catalog-v1\n");
+    } else if ("owner-missing" !== kind) await writeFile(owner, "owner-content" === kind ? "wrong\n" : "margrave-catalog-v1\n");
     const before = await Promise.all(
       (await readdir(home, { withFileTypes: true }))
         .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
@@ -1078,7 +1078,7 @@ test("catalog read direct rejects invalid pending publication evidence without c
     let probes = 0;
     let undefinedOwnerProbes = 0;
     const bounded = mock.method(fsp, "lstat", ((target: string, ...args: unknown[]) => {
-      if (target === file) assert.ok(++probes <= 4, "too many index probes");
+      if (target === file) assert.ok(4 >= ++probes, "too many index probes");
       if (target === path.join(home, "undefined.owner")) undefinedOwnerProbes++;
       return (lstat as (...values: unknown[]) => unknown)(target, ...args);
     }) as typeof fsp.lstat);
@@ -1086,7 +1086,7 @@ test("catalog read direct rejects invalid pending publication evidence without c
     try {
       await assert.rejects(
         readSources(),
-        (err: unknown) => err instanceof MargraveError && err.message === "index.db is missing. Restore the complete store backup",
+        (err: unknown) => err instanceof MargraveError && "index.db is missing. Restore the complete store backup" === err.message,
         kind,
       );
       assert.equal(undefinedOwnerProbes, 0, kind);
@@ -1130,10 +1130,10 @@ for (const change of ["publish", "disappear"] as const) {
     let fired = false;
     let probes = 0;
     mock.method(fsp, "lstat", (async (target: string, ...args: unknown[]) => {
-      if (target === file) assert.ok(++probes <= 4, "too many index probes");
+      if (target === file) assert.ok(4 >= ++probes, "too many index probes");
       if (target === temp && !fired) {
         fired = true;
-        if (change === "publish") await rename(temp, file);
+        if ("publish" === change) await rename(temp, file);
         else {
           await rm(marker);
           await rm(temp);
@@ -1148,10 +1148,10 @@ for (const change of ["publish", "disappear"] as const) {
     });
     const rows = await readSources();
     assert.equal(fired, true);
-    assert.equal(probes, change === "publish" ? 4 : 3);
+    assert.equal(probes, "publish" === change ? 4 : 3);
     assert.deepEqual(
       rows.map((row) => row.id),
-      change === "publish" ? ["s"] : [],
+      "publish" === change ? ["s"] : [],
     );
   });
 }
@@ -1197,7 +1197,7 @@ test("a catalog that appears during an empty-store read is opened", async (t) =>
   const lstat = fsp.lstat;
   let hidden = 0;
   mock.method(fsp, "lstat", ((name: string, ...args: unknown[]) => {
-    if (name === file && hidden++ < 2) return Promise.reject(Object.assign(new Error("missing"), { code: "ENOENT" }));
+    if (name === file && 2 > hidden++) return Promise.reject(Object.assign(new Error("missing"), { code: "ENOENT" }));
     return (lstat as (...values: unknown[]) => unknown)(name, ...args);
   }) as typeof fsp.lstat);
   syncBuiltinESMExports();
@@ -1258,11 +1258,11 @@ test("writer lock timeout and unexpected SQLite errors release the connection", 
   useHome(t, home);
   let failure: unknown = Object.assign(new Error("busy"), { errcode: 5 });
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE") throw failure;
+    if ("BEGIN IMMEDIATE" === sql) throw failure;
     return realExec.call(this, sql);
   });
   let now = 0;
-  mock.method(Date, "now", () => (now++ === 0 ? 0 : 30_001));
+  mock.method(Date, "now", () => (0 === now++ ? 0 : 30_001));
   t.after(() => mock.restoreAll());
   await assert.rejects(writerLock(), /another Margrave writer holds the store lock/u);
   failure = new Error("lock failed");
@@ -1491,7 +1491,7 @@ test(
 );
 
 test("two first-time installs of different sources into an empty store both survive", { timeout: 60_000 }, async () => {
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; 3 > round; round++) {
     const home = await tmp("mg-home-");
     const fakeBin = await fakeRipwire();
     const [one, two] = [await localSource("beta"), await localSource("gamma")];
@@ -1543,7 +1543,7 @@ test("a symlinked or non-regular index.db is refused, and reindex does not follo
 });
 
 test("an index.db that cannot be opened for a reason other than NOTADB is an error that names index.db, and nothing is deleted", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("root can read a file with mode 000");
+  if (0 === process.getuid?.()) return t.skip("root can read a file with mode 000");
   const s = await catalogSetup();
   const file = path.join(s.home, "index.db");
   await chmod(file, 0o000);
@@ -1596,7 +1596,7 @@ test("a temporary catalog configuration failure closes and removes the copy", as
   const home = await tmp("mg-home-");
   useHome(t, home);
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "PRAGMA journal_mode = DELETE") throw new Error("journal configuration failed");
+    if ("PRAGMA journal_mode = DELETE" === sql) throw new Error("journal configuration failed");
     return realExec.call(this, sql);
   });
   t.after(() => mock.restoreAll());
@@ -1609,7 +1609,7 @@ test("a temporary catalog configuration failure closes and removes the copy", as
 });
 
 test("an index.db that cannot be created in a read-only store is an error that names index.db", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("root can write into a mode 555 directory");
+  if (0 === process.getuid?.()) return t.skip("root can write into a mode 555 directory");
   const home = await tmp("mg-home-");
   t.after(() => chmod(home, 0o755));
   await chmod(home, 0o555);
@@ -1739,7 +1739,7 @@ syncBuiltinESMExports();\n`,
     );
     const stopped = await runCli(["install", repo.url], { home: env.home, fakeBin: env.fakeBin, nodeArgs: ["--import", preload] });
     assert.notEqual(stopped.code, 0);
-    if (checkpoint === "before") {
+    if ("before" === checkpoint) {
       assert.deepEqual(JSON.parse((await mg(env, ["list", "--json"])).stdout), { sources: [] });
       const publicationMarker = path.join(env.home, "catalog-published");
       const markerCopy = path.join(await tmp(), "marker");
@@ -1819,10 +1819,10 @@ syncBuiltinESMExports();\n`,
     assert.equal(stopped.code, 1, checkpoint);
     assert.equal(await readFile(reached, "utf8"), checkpoint);
     const committed = catalogRecords(env.home)[0]!;
-    if (checkpoint === "before") assert.deepEqual(await cliSnapshot(env.home), oldCatalog);
+    if ("before" === checkpoint) assert.deepEqual(await cliSnapshot(env.home), oldCatalog);
     else assert.notEqual(committed.snapshot, old.snapshot);
     const alias = path.join(env.home, "sources", id);
-    assert.equal(await realpath(alias), checkpoint === "cleanup" ? path.join(env.home, "snapshots", id, committed.snapshot!) : oldSnapshot);
+    assert.equal(await realpath(alias), "cleanup" === checkpoint ? path.join(env.home, "snapshots", id, committed.snapshot!) : oldSnapshot);
     assert.ok((await readdir(env.home)).some((name) => name.endsWith(".tmp.owner")));
 
     const copy = path.join(scratch, "store");
@@ -1839,10 +1839,10 @@ syncBuiltinESMExports();\n`,
     assert.deepEqual(await cliSnapshot(copy), await cliSnapshot(env.home));
     const loaded = await mg({ ...env, home: copy }, ["load", `${id}/react-perf`]);
     assert.equal(loaded.code, 0, loaded.stderr);
-    assert.match(loaded.stdout, checkpoint === "before" ? /Body of react-perf/u : /Updated body/u);
+    assert.match(loaded.stdout, "before" === checkpoint ? /Body of react-perf/u : /Updated body/u);
     const reference = await mg({ ...env, home: copy }, ["load", `${id}/react-perf`, "--file", "reference.txt"]);
     assert.equal(reference.code, 0, reference.stderr);
-    assert.equal(reference.stdout, checkpoint === "before" ? "old supporting bytes\n" : "new supporting bytes\n");
+    assert.equal(reference.stdout, "before" === checkpoint ? "old supporting bytes\n" : "new supporting bytes\n");
     const repaired = await mg(env, ["reindex"]);
     assert.equal(repaired.code, 0, repaired.stderr);
     assert.equal(await realpath(alias), path.join(env.home, "snapshots", id, committed.snapshot!));
@@ -1885,7 +1885,7 @@ syncBuiltinESMExports();\n`,
     );
     const result = await runCli(["list", "--json"], { home: env.home, fakeBin: env.fakeBin, nodeArgs: ["--import", race] });
     assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).sources.length, change === "publish" ? 1 : 0);
+    assert.equal(JSON.parse(result.stdout).sources.length, "publish" === change ? 1 : 0);
   }
 });
 

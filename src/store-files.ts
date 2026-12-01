@@ -52,7 +52,7 @@ export interface NewEntry extends IndexEntry {
 
 export function home(): string {
   const env = process.env["MARGRAVE_HOME"];
-  return path.resolve(env !== undefined && env !== "" ? env : path.join(homedir(), ".margrave"));
+  return path.resolve(env !== undefined && "" !== env ? env : path.join(homedir(), ".margrave"));
 }
 
 export const sourcesRoot = (): string => path.join(home(), "sources");
@@ -100,7 +100,7 @@ export async function readIfExists(file: string): Promise<string | null> {
   try {
     return await readFile(file, "utf8");
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if ("ENOENT" === (err as NodeJS.ErrnoException).code) return null;
     throw err;
   }
 }
@@ -109,22 +109,22 @@ export async function readIfExists(file: string): Promise<string | null> {
 export const sha256 = (bytes: string | Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 export function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
+  return "object" === typeof v && null !== v && !Array.isArray(v);
 }
 
 export function isSha256(value: unknown): value is string {
-  return typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+  return "string" === typeof value && /^[0-9a-f]{64}$/u.test(value);
 }
 
 /** A managed snapshot directory is named `<commit>-<16 hex>`. */
 export const SNAPSHOT_KEY = /^(?:[0-9a-f]{40}|[0-9a-f]{64})-[0-9a-f]{16}$/u;
 
 function validSourceLocation(v: Record<string, unknown>): boolean {
-  if (typeof v["id"] !== "string" || !/^(?!\.{1,2}$)[A-Za-z0-9._-]+$/u.test(v["id"])) return false;
-  if (v["kind"] === "local") return v["snapshot"] === undefined && typeof v["path"] === "string" && path.isAbsolute(v["path"]);
+  if ("string" !== typeof v["id"] || !/^(?!\.{1,2}$)[A-Za-z0-9._-]+$/u.test(v["id"])) return false;
+  if ("local" === v["kind"]) return v["snapshot"] === undefined && "string" === typeof v["path"] && path.isAbsolute(v["path"]);
   return (
-    v["kind"] === "git" &&
-    typeof v["snapshot"] === "string" &&
+    "git" === v["kind"] &&
+    "string" === typeof v["snapshot"] &&
     SNAPSHOT_KEY.test(v["snapshot"]) &&
     v["snapshot"].startsWith(`${String(v["commit"])}-`)
   );
@@ -132,57 +132,57 @@ function validSourceLocation(v: Record<string, unknown>): boolean {
 
 function validSourceFields(v: Record<string, unknown>): boolean {
   if (v["selection"] !== undefined && !validSelection(v["selection"])) return false;
-  if (typeof v["spec"] !== "string") return false;
-  if (typeof v["subpath"] !== "string") return false;
-  if (v["commit"] !== null && typeof v["commit"] !== "string") return false;
-  if (typeof v["installedAt"] !== "string") return false;
+  if ("string" !== typeof v["spec"]) return false;
+  if ("string" !== typeof v["subpath"]) return false;
+  if (null !== v["commit"] && "string" !== typeof v["commit"]) return false;
+  if ("string" !== typeof v["installedAt"]) return false;
   if (!validSourceLocation(v)) return false;
-  if (v["kind"] === "git")
-    return typeof v["url"] === "string" && typeof v["ref"] === "string" && /^refs\/(?:heads|tags)\/./u.test(v["ref"]);
-  return v["ref"] === null || typeof v["ref"] === "string";
+  if ("git" === v["kind"])
+    return "string" === typeof v["url"] && "string" === typeof v["ref"] && /^refs\/(?:heads|tags)\/./u.test(v["ref"]);
+  return null === v["ref"] || "string" === typeof v["ref"];
 }
 
 export function validSelection(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((name, i) => typeof name === "string" && name !== "" && name.trim() === name && (i === 0 || value[i - 1] < name))
+    0 < value.length &&
+    value.every((name, i) => "string" === typeof name && "" !== name && name.trim() === name && (0 === i || value[i - 1] < name))
   );
 }
 
 export function validSource(v: unknown): v is SourceRecord {
-  return isRecord(v) && validSourceFields(v) && (v["scan"] === undefined || (v["kind"] === "git" && validScan(v["scan"])));
+  return isRecord(v) && validSourceFields(v) && (v["scan"] === undefined || ("git" === v["kind"] && validScan(v["scan"])));
 }
 
 export function validScan(value: unknown): value is ScanOutcome {
-  if (!isRecord(value) || Object.keys(value).sort().join(",") !== "code,files,keys,overridden,tree,verdict,version") return false;
-  if (value["tree"] !== null && !isSha256(value["tree"])) return false;
-  if (!(value["version"] === null || typeof value["version"] === "string") || typeof value["overridden"] !== "boolean") return false;
+  if (!isRecord(value) || "code,files,keys,overridden,tree,verdict,version" !== Object.keys(value).sort().join(",")) return false;
+  if (null !== value["tree"] && !isSha256(value["tree"])) return false;
+  if (!(null === value["version"] || "string" === typeof value["version"]) || "boolean" !== typeof value["overridden"]) return false;
   const verdict = value["verdict"];
-  if (verdict === "failed") {
-    if (value["code"] !== null && typeof value["code"] !== "number") return false;
+  if ("failed" === verdict) {
+    if (null !== value["code"] && "number" !== typeof value["code"]) return false;
   } else {
     if (!(["clean", "warn", "critical"] as unknown[]).includes(verdict)) return false;
     if (
-      (verdict === "clean" && value["code"] !== 0) ||
-      (verdict === "warn" && value["code"] !== 1) ||
-      (verdict === "critical" && value["code"] !== 2)
+      ("clean" === verdict && 0 !== value["code"]) ||
+      ("warn" === verdict && 1 !== value["code"]) ||
+      ("critical" === verdict && 2 !== value["code"])
     )
       return false;
   }
   const relative = (s: unknown): s is string =>
-    typeof s === "string" && !path.isAbsolute(s) && !s.split(path.sep).some((p) => p === ".." || p === "");
+    "string" === typeof s && !path.isAbsolute(s) && !s.split(path.sep).some((p) => ".." === p || "" === p);
   if (!Array.isArray(value["keys"]) || !Array.isArray(value["files"])) return false;
   for (const item of value["keys"]) {
-    if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" || !Number.isSafeInteger(item[1]) || item[1] < 1)
+    if (!Array.isArray(item) || 2 !== item.length || "string" !== typeof item[0] || !Number.isSafeInteger(item[1]) || 1 > item[1])
       return false;
     try {
       const key: unknown = JSON.parse(item[0]);
       if (
         !Array.isArray(key) ||
-        key.length !== 4 ||
+        4 !== key.length ||
         !relative(key[0]) ||
-        typeof key[1] !== "string" ||
+        "string" !== typeof key[1] ||
         !["warn", "critical"].includes(key[2]) ||
         !isSha256(key[3])
       )
@@ -191,7 +191,7 @@ export function validScan(value: unknown): value is ScanOutcome {
       return false;
     }
   }
-  return value["files"].every((item: unknown) => Array.isArray(item) && item.length === 2 && relative(item[0]) && isSha256(item[1]));
+  return value["files"].every((item: unknown) => Array.isArray(item) && 2 === item.length && relative(item[0]) && isSha256(item[1]));
 }
 
 /** A missing file is an empty list. A malformed file is an error. */
@@ -207,7 +207,7 @@ export async function readLegacySources(raw?: string): Promise<SourceRecord[]> {
   }
   if (Array.isArray(parsed)) {
     for (const record of parsed) {
-      if (isRecord(record) && typeof record["id"] === "string" && (Object.hasOwn(record, "scan") || Object.hasOwn(record, "selection")))
+      if (isRecord(record) && "string" === typeof record["id"] && (Object.hasOwn(record, "scan") || Object.hasOwn(record, "selection")))
         throw new MargraveError(
           `cannot upgrade source "${record["id"]}" because its source record, index, or files disagree. Restore a known-good backup or recover the source from a verified lock`,
         );
@@ -222,14 +222,14 @@ export async function readLegacySources(raw?: string): Promise<SourceRecord[]> {
 /** lstat, or null when the path is missing. Any other error is reported as a MargraveError, never taken as absence. */
 export async function lstatIfExists(file: string): Promise<Stats | null> {
   return lstat(file).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") return null;
+    if ("ENOENT" === err.code) return null;
     throw new MargraveError(`cannot read ${file}: ${err.message}`);
   });
 }
 /** lstat, or null when the path is missing. Any other error is thrown as is. */
 export async function lstatOrMissing(file: string): Promise<Stats | null> {
   return lstat(file).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") return null;
+    if ("ENOENT" === err.code) return null;
     throw err;
   });
 }

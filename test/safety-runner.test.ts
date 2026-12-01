@@ -124,7 +124,7 @@ test("a vendored binary with a missing or wrong VERSION stamp is refused, and it
     ["0.4\\x1b[2J", "0.4\u001b[2J"],
   ] as const) {
     const vendored = await standIn("from-vendor");
-    if (text !== null) await stamp(vendored, text);
+    if (null !== text) await stamp(vendored, text);
     assert.deepEqual(
       await runRipwire("/nonexistent", vendored),
       {

@@ -50,9 +50,9 @@ interface ParsedSkillMd {
 export function splitSkillMd(text: string): ParsedSkillMd {
   const src = text.replace(/^﻿/u, "");
   const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(src);
-  if (m === null) {
+  if (null === m) {
     const empty = /^---[ \t]*\r?\n---[ \t]*(?:\r?\n|$)/u.exec(src);
-    if (empty !== null) return { rawFrontmatter: "", body: src.slice(empty[0].length) };
+    if (null !== empty) return { rawFrontmatter: "", body: src.slice(empty[0].length) };
     return { rawFrontmatter: null, body: src };
   }
   // Group 1 always takes part in a match, so it is a string here.
@@ -66,15 +66,15 @@ export function extractHeadings(body: string): string[] {
   for (const line of body.split(/\r?\n/u)) {
     // Backtick info strings cannot contain backticks; group 2 marks a whitespace-only suffix.
     const f = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(?:([ \t]*$)|)/u.exec(line);
-    if (f !== null) {
+    if (null !== f) {
       const marker = f[1] as string;
-      if (fence === null) fence = marker;
+      if (null === fence) fence = marker;
       else if (f[2] !== undefined && marker[0] === fence[0] && marker.length >= fence.length) fence = null;
       continue;
     }
-    if (fence !== null) continue;
+    if (null !== fence) continue;
     const h = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/u.exec(line);
-    if (h !== null) out.push(h[1] as string);
+    if (null !== h) out.push(h[1] as string);
   }
   return out;
 }
@@ -91,21 +91,21 @@ export function parseSkillMd(text: string): Parsed {
 }
 
 function parseParts({ rawFrontmatter, body }: ParsedSkillMd): Parsed {
-  if (rawFrontmatter === null) return { ok: false, reason: "no frontmatter" };
+  if (null === rawFrontmatter) return { ok: false, reason: "no frontmatter" };
   let fm: unknown;
   try {
     fm = parseFrontmatter(rawFrontmatter);
   } catch (err) {
     return { ok: false, reason: `frontmatter is not valid YAML (${(err as Error).message.split("\n")[0]})` };
   }
-  if (typeof fm !== "object" || fm === null || Array.isArray(fm)) {
+  if ("object" !== typeof fm || null === fm || Array.isArray(fm)) {
     return { ok: false, reason: "frontmatter is not a mapping" };
   }
   const rec = fm as Record<string, unknown>;
   const name = rec["name"];
   const description = rec["description"];
-  if (typeof name !== "string" || name.trim() === "") return { ok: false, reason: "missing name" };
-  if (typeof description !== "string" || description.trim() === "") {
+  if ("string" !== typeof name || "" === name.trim()) return { ok: false, reason: "missing name" };
+  if ("string" !== typeof description || "" === description.trim()) {
     return { ok: false, reason: "missing description" };
   }
   const headings = extractHeadings(body);
@@ -131,10 +131,10 @@ interface ScanState {
 async function buildSkillManifest(dir: string, skillBytes: Buffer): Promise<{ manifest: ManifestEntry[]; revision: string }> {
   const manifest: ManifestEntry[] = [];
   for (const rel of await listFiles(dir, true)) {
-    const data = rel === "SKILL.md" ? skillBytes : await readSkillFileBytes(dir, rel, true, true);
+    const data = "SKILL.md" === rel ? skillBytes : await readSkillFileBytes(dir, rel, true, true);
     manifest.push({ path: rel, digest: `sha256:${createHash("sha256").update(data).digest("hex")}`, size: data.length });
   }
-  if (!manifest.some((entry) => entry.path === "SKILL.md")) throw new Error("SKILL.md disappeared during manifest construction");
+  if (!manifest.some((entry) => "SKILL.md" === entry.path)) throw new Error("SKILL.md disappeared during manifest construction");
   const revision = `sha256:${createHash("sha256")
     .update(JSON.stringify(manifest.map((e) => [e.path, e.digest, e.size])))
     .digest("hex")}`;
@@ -192,16 +192,16 @@ async function walkSource(state: ScanState, dir: string): Promise<void> {
   }
   for (const name of [...entriesByName.keys()].sort()) {
     const entry = entriesByName.get(name)!;
-    if (name.toLowerCase() === ".git" || name === "node_modules") continue;
+    if (".git" === name.toLowerCase() || "node_modules" === name) continue;
     const child = path.join(dir, name);
     if (entry.isDirectory()) {
       await walkSource(state, child);
     } else if (entry.isSymbolicLink()) {
       const st = await stat(child).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== "ENOENT") throw err;
+        if ("ENOENT" !== err.code) throw err;
         return null;
       });
-      if (st === null || !st.isDirectory()) continue;
+      if (null === st || !st.isDirectory()) continue;
       if (state.followSymlinks) await walkSource(state, child);
       else state.warnings.push(`skipped symlink ${child} (git sources follow no symlinks)`);
     }
@@ -248,8 +248,8 @@ export function scanFailure(id: string, err: unknown): MargraveError {
 export function cannotBeRead(root: string, err: unknown): string | null {
   const failure = err as NodeJS.ErrnoException | null | undefined;
   const code = failure?.code;
-  if (typeof code !== "string") return null;
-  if ((code === "ENOENT" || code === "ENOTDIR") && (failure as NodeJS.ErrnoException).path === root) return null;
+  if ("string" !== typeof code) return null;
+  if (("ENOENT" === code || "ENOTDIR" === code) && (failure as NodeJS.ErrnoException).path === root) return null;
   const entry = path.relative(root, (failure as NodeJS.ErrnoException).path ?? root) || ".";
   return `${entry} cannot be read (${code}).`;
 }
@@ -257,6 +257,6 @@ export function cannotBeRead(root: string, err: unknown): string | null {
 /** The scan's failure as the user needs it. Anything that is not an unreadable entry passes unchanged. */
 function unreadable(root: string, err: unknown): unknown {
   const report = cannotBeRead(root, err);
-  if (report === null) return err;
+  if (null === report) return err;
   return new MargraveError(`${report} Make it readable or remove it from the source.`, { cause: err });
 }

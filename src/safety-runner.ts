@@ -60,7 +60,7 @@ export async function runRipwire(dir: string, vendored: string = VENDORED_RIPWIR
       stdout: "",
       stderr: "",
       missing: false,
-      refusal: `vendored ripwire at ${vendored} is ${stamp === "" ? "unstamped" : esc(stamp)}, not the pinned ${PINNED_RIPWIRE}. The npm package fetches it with: node ${ENSURE_RIPWIRE}`,
+      refusal: `vendored ripwire at ${vendored} is ${"" === stamp ? "unstamped" : esc(stamp)}, not the pinned ${PINNED_RIPWIRE}. The npm package fetches it with: node ${ENSURE_RIPWIRE}`,
     };
   }
   // A vendored binary that cannot start (a broken interpreter line, for example) is a failure, not an absent ripwire.
@@ -100,7 +100,7 @@ function attrs(raw: string): Map<string, string> {
 
 /** Any severity other than "warn" counts as critical. */
 function normSev(sev: string | undefined): Sev {
-  return sev === "warn" ? "warn" : "critical";
+  return "warn" === sev ? "warn" : "critical";
 }
 
 type Parsed = { ok: true; rows: Row[] } | { ok: false; reason: string };
@@ -111,13 +111,13 @@ export function parseScanXml(xml: string, code: number): Parsed {
   const rows: Row[] = [];
   for (const m of xml.matchAll(TAG_RE)) {
     // TAG_RE always sets group 2 (the attribute text, possibly empty).
-    if (m[1] === "skillscan" && root === null) root = attrs(m[2] as string);
-    else if (m[1] === "f") {
+    if ("skillscan" === m[1] && null === root) root = attrs(m[2] as string);
+    else if ("f" === m[1]) {
       const a = attrs(m[2] as string);
       rows.push({ p: a.get("p") ?? "", rule: a.get("rule") ?? "", sev: normSev(a.get("sev")) });
     }
   }
-  if (root === null) return { ok: false, reason: "ripwire output has no <skillscan> element" };
+  if (null === root) return { ok: false, reason: "ripwire output has no <skillscan> element" };
   const declared = Number(root.get("findings"));
   if (!Number.isInteger(declared) || declared !== rows.length) {
     return {
@@ -125,10 +125,10 @@ export function parseScanXml(xml: string, code: number): Parsed {
       reason: `ripwire declared findings="${root.get("findings") ?? ""}" but ${rows.length} finding row(s) were parsed`,
     };
   }
-  const anyCritical = rows.some((r) => r.sev === "critical");
-  if ((code === 2 || root.get("verdict") === "critical") && !anyCritical) {
+  const anyCritical = rows.some((r) => "critical" === r.sev);
+  if ((2 === code || "critical" === root.get("verdict")) && !anyCritical) {
     return { ok: false, reason: "ripwire reported CRITICAL but no critical finding row was parsed" };
   }
-  if (code === 1 && rows.length === 0) return { ok: false, reason: "ripwire exited 1 (WARN) but no finding row was parsed" };
+  if (1 === code && 0 === rows.length) return { ok: false, reason: "ripwire exited 1 (WARN) but no finding row was parsed" };
   return { ok: true, rows };
 }

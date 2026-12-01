@@ -249,7 +249,7 @@ test("--allow-unsafe overrides a wrong VERSION stamp", async () => {
       (err: unknown) =>
         err instanceof MargraveError &&
         err.message.startsWith(`refused: vendored ripwire at ${vendored} is 0.4.0, not the pinned `) &&
-        err.message.split("\n").length === 2,
+        2 === err.message.split("\n").length,
     );
     const r = await withPath(empty, () => scanWithRipwire(empty, opts([], { vendored, allowUnsafe: true })));
     assert.equal(r.overridden, true);
@@ -782,14 +782,14 @@ test("top skills shows ten ranked names and omits the eleventh", async () => {
 });
 
 test("the tree hash reports an entry it cannot read by its path, and keeps the system error as the cause", async (t) => {
-  if (process.getuid?.() === 0) return t.skip("a file mode of 000 does not stop root");
+  if (0 === process.getuid?.()) return t.skip("a file mode of 000 does not stop root");
   const dir = await scanDir({ "alpha/SKILL.md": "---\nname: alpha\ndescription: a\n---\n", "alpha/reference.md": "reference" });
   const file = path.join(dir, "alpha", "reference.md");
   await chmod(file, 0o000);
   t.after(() => chmod(file, 0o644));
   await assert.rejects(scanInventory(dir), (err: unknown) => {
     const error = err as MargraveError & { cause?: NodeJS.ErrnoException };
-    return error.message === "alpha/reference.md cannot be read (EACCES). Make it readable." && error.cause?.code === "EACCES";
+    return "alpha/reference.md cannot be read (EACCES). Make it readable." === error.message && "EACCES" === error.cause?.code;
   });
 });
 

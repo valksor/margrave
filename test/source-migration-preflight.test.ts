@@ -41,7 +41,7 @@ test("source migration preflight direct detects an index missing at the legacy l
   let indexes = 0;
   mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
     const [file] = args;
-    if (file === index && ++indexes === 3) throw missing();
+    if (file === index && 3 === ++indexes) throw missing();
     return nativeLstat(...args);
   }) as typeof fs.lstat);
   syncBuiltinESMExports();
@@ -68,11 +68,11 @@ test("source migration preflight direct propagates the legacy journal lookup err
   const begins = new Set<DatabaseSync>();
   mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
     const [file] = args;
-    if (file === journal && ++journals === 3) throw denied;
+    if (file === journal && 3 === ++journals) throw denied;
     return nativeLstat(...args);
   }) as typeof fs.lstat);
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE") begins.add(this);
+    if ("BEGIN IMMEDIATE" === sql) begins.add(this);
     return realExec.call(this, sql);
   });
   syncBuiltinESMExports();
@@ -101,32 +101,32 @@ for (const operation of ["missing", "denied", "read"] as const) {
     let sourceMoved = false;
     mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
       const [file] = args;
-      if (file === source && ++stats === 2) {
-        if (operation === "missing") {
+      if (file === source && 2 === ++stats) {
+        if ("missing" === operation) {
           await fs.rename(source, `${source}.saved`);
           sourceMoved = true;
         }
-        if (operation === "denied") throw denied;
+        if ("denied" === operation) throw denied;
       }
       return nativeLstat(...args);
     }) as typeof fs.lstat);
     mock.method(fs, "readFile", (async (...args: Parameters<typeof fs.readFile>) => {
       const [file] = args;
-      if (file === source && ++reads === 2 && operation === "read") return Promise.reject("late source read failed");
+      if (file === source && 2 === ++reads && "read" === operation) return Promise.reject("late source read failed");
       return nativeReadFile(...args);
     }) as typeof fs.readFile);
     syncBuiltinESMExports();
     try {
-      if (operation === "denied") await assert.rejects(migrateStore(), (err) => err === denied);
+      if ("denied" === operation) await assert.rejects(migrateStore(), (err) => err === denied);
       else
         await assert.rejects(migrateStore(), {
           message:
-            operation === "missing"
+            "missing" === operation
               ? `cannot upgrade the store because ${source} is missing. Restore the complete v0.2.1 backup`
               : "cannot upgrade the v0.2.1 catalog: late source read failed",
         });
       assert.equal(stats, 2);
-      if (operation === "read") assert.equal(reads, 2);
+      if ("read" === operation) assert.equal(reads, 2);
     } finally {
       try {
         restore();
@@ -156,7 +156,7 @@ test("source migration preflight direct closes a v3 reader when its source query
   const begins = new Set<DatabaseSync>();
   mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
     if (sql.startsWith("SELECT (SELECT user_version FROM pragma_user_version)")) readers.add(this);
-    if (sql === "SELECT id, record FROM sources") throw failure;
+    if ("SELECT id, record FROM sources" === sql) throw failure;
     return nativePrepare.call(this, sql);
   });
   mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {
@@ -164,7 +164,7 @@ test("source migration preflight direct closes a v3 reader when its source query
     return realClose.call(this);
   });
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE") begins.add(this);
+    if ("BEGIN IMMEDIATE" === sql) begins.add(this);
     return realExec.call(this, sql);
   });
   try {
@@ -196,7 +196,7 @@ for (const initial of [false, true]) {
     mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
       const [file] = args;
       if (file === index) indexes++;
-      if (file === journal && ++journals === 3 && !initial) {
+      if (file === journal && 3 === ++journals && !initial) {
         await fs.writeFile(journal, bytes);
         throw Object.assign(new Error("journal appeared"), { code: "EACCES" });
       }
@@ -207,7 +207,7 @@ for (const initial of [false, true]) {
       return nativePrepare.call(this, sql);
     });
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-      if (sql === "BEGIN IMMEDIATE") begins.set(this, databaseFile(this));
+      if ("BEGIN IMMEDIATE" === sql) begins.set(this, databaseFile(this));
       return realExec.call(this, sql);
     });
     syncBuiltinESMExports();
@@ -220,7 +220,7 @@ for (const initial of [false, true]) {
       for (const db of begins.keys()) assert.equal(db.isOpen, false);
       assert.equal(indexes, initial ? 3 : 4);
       assert.equal(readers.size, 2);
-      assert.ok(journals >= 3);
+      assert.ok(3 <= journals);
     } finally {
       restore();
       for (const db of [...begins.keys(), ...readers]) if (db.isOpen) realClose.call(db);
@@ -249,9 +249,9 @@ for (const change of ["current", "missing with sources", "missing without source
       return true;
     }) as typeof process.stderr.write);
     mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-      if (sql === "BEGIN IMMEDIATE" && databaseFile(this) === path.join(home, "writer-lock.db")) {
+      if ("BEGIN IMMEDIATE" === sql && databaseFile(this) === path.join(home, "writer-lock.db")) {
         begins.add(this);
-        if (change === "current") {
+        if ("current" === change) {
           const db = new DatabaseSync(index);
           try {
             realExec.call(
@@ -273,18 +273,18 @@ for (const change of ["current", "missing with sources", "missing without source
       const [file] = args;
       if (file === index) {
         indexes++;
-        if (locked && change !== "current") throw missing();
+        if (locked && "current" !== change) throw missing();
       }
-      if (file === source && locked && change === "missing without sources") throw missing();
+      if (file === source && locked && "missing without sources" === change) throw missing();
       if (file === path.join(home, "catalog-published")) {
-        assert.ok(indexes >= 2);
+        assert.ok(2 <= indexes);
         markerChecks++;
       }
       return nativeLstat(...args);
     }) as typeof fs.lstat);
     syncBuiltinESMExports();
     try {
-      if (change === "missing with sources")
+      if ("missing with sources" === change)
         await assert.rejects(migrateStore(), {
           message: `cannot upgrade the store because ${index} is missing. Restore the complete v0.2.1 backup`,
         });
@@ -292,13 +292,13 @@ for (const change of ["current", "missing with sources", "missing without source
       assert.equal(begins.size, 1);
       for (const db of begins) assert.equal(db.isOpen, false);
       assert.equal(output, "");
-      assert.equal(markerChecks, change === "missing without sources" ? 1 : 0);
-      if (change === "current") assert.equal(indexes, 2);
+      assert.equal(markerChecks, "missing without sources" === change ? 1 : 0);
+      if ("current" === change) assert.equal(indexes, 2);
     } finally {
       restore();
       for (const db of begins) if (db.isOpen) realClose.call(db);
     }
-    if (change !== "current") assert.deepEqual(await nativeReadFile(index), before);
+    if ("current" !== change) assert.deepEqual(await nativeReadFile(index), before);
     assert.deepEqual(await nativeReadFile(source), sourceBefore);
     assertWriterAvailable(home);
   });
@@ -330,7 +330,7 @@ test("source migration preflight direct closes the v2 reader before taking the l
     return nativePrepare.call(this, sql);
   });
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE") {
+    if ("BEGIN IMMEDIATE" === sql) {
       begins.add(this);
       if (databaseFile(this) === index) {
         assert.equal(readers.size, 3);
@@ -378,7 +378,7 @@ test("source migration preflight direct closes a successful v3 reader before bac
     return realClose.call(this);
   });
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE") begins.set(this, databaseFile(this));
+    if ("BEGIN IMMEDIATE" === sql) begins.set(this, databaseFile(this));
     return realExec.call(this, sql);
   });
   mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
@@ -388,7 +388,7 @@ test("source migration preflight direct closes a successful v3 reader before bac
   }) as typeof fs.lstat);
   mock.method(fs, "realpath", (async (...args: Parameters<typeof fs.realpath>) => {
     const [file] = args;
-    if (file === home && readers.size === 3 && [...readers].every((reader) => closes.get(reader) === 1)) {
+    if (file === home && 3 === readers.size && [...readers].every((reader) => 1 === closes.get(reader))) {
       reachedBackup = true;
       assert.equal(sourceStats, 1);
       throw new Error("stop at backup");
@@ -443,12 +443,12 @@ test("source migration preflight direct closes the current reader after the seco
     return realClose.call(this);
   });
   mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    if (sql === "BEGIN IMMEDIATE") begins.set(this, databaseFile(this));
+    if ("BEGIN IMMEDIATE" === sql) begins.set(this, databaseFile(this));
     return realExec.call(this, sql);
   });
   mock.method(fs, "lstat", (async (...args: Parameters<typeof fs.lstat>) => {
     const [file] = args;
-    if (file === index && ++indexes === 3) {
+    if (file === index && 3 === ++indexes) {
       assert.equal(readers.size, 2);
       for (const reader of readers) assert.equal(closes.get(reader), 1);
       await fs.copyFile(current, index);

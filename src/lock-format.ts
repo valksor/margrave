@@ -34,7 +34,7 @@ const digest = (s: string): boolean => s.startsWith("sha256:") && isSha256(s.sli
 const commitHash = (s: string): boolean => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(s);
 const refValid = (s: string): boolean =>
   /^refs\/(heads|tags)\/./u.test(s) &&
-  !s.split("").some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127 || "~^:?*[\\".includes(char)) &&
+  !s.split("").some((char) => 32 >= char.charCodeAt(0) || 127 === char.charCodeAt(0) || "~^:?*[\\".includes(char)) &&
   !s.includes("..") &&
   !s.includes("@{") &&
   !s.includes("//") &&
@@ -48,7 +48,7 @@ export function checkLockUrl(value: string): void {
     let credentials = false;
     try {
       const url = new URL(value);
-      credentials = url.username !== "" || url.password !== "";
+      credentials = "" !== url.username || "" !== url.password;
     } catch {
       /* Identity validation handles malformed URLs. */
     }
@@ -61,7 +61,7 @@ export function parseLock(value: unknown): LockFile {
   if (
     !isRecord(value) ||
     !keys(value, ["version", "sources"]) ||
-    (value["version"] !== 1 && value["version"] !== 2) ||
+    (1 !== value["version"] && 2 !== value["version"]) ||
     !Array.isArray(value["sources"])
   )
     return malformed();
@@ -69,8 +69,8 @@ export function parseLock(value: unknown): LockFile {
   // Check every URL first so no identity error can expose credentials.
   for (const source of value["sources"])
     if (isRecord(source)) {
-      if (typeof source["spec"] === "string") checkLockUrl(source["spec"]);
-      if (typeof source["url"] === "string") checkLockUrl(source["url"]);
+      if ("string" === typeof source["spec"]) checkLockUrl(source["spec"]);
+      if ("string" === typeof source["url"]) checkLockUrl(source["url"]);
     }
   const sources = new Map<string, LockedSource>();
   for (const source of value["sources"]) {
@@ -93,18 +93,18 @@ export async function readLock(file: string): Promise<LockFile> {
 function parseLockedSource(source: unknown, version: 1 | 2, ids: Map<string, LockedSource>): LockedSource {
   if (
     !isRecord(source) ||
-    !keys(source, ["spec", "id", "url", "subpath", "ref", "commit", "skills", ...(version === 2 ? ["selection"] : [])])
+    !keys(source, ["spec", "id", "url", "subpath", "ref", "commit", "skills", ...(2 === version ? ["selection"] : [])])
   )
     return malformed();
-  if (version === 2 && source["selection"] !== null && !validSelection(source["selection"])) return malformed();
+  if (2 === version && null !== source["selection"] && !validSelection(source["selection"])) return malformed();
   const { spec, id, url, subpath, ref, commit: lockedCommit, skills } = source;
   if (
-    typeof spec !== "string" ||
-    typeof id !== "string" ||
-    typeof url !== "string" ||
-    typeof subpath !== "string" ||
-    typeof ref !== "string" ||
-    typeof lockedCommit !== "string" ||
+    "string" !== typeof spec ||
+    "string" !== typeof id ||
+    "string" !== typeof url ||
+    "string" !== typeof subpath ||
+    "string" !== typeof ref ||
+    "string" !== typeof lockedCommit ||
     !Array.isArray(skills) ||
     !refValid(ref) ||
     !commitHash(lockedCommit) ||
@@ -124,11 +124,11 @@ function parseLockedSource(source: unknown, version: 1 | 2, ids: Map<string, Loc
     if (
       !isRecord(skill) ||
       !keys(skill, ["id", "revision"]) ||
-      typeof skill["id"] !== "string" ||
+      "string" !== typeof skill["id"] ||
       !skill["id"].startsWith(`${id}/`) ||
-      (version === 1 && skill["id"].slice(id.length + 1).includes("/")) ||
+      (1 === version && skill["id"].slice(id.length + 1).includes("/")) ||
       skill["id"].length === id.length + 1 ||
-      typeof skill["revision"] !== "string" ||
+      "string" !== typeof skill["revision"] ||
       !digest(skill["revision"]) ||
       skillIds.has(skill["id"])
     )
@@ -150,7 +150,7 @@ function parseLockedSource(source: unknown, version: 1 | 2, ids: Map<string, Loc
     ref,
     commit: lockedCommit,
     skills: entries,
-    ...(version === 2 ? { selection } : {}),
+    ...(2 === version ? { selection } : {}),
   };
 }
 
@@ -165,7 +165,7 @@ export function sameInventory(entries: readonly { id: string; revision: string }
 
 export function matchesLock(rec: SourceRecord, locked: LockedSource): boolean {
   return (
-    rec.kind === "git" &&
+    "git" === rec.kind &&
     rec.id === locked.id &&
     rec.spec === locked.spec &&
     rec.url === locked.url &&
@@ -199,17 +199,17 @@ export async function verifyInstalled(rec: SourceRecord, locked: LockedSource, d
 
 export async function exportLock(selected: string[]): Promise<LockFile> {
   const db = await openCatalogReadOptional();
-  if (db === null && selected.length === 0) return { version: 2, sources: [] };
-  if (db === null) throw new MargraveError("--source must be an installed Git source ID");
+  if (null === db && 0 === selected.length) return { version: 2, sources: [] };
+  if (null === db) throw new MargraveError("--source must be an installed Git source ID");
   try {
     const sources = catalogSources(db);
-    if (selected.length === 0 && sources.some((s) => s.kind !== "git"))
+    if (0 === selected.length && sources.some((s) => "git" !== s.kind))
       throw new MargraveError("select Git sources with --source when the store contains local directories");
     const targets =
-      selected.length === 0
+      0 === selected.length
         ? sources
         : selected.map((id) => {
-            const source = sources.find((s) => s.id === id && s.kind === "git");
+            const source = sources.find((s) => s.id === id && "git" === s.kind);
             if (source === undefined) throw new MargraveError("--source must be an installed Git source ID");
             return source;
           });

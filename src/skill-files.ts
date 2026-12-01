@@ -29,7 +29,7 @@ async function readOpenedFile(fh: FileHandle, rel: string, limit?: number): Prom
 
 /** True when a path relative to the skill dir has a component named .git (case-insensitive, for APFS). HFS+ ignorable code points are not covered. */
 function isGitPath(rel: string): boolean {
-  return rel.split(path.sep).some((s) => s.toLowerCase() === ".git");
+  return rel.split(path.sep).some((s) => ".git" === s.toLowerCase());
 }
 
 /** Regular files inside a skill dir, relative, sorted. Follows no symlink. */
@@ -44,9 +44,9 @@ export async function listFiles(dir: string, strict = false): Promise<string[]> 
       return;
     }
     for (const e of entries) {
-      if (e.name.toLowerCase() === ".git") continue;
+      if (".git" === e.name.toLowerCase()) continue;
       if (e.isDirectory()) {
-        if (e.name !== "node_modules") await walk(path.join(d, e.name), `${prefix}${e.name}/`);
+        if ("node_modules" !== e.name) await walk(path.join(d, e.name), `${prefix}${e.name}/`);
       } else if (e.isFile()) {
         out.push(`${prefix}${e.name}`);
       }
@@ -62,14 +62,14 @@ export async function listFiles(dir: string, strict = false): Promise<string[]> 
  * realpath(dir) plus a separator. Refuses absolute paths and anything that escapes.
  */
 export async function readSkillFileBytes(dir: string, rel: string, rawMissing = false, canonical = false, limit?: number): Promise<Buffer> {
-  if (rel === "") throw new RequestError("path is empty");
+  if ("" === rel) throw new RequestError("path is empty");
   if (rel.includes("\0")) throw new RequestError(`no such file in the skill directory: ${clean(rel)}`);
   if (path.isAbsolute(rel)) throw new RequestError("path must be relative to the skill directory");
   let realDir: string;
   try {
     realDir = await realpath(dir);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    if ("ENOENT" !== (err as NodeJS.ErrnoException).code) throw err;
     if (rawMissing) throw err;
     throw new MargraveError(`skill directory ${clean(dir)} is gone; run: margrave reindex`);
   }
@@ -82,7 +82,7 @@ export async function readSkillFileBytes(dir: string, rel: string, rawMissing = 
   try {
     realFile = await realpath(joined);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    if ("ENOENT" !== (err as NodeJS.ErrnoException).code) throw err;
     if (rawMissing) throw err;
     throw new RequestError(`no such file in the skill directory: ${clean(rel)}`);
   }

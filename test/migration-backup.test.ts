@@ -77,7 +77,7 @@ test("legacy backup preserves catalog and registered snapshot", async (t) => {
   async function compareTree(relative: string, kind: "directory" | "link" | "file"): Promise<void> {
     const original = path.join(home, relative);
     const copied = path.join(restored, relative);
-    if (kind === "file") {
+    if ("file" === kind) {
       await compareFiles(original, copied);
       return;
     }
@@ -85,7 +85,7 @@ test("legacy backup preserves catalog and registered snapshot", async (t) => {
     assert.equal(after.mode, before.mode);
     assert.equal(after.uid, before.uid);
     assert.equal(after.gid, before.gid);
-    if (kind === "link") {
+    if ("link" === kind) {
       assert.ok(before.isSymbolicLink() && after.isSymbolicLink());
       assert.equal(await readlink(copied), await readlink(original));
     } else {
@@ -132,38 +132,38 @@ test("legacy backup validates selected file types and completed backups", async 
     const sources = await readLegacySources();
     const source = sources[0]!;
     let reason: string;
-    if (scenario === "missing-alias") {
+    if ("missing-alias" === scenario) {
       await rm(path.join(home, "sources"), { recursive: true });
       await backupMigrationStore(2, sources);
       continue;
     }
-    if (scenario === "bad-snapshots") {
+    if ("bad-snapshots" === scenario) {
       await rm(path.join(home, "snapshots"), { recursive: true });
       await writeFile(path.join(home, "snapshots"), "not a directory");
       reason = `not a directory: ${path.join(home, "snapshots")}`;
-    } else if (scenario === "bad-sources") {
+    } else if ("bad-sources" === scenario) {
       await rm(path.join(home, "sources"), { recursive: true });
       await writeFile(path.join(home, "sources"), "not a directory");
       reason = `not a directory: ${path.join(home, "sources")}`;
-    } else if (scenario === "bad-alias") {
+    } else if ("bad-alias" === scenario) {
       await rm(path.join(home, "sources", source.id));
       await writeFile(path.join(home, "sources", source.id), "not a link");
       reason = `not a symbolic link: ${path.join(home, "sources", source.id)}`;
-    } else if (scenario === "bad-catalog") {
+    } else if ("bad-catalog" === scenario) {
       await rm(path.join(home, "index.db"));
       await mkdir(path.join(home, "index.db"));
       reason = `not a regular file: ${path.join(home, "index.db")}`;
-    } else if (scenario === "special") {
+    } else if ("special" === scenario) {
       execFileSync("/usr/bin/mkfifo", [path.join(home, "snapshots", source.id, source.snapshot!, "fifo")]);
       reason = `unsupported file type: ${path.join(home, "snapshots", source.id, source.snapshot!, "fifo")}`;
-    } else if (scenario === "special-catalog") {
+    } else if ("special-catalog" === scenario) {
       await rm(path.join(home, "index.db"));
       execFileSync("/usr/bin/mkfifo", [path.join(home, "index.db")]);
       reason = `unsupported file type: ${path.join(home, "index.db")}`;
-    } else if (scenario === "bad-record") {
+    } else if ("bad-record" === scenario) {
       source.id = "../invalid";
       reason = "invalid source record";
-    } else if (scenario === "abandoned") {
+    } else if ("abandoned" === scenario) {
       const backup = await backupMigrationStore(2, sources);
       const abandoned = `${backup.slice(0, -6)}abcdef`;
       await mkdir(abandoned, { mode: 0o700 });
@@ -172,7 +172,7 @@ test("legacy backup validates selected file types and completed backups", async 
       continue;
     } else {
       const backup = await backupMigrationStore(2, sources);
-      if (scenario === "changed-source-list") {
+      if ("changed-source-list" === scenario) {
         await writeFile(path.join(home, "sources.json"), "[]\n");
         await assert.rejects(
           writeMigrationRecord(backup),
@@ -180,10 +180,10 @@ test("legacy backup validates selected file types and completed backups", async 
         );
         continue;
       }
-      if (scenario === "backup-mode") await chmod(backup, 0o755);
-      else if (scenario === "manifest-mode") await chmod(path.join(backup, "manifest.json"), 0o644);
-      else if (scenario === "manifest-content") await writeFile(path.join(backup, "manifest.json"), "{}");
-      else if (scenario === "manifest-identity") {
+      if ("backup-mode" === scenario) await chmod(backup, 0o755);
+      else if ("manifest-mode" === scenario) await chmod(path.join(backup, "manifest.json"), 0o644);
+      else if ("manifest-content" === scenario) await writeFile(path.join(backup, "manifest.json"), "{}");
+      else if ("manifest-identity" === scenario) {
         const manifestFile = path.join(backup, "manifest.json");
         const manifest = JSON.parse(await readFile(manifestFile, "utf8")) as { store: string };
         manifest.store = "/another-store";
@@ -192,9 +192,9 @@ test("legacy backup validates selected file types and completed backups", async 
       reason = `invalid backup: ${backup}`;
     }
     const fifo =
-      scenario === "special"
+      "special" === scenario
         ? path.join(home, "snapshots", source.id, source.snapshot!, "fifo")
-        : scenario === "special-catalog"
+        : "special-catalog" === scenario
           ? path.join(home, "index.db")
           : undefined;
     let observed = false;
@@ -202,7 +202,7 @@ test("legacy backup validates selected file types and completed backups", async 
       const spawnOriginal = childProcess.spawn;
       const createReadStreamOriginal = nativeFs.createReadStream;
       mock.method(childProcess, "spawn", ((...args: Parameters<typeof childProcess.spawn>) => {
-        if (args[0] === "/bin/cat" && Array.isArray(args[1]) && args[1][0] === fifo) {
+        if ("/bin/cat" === args[0] && Array.isArray(args[1]) && args[1][0] === fifo) {
           observed = true;
           throw new Error(`unexpected FIFO open: ${fifo}`);
         }
@@ -258,7 +258,7 @@ test("backup cleanup handles non-Error failures before and after staging", async
   }
   const writeOriginal = fs.writeFile;
   mock.method(fs, "writeFile", ((...args: Parameters<typeof fs.writeFile>) => {
-    if (typeof args[0] === "string" && args[0].includes(".margrave-upgrade-v2-") && args[0].endsWith("/members")) throw error;
+    if ("string" === typeof args[0] && args[0].includes(".margrave-upgrade-v2-") && args[0].endsWith("/members")) throw error;
     return writeOriginal(...args);
   }) as typeof fs.writeFile);
   syncBuiltinESMExports();
@@ -273,7 +273,7 @@ test("backup cleanup handles non-Error failures before and after staging", async
   await backupMigrationStore(2, sources);
 });
 
-test("directory ACL changes create a distinct backup and survive restore", { skip: process.platform !== "darwin" }, async (t) => {
+test("directory ACL changes create a distinct backup and survive restore", { skip: "darwin" !== process.platform }, async (t) => {
   const parent = await useHome(t);
   t.after(() => rm(parent, { recursive: true, force: true }));
   const home = path.join(parent, "store");
@@ -327,7 +327,7 @@ try { db.exec("BEGIN IMMEDIATE"); process.exitCode = 2; } catch (err) { process.
   }
 });
 
-test("backup reports an unreadable catalog", { skip: process.getuid?.() === 0 }, async (t) => {
+test("backup reports an unreadable catalog", { skip: 0 === process.getuid?.() }, async (t) => {
   const parent = await useHome(t);
   t.after(() => rm(parent, { recursive: true, force: true }));
   const home = path.join(parent, "store");
@@ -385,7 +385,7 @@ test("backup and record hashing preserve the catalog when the source list is a h
   assert.deepEqual(await readFile(index), original);
 });
 
-test("backup reuse rejects a directory with an extended ACL", { skip: process.platform !== "darwin" }, async (t) => {
+test("backup reuse rejects a directory with an extended ACL", { skip: "darwin" !== process.platform }, async (t) => {
   const parent = await useHome(t);
   t.after(() => rm(parent, { recursive: true, force: true }));
   const home = path.join(parent, "store");
