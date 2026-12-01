@@ -1,10 +1,10 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
 Security fixes go into the latest release from `master`. There are no backports. For any older version, upgrade to the latest release.
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
 Please report vulnerabilities privately through GitHub: open the repository's **Security** tab, choose **Report a vulnerability**, or go directly to https://github.com/valksor/margrave/security/advisories/new.
 

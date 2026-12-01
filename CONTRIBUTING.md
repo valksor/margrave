@@ -1,6 +1,6 @@
 # Contributing to margrave
 
-Thank you for your interest in contributing to margrave. Contributions are welcome.
+Contributions to margrave are welcome.
 
 ## Getting started
 

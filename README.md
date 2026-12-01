@@ -15,7 +15,7 @@ Skills are not loaded into the agent by default, so 1000+ installed skills cost 
 
 ## 1. Install margrave itself
 
-The release bundles and the Homebrew formula need no Node. The npm package and a build from source need Node 26 or newer. The repo pins `26.13.1` in `.nvmrc`: `nvm use` selects it, and the release binary embeds that version.
+The release bundles and the Homebrew formula need no Node. The npm package and a build from source need Node 26 or newer. `26.13.1` is pinned in `.nvmrc`: `nvm use` selects it, and the release binary embeds that version.
 
 ### From source
 
@@ -376,7 +376,7 @@ An exact match of the query to a name or id (case-insensitive) ranks first. Its 
 
 An exact query match to a skill name or ID ranks first. A single term also qualifies when it uniquely matches a visible skill description and matches no visible skill name. For longer queries, a skill qualifies when all terms match or when at least two distinct terms match its name, description, or headings and cover one third of the query.
 
-`margrave find "<task>" --category general --explain` includes weak matches after recommendations. The explanation shows the indexed fields and stemmed terms that matched. The JSON output adds `recommended`, `exact`, and `matchedTerms` to each result. The load hint points to a recommended result when one exists.
+`margrave find "<task>" --category general --explain` includes weak matches after recommendations. The explanation shows the indexed fields and stemmed terms that matched. `--json` adds `recommended`, `exact`, and `matchedTerms` to each result. The load hint points to a recommended result when one exists.
 
 FTS5 sets the IDF of a term that is in half or more of the skills to almost zero. On a small store, or for a common word, scores can show as `0.000`. Scores rank the results of one query; do not use them as absolute thresholds.
 
