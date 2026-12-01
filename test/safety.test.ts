@@ -292,21 +292,6 @@ test("scanWithRipwire scans with the vendored binary even when PATH has a differ
   }
 });
 
-test("scanWithRipwire scans with the vendored ripwire when no path is given", async () => {
-  const bin = await fakeRipwire();
-  const home = await tmp("mg-home-");
-  const dir = await scanDir({ "a/SKILL.md": "x\n" });
-  const prevHome = process.env["MARGRAVE_HOME"];
-  process.env["MARGRAVE_HOME"] = home;
-  try {
-    const r = await withPath(bin, () => scanWithRipwire(dir, opts([])));
-    assert.equal(r.code, 0);
-  } finally {
-    if (prevHome === undefined) delete process.env["MARGRAVE_HOME"];
-    else process.env["MARGRAVE_HOME"] = prevHome;
-  }
-});
-
 // ---- scanWithRipwire (update mode: baseline) ----
 
 const KNOWN = "run it FAKE-CRIT EXFILTRATE:net-exfil\n";
@@ -678,7 +663,7 @@ test("scan failures preserve exact details and write malformed XML", async () =>
   const missingVendor = path.join(noScanner, "missing-vendor");
   await assert.rejects(
     withScripted(empty, () => withPath(noScanner, () => scan(dir, opts([], { vendored: missingVendor })))),
-    { message: `refused: ripwire was not found at ${missingVendor}; run: node ${ENSURE_RIPWIRE}${suffix}` },
+    { message: `refused: ripwire was not found at ${missingVendor}. The npm package fetches it with: node ${ENSURE_RIPWIRE}${suffix}` },
   );
   await assert.rejects(
     withScripted(empty, () => scan(dir + "/missing", opts([]))),

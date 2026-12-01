@@ -61,7 +61,7 @@ ln -s "$PWD/margrave/bin/margrave" ~/.local/bin/margrave
 
 Symlink `margrave/bin/margrave`. Do not copy it: margrave finds `vendor/ripwire` next to the real binary.
 
-The Linux bundles embed the official glibc build of Node. A musl host (Alpine) or a host with an old glibc must use the npm package.
+The Linux bundles embed the official glibc build of Node, so a host with an old glibc must use the npm package. musl (Alpine) is not supported: the bundles need glibc, and ripwire has no musl build, so there `scripts/ensure-ripwire.mjs` fails and `install` and `update` refuse. Use the Docker image on such a host.
 
 `~/.local/bin` must be on `PATH`. If it is not, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's rc file and open a new shell.
 
@@ -246,9 +246,9 @@ margrave runs only the ripwire in `vendor/ripwire/` in the package root, never o
 
 The npm package has no vendored copy. Run `node <package dir>/scripts/ensure-ripwire.mjs` once. Without a vendored copy, or when its `vendor/ripwire/VERSION` does not match the pinned version, `install` and `update` refuse and name that script. `--allow-unsafe` overrides these refusals like any other.
 
-A vendored binary that exists but cannot run (for example a quarantined macOS download, see the `xattr` note above) makes `install` and `update` refuse with `ripwire failed`. margrave does not fall back to `PATH` in that case.
+A vendored binary that exists but cannot run (for example a quarantined macOS download, see the `xattr` note above) makes `install` and `update` refuse with `ripwire failed`.
 
-Prebuilt ripwire exists for linux-x64, linux-arm64, and macos-arm64. On any other platform the build prints a warning and `install` and `update` refuse.
+Prebuilt ripwire exists for linux-x64, linux-arm64, and macos-arm64; the Linux builds need glibc. On any other platform the build prints a warning and `install` and `update` refuse. On musl the script fails instead, because the Linux binary does not run there.
 
 ### Short output
 

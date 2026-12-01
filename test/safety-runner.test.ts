@@ -132,7 +132,7 @@ test("a vendored binary with a missing or wrong VERSION stamp is refused, and it
         stdout: "",
         stderr: "",
         missing: false,
-        refusal: `vendored ripwire at ${vendored} is ${label}, not the pinned ${PINNED_RIPWIRE}; run: node ${ENSURE}`,
+        refusal: `vendored ripwire at ${vendored} is ${label}, not the pinned ${PINNED_RIPWIRE}. The npm package fetches it with: node ${ENSURE}`,
       },
       label,
     );
@@ -160,7 +160,14 @@ test("a vendored binary that cannot start fails as ripwire failed, not as not fo
   }
 });
 
-test("ripwire is missing when the vendored path does not exist, and when PATH holds no stand-in", async () => {
+test("ripwire is missing when the vendored path does not exist, and a ripwire on PATH does not stand in", async () => {
+  const onPath = await stamp(await standIn("from-path"));
+  const r = await withPath(path.dirname(onPath), () => runRipwire("/nonexistent", NO_VENDOR));
+  assert.deepEqual(r, { code: "ENOENT", stdout: "", stderr: "", missing: true });
+  assert.deepEqual(await calls(onPath), []);
+});
+
+test("with no path given and no stand-in on PATH, ripwire is missing", async () => {
   assert.deepEqual(await runRipwire("/nonexistent", NO_VENDOR), { code: "ENOENT", stdout: "", stderr: "", missing: true });
   const r = await withPath(await tmp("mg-emptybin-"), () => runRipwire("/nonexistent"));
   assert.deepEqual(r, { code: "ENOENT", stdout: "", stderr: "", missing: true });

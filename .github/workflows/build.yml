@@ -915,7 +915,7 @@ jobs:
           body: |
             ## Install
 
-            - **Bundle** (`margrave-v${{ steps.get_version.outputs.VERSION }}-<platform>.tar.gz`, for linux-x64, linux-arm64, and macos-arm64): margrave as one standalone binary (`bin/margrave`, Node embedded) with ripwire and license files; needs no Node. Linux bundles need glibc (musl/Alpine: use the package).
+            - **Bundle** (`margrave-v${{ steps.get_version.outputs.VERSION }}-<platform>.tar.gz`, for linux-x64, linux-arm64, and macos-arm64): margrave as one standalone binary (`bin/margrave`, Node embedded) with ripwire and license files; needs no Node. Linux bundles need glibc; musl/Alpine is not supported, because ripwire has no musl build (use the Docker image there).
             - **Package** (`margrave-v${{ steps.get_version.outputs.VERSION }}.tgz`): the npm package without ripwire. Run `node <package dir>/scripts/ensure-ripwire.mjs` to vendor the pinned ripwire. Needs Node 26 or newer.
             - **Homebrew** (macOS arm64, Linux): `brew install valksor/tap/margrave`; needs no Node.
 

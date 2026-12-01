@@ -135,7 +135,7 @@ async function runScan(dir: string, vendored: string): Promise<ScanResult> {
     return {
       status: "failed",
       code: null,
-      reason: `ripwire was not found at ${vendored}; run: node ${ENSURE_RIPWIRE}`,
+      reason: `ripwire was not found at ${vendored}. The npm package fetches it with: node ${ENSURE_RIPWIRE}`,
       detail,
       xml: null,
       version,

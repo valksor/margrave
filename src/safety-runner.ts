@@ -60,7 +60,7 @@ export async function runRipwire(dir: string, vendored: string = VENDORED_RIPWIR
       stdout: "",
       stderr: "",
       missing: false,
-      refusal: `vendored ripwire at ${vendored} is ${stamp === "" ? "unstamped" : esc(stamp)}, not the pinned ${PINNED_RIPWIRE}; run: node ${ENSURE_RIPWIRE}`,
+      refusal: `vendored ripwire at ${vendored} is ${stamp === "" ? "unstamped" : esc(stamp)}, not the pinned ${PINNED_RIPWIRE}. The npm package fetches it with: node ${ENSURE_RIPWIRE}`,
     };
   }
   // A vendored binary that cannot start (a broken interpreter line, for example) is a failure, not an absent ripwire.
