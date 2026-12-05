@@ -154,6 +154,10 @@ export function completeCriticalReport(xml: string, count: number): boolean {
 
 // oxlint-disable-next-line no-control-regex -- XML 1.0 permits only these code points.
 const INVALID_XML_CHARACTER = /[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
+const XML_SPACE = /^[ \t\r\n]*$/u;
+const REPORT_START = /^(?:[ \t\r\n]*<!--(?:[^-]|-(?!-))*-->)*[ \t\r\n]*/u;
+const REPORT_END = /<\/skillscan>(?:[ \t\r\n]*<!--(?:[^-]|-(?!-))*-->)*[ \t\r\n]*$/u;
+const SPACED_ATTR = new RegExp(`[ \\t\\r\\n]+${ATTR_RE.source.replaceAll("\\s", "[ \\t\\r\\n]")}`, "gu");
 
 function completeAttributes(raw: string): Map<string, string> | undefined {
   const pattern = new RegExp(`\\s+${ATTR_RE.source}`, "gu");
@@ -165,4 +169,51 @@ function completeAttributes(raw: string): Map<string, string> | undefined {
     [...values.values()].every((value) => !INVALID_XML_CHARACTER.test(value))
     ? values
     : undefined;
+}
+
+function preparationAttributes(raw: string): Map<string, string> | undefined {
+  if (!XML_SPACE.test(raw.replace(SPACED_ATTR, "")) || raw.includes("<") || raw.includes("&#X")) return undefined;
+  return completeAttributes(raw);
+}
+
+function reportCount(value: string | undefined): number {
+  if (value === undefined || !/^(?:0|[1-9][0-9]*)$/u.test(value)) return -1;
+  const count = Number(value);
+  return Number.isSafeInteger(count) ? count : -1;
+}
+
+function preparationDocument(xml: string): { header: Map<string, string>; rows: Row[] } | undefined {
+  if (INVALID_XML_CHARACTER.test(xml)) return undefined;
+  const report = xml.replace(REPORT_START, "");
+  const closing = REPORT_END.exec(report);
+  if (null === closing) return undefined;
+  const body = report.slice(0, closing.index);
+  const [root, ...tags] = body.matchAll(TAG_RE);
+  if (0 !== root?.index || "skillscan" !== root[1] || root[0].endsWith("/>")) return undefined;
+  const header = preparationAttributes(root[2]!);
+  if (header === undefined) return undefined;
+  const rows: Row[] = [];
+  let end = root[0].length;
+  for (const tag of tags) {
+    if ("f" !== tag[1] || !tag[0].endsWith("/>") || !XML_SPACE.test(body.slice(end, tag.index))) return undefined;
+    const row = preparationAttributes(tag[2]!);
+    const p = row?.get("p");
+    const rule = row?.get("rule");
+    if (!p || !rule || "critical" !== row?.get("sev")) return undefined;
+    rows.push({ p, rule, sev: "critical" });
+    end = tag.index + tag[0].length;
+  }
+  return XML_SPACE.test(body.slice(end)) ? { header, rows } : undefined;
+}
+
+/** Use raw output for preparation, which needs complete reports and verified file counts. */
+export function parsePreparationReport(xml: string, code: Execed["code"]): { files: number; rows: Row[] } | undefined {
+  const document = preparationDocument(xml);
+  if (document === undefined) return undefined;
+  const { header, rows } = document;
+  if ("ripwire.scan-skills/v1" !== header.get("schema") || header.has("capped") || header.has("shown")) return undefined;
+  const files = reportCount(header.get("files"));
+  if (0 > files || reportCount(header.get("findings")) !== rows.length || 0 !== reportCount(header.get("skipped") ?? "0")) return undefined;
+  const expected = 0 === rows.length ? { code: 0, verdict: "clean" } : { code: 2, verdict: "critical" };
+  return expected.code === code && expected.verdict === header.get("verdict") ? { files, rows } : undefined;
 }

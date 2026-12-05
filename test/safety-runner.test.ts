@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { PINNED_RIPWIRE, VENDORED_RIPWIRE, esc } from "../src/safety-runner.ts";
-import { completeCriticalReport, parseScanXml, runRipwire } from "../src/safety-runner.ts";
+import { completeCriticalReport, parsePreparationReport, parseScanXml, runRipwire } from "../src/safety-runner.ts";
 
 import { MargraveError } from "../src/store.ts";
 import {
@@ -122,6 +122,50 @@ test("reviewed exceptions require a complete critical report", () => {
   ])
     assert.equal(completeCriticalReport(bad, 1), false, bad);
   assert.equal(completeCriticalReport(valid, 2), false);
+});
+
+test("preparation reports require the complete stock XML, file counts and matching exit status", () => {
+  const clean = '<skillscan schema="ripwire.scan-skills/v1" files="2" findings="0" verdict="clean"></skillscan>';
+  const row = '<f p="/r/data.json:1" rule="SCAN-INCOMPLETE:line-oversize" sev="critical"/>';
+  const critical = clean.replace('findings="0" verdict="clean">', `findings="1" verdict="critical">${row}`);
+  assert.deepEqual(parsePreparationReport(`<!-- before -->\n${clean}\n<!-- after -->`, 0), { files: 2, rows: [] });
+  assert.deepEqual(parsePreparationReport(critical, 2), {
+    files: 2,
+    rows: [{ p: "/r/data.json:1", rule: "SCAN-INCOMPLETE:line-oversize", sev: "critical" }],
+  });
+  assert.deepEqual(parsePreparationReport(clean.replace('files="2"', 'files="2" skipped="0"'), 0), { files: 2, rows: [] });
+  const invalid: [string, number][] = [
+    ["", 0],
+    [clean.replace("</skillscan>", ""), 0],
+    [clean.replace("<skillscan ", "<other "), 0],
+    [`text${clean}`, 0],
+    [clean.replace("></skillscan>", "/></skillscan>"), 0],
+    [clean.replace(' schema="ripwire.scan-skills/v1"', ""), 0],
+    [clean.replace(' files="2"', ""), 0],
+    [clean.replace('files="2"', 'files="2e0"'), 0],
+    [clean.replace('files="2"', 'files="9007199254740992"'), 0],
+    [clean.replace('files="2"', 'files="2" skipped="1"'), 0],
+    [clean.replace('files="2"', 'files="2" files="2"'), 0],
+    [clean.replace('verdict="clean"', 'verdict="warn"'), 0],
+    [clean.replace('findings="0"', 'findings="1"'), 0],
+    [clean.replace("></skillscan>", ">text</skillscan>"), 0],
+    [`${clean} after`, 0],
+    [clean, 3],
+    [critical, 0],
+    [critical.replace('verdict="critical"', 'verdict="warn"'), 2],
+    [critical.replace('files="2"', 'files="2" capped="1"'), 2],
+    [critical.replace('files="2"', 'files="2" shown="1"'), 2],
+    [critical.replace("<f ", "<other "), 2],
+    [critical.replace("/>", ">"), 2],
+    [critical.replace("<f ", "text<f "), 2],
+    [critical.replace('p="/r/data.json:1"', 'p=""'), 2],
+    [critical.replace('rule="SCAN-INCOMPLETE:line-oversize"', 'rule=""'), 2],
+    [critical.replace('sev="critical"', 'sev="warn"'), 2],
+    [critical.replace("data.json", "data<.json"), 2],
+    [critical.replace("data.json", "data&#X2e;json"), 2],
+    [critical.replace("data.json", "data\u0001.json"), 2],
+  ];
+  for (const [report, code] of invalid) assert.equal(parsePreparationReport(report, code), undefined, report);
 });
 
 test("the pinned ripwire version equals the VERSION in scripts/ensure-ripwire.mjs", async () => {

@@ -1,0 +1,340 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import type { Stats } from "node:fs";
+import fsp, { chmod, mkdir, readFile, readdir, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import path from "node:path";
+import test, { mock } from "node:test";
+import type { TestContext } from "node:test";
+import { preparePack } from "../src/prepare.ts";
+import { PINNED_RIPWIRE } from "../src/safety-runner.ts";
+import { sha256 } from "../src/store-files.ts";
+import { indexRows, runCli, skillMd, tmp, withPath } from "./helpers.ts";
+
+const catalog = String.raw`{"subject":"object: {braces}, comma, escaped \"quote\"", "id":9007199254740993123,"id":1,"escape":"\u0041"}`;
+const selected = "data/catalog.json";
+const clean = '<skillscan schema="ripwire.scan-skills/v1" files="4" findings="0" verdict="clean"></skillscan>';
+
+function finding(file = selected, line = "1", rule = "SCAN-INCOMPLETE:line-oversize"): string {
+  return clean.replace(
+    'findings="0" verdict="clean">',
+    `findings="1" verdict="critical"><f p="@ROOT@/${file}:${line}" rule="${rule}" sev="critical"/>`,
+  );
+}
+
+async function fixture(t: TestContext) {
+  const root = await tmp("mg-prepare-");
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const source = path.join(root, "source");
+  const output = path.join(root, "prepared");
+  const home = path.join(root, "store");
+  await mkdir(path.join(source, "data"), { recursive: true });
+  await mkdir(home);
+  const files = {
+    "SKILL.md": skillMd("example", "Preparation fixture"),
+    [selected]: catalog,
+    "data/other.json": '{\n"rows":\n[\n1,\n2]\n}\n',
+    "notes.txt": "keep this file\n",
+  };
+  for (const [file, contents] of Object.entries(files)) await writeFile(path.join(source, file), contents);
+  await chmod(path.join(source, "notes.txt"), 0o755);
+  return { root, source, output, home };
+}
+
+async function scanner(root: string, steps: { xml: string; code?: number; before?: string }[], version = PINNED_RIPWIRE): Promise<string> {
+  const bin = path.join(root, "scanner");
+  await mkdir(bin);
+  await writeFile(path.join(bin, "VERSION"), version);
+  const cases: string[] = [];
+  for (const [index, step] of steps.entries()) {
+    await writeFile(path.join(bin, `report-${index}`), step.xml);
+    cases.push(`${index}) ${step.before ?? ":"}; sed "s|@ROOT@|$root|g" "$bin/report-${index}"; exit ${step.code ?? 0} ;;`);
+  }
+  await writeFile(
+    path.join(bin, "ripwire"),
+    `#!/bin/sh
+set -eu
+bin=$(dirname "$0")
+root=\${2#--scan-skills=}
+n=0
+if test -f "$bin/count"; then n=$(cat "$bin/count"); fi
+printf '%s\n' "$((n+1))" > "$bin/count"
+case "$n" in
+${cases.join("\n")}
+*) cat "$bin/report-0" ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  return bin;
+}
+
+const prepArgs = (source: string, output: string, ...paths: string[]): string[] => [
+  "prepare",
+  source,
+  "--output",
+  output,
+  ...(paths.length ? paths : [selected]).flatMap((file) => ["--wrap-json", file]),
+];
+
+test("prepare wraps explicitly selected JSON and the ordinary install serves the verified bytes", async (t) => {
+  const { root, source, output, home } = await fixture(t);
+  const fakeBin = await scanner(root, [{ xml: finding(), code: 2 }, { xml: clean }, { xml: clean }]);
+  const run = await runCli(prepArgs(source, output, selected, "data/other.json"), { home, fakeBin });
+  assert.equal(run.code, 0, run.stderr);
+  const result = JSON.parse(run.stdout) as Awaited<ReturnType<typeof preparePack>>;
+  assert.equal(result.source, source);
+  assert.equal(result.prepared, path.join(output, "source"));
+  assert.notEqual(result.originalHash, result.preparedHash);
+  const wrapped = await readFile(path.join(result.prepared, selected), "utf8");
+  assert.equal(wrapped.replaceAll("\n", ""), catalog);
+  assert.equal(await readFile(path.join(source, selected), "utf8"), catalog);
+  assert.equal(result.files[0]?.before.digest, sha256(catalog));
+  assert.equal(result.files[0]?.after.digest, sha256(wrapped));
+  assert.ok(result.files[0].after.longestLine < result.files[0].before.longestLine);
+  assert.equal(result.files[0]?.after.bytes, Buffer.byteLength(wrapped));
+  assert.deepEqual(
+    result.files.map((file) => file.path),
+    [selected, "data/other.json"],
+  );
+  assert.match(await readFile(path.join(result.prepared, "data/other.json"), "utf8"), /"rows":\n\[\n1,\n2\]/u);
+  assert.equal(await readFile(path.join(result.prepared, "notes.txt"), "utf8"), "keep this file\n");
+  assert.equal((await stat(path.join(result.prepared, "notes.txt"))).mode & 0o777, 0o755);
+  assert.deepEqual(await readdir(home), []);
+  const install = await runCli(["install", result.prepared], { home, fakeBin });
+  assert.equal(install.code, 0, install.stderr);
+  const [entry] = indexRows(home);
+  assert.ok(entry);
+  const load = await runCli(["load", entry.id, "--revision", entry.hash, "--file", selected], { home, fakeBin });
+  assert.deepEqual(load, { code: 0, stdout: wrapped, stderr: "" });
+});
+
+test("prepare requires a destination and at least one named JSON file", async (t) => {
+  const { source, output, home } = await fixture(t);
+  for (const args of [[source], [source, "--output", output], [source, "--wrap-json", selected], prepArgs(source, "").slice(1)]) {
+    const result = await runCli(["prepare", ...args], { home });
+    assert.equal(result.code, 2, result.stderr);
+    assert.match(result.stderr, /expected prepare/u);
+  }
+});
+
+test("prepare refuses invalid selections, links, unsafe ownership, and occupied or nested destinations", async (t) => {
+  const { root, source, output, home } = await fixture(t);
+  const fakeBin = await scanner(root, [{ xml: clean }, { xml: clean }]);
+  const execute = (args: string[]) => runCli(args, { home, fakeBin });
+  for (const files of [["/abs.json"], ["data/../catalog.json"], ["notes.txt"], [selected, `./${selected}`]]) {
+    const result = await execute(prepArgs(source, output, ...files));
+    assert.equal(result.code, 2, result.stderr);
+  }
+  for (const missing of ["data/missing.json", "data/directory.json"]) {
+    if (missing.endsWith("directory.json")) await mkdir(path.join(source, missing));
+    assert.match((await execute(prepArgs(source, output, missing))).stderr, /selected JSON file is missing/u);
+  }
+  for (const target of [source, path.join(source, "copy")]) {
+    assert.match((await execute(prepArgs(source, target))).stderr, /outside the source/u);
+  }
+  await mkdir(output);
+  assert.match((await execute(prepArgs(source, output))).stderr, /already exists/u);
+  await rmdir(output);
+  const link = path.join(root, "linked");
+  await symlink(source, link);
+  assert.match((await execute(prepArgs(link, output))).stderr, /requires a regular directory/u);
+  const inside = path.join(source, "link.json");
+  await symlink(path.join(source, selected), inside);
+  assert.match((await execute(prepArgs(source, output))).stderr, /requires regular files and directories/u);
+  await rm(inside);
+  await chmod(path.join(source, selected), 0o666);
+  assert.match((await execute(prepArgs(source, output))).stderr, /path under your control/u);
+  await chmod(path.join(source, selected), 0o4644);
+  assert.match((await execute(prepArgs(source, output))).stderr, /special permission bits/u);
+  await chmod(path.join(source, selected), 0o644);
+  await chmod(root, 0o777);
+  try {
+    assert.match((await execute(prepArgs(source, output))).stderr, /path under your control/u);
+  } finally {
+    await chmod(root, 0o700);
+  }
+});
+
+test("prepare retains no pack after scanner and source refusals", async (t) => {
+  const scenarios = [
+    { name: "original finding", steps: [{ xml: finding(selected, "1", "INJECTION:fixture"), code: 2 }], error: /INJECTION:fixture/u },
+    {
+      name: "warning alongside an allowed critical finding",
+      steps: [
+        {
+          xml: finding()
+            .replace('findings="1"', 'findings="2"')
+            .replace("</skillscan>", `<f p="@ROOT@/${selected}:2" rule="SCAN-INCOMPLETE:line-oversize" sev="warn"/></skillscan>`),
+          code: 2,
+        },
+      ],
+      error: /complete Ripwire report/u,
+    },
+    { name: "unselected file", steps: [{ xml: finding("data/other.json"), code: 2 }], error: /line-oversize/u },
+    { name: "zero line", steps: [{ xml: finding(selected, "0"), code: 2 }], error: /line-oversize/u },
+    { name: "huge line number", steps: [{ xml: finding(selected, "9007199254740992"), code: 2 }], error: /line-oversize/u },
+    {
+      name: "candidate finding",
+      steps: [
+        { xml: finding(), code: 2 },
+        { xml: finding(selected, "2", "INJECTION:fixture"), code: 2 },
+      ],
+      error: /INJECTION:fixture/u,
+    },
+    {
+      name: "remaining long string",
+      steps: [
+        { xml: finding(), code: 2 },
+        { xml: finding(), code: 2 },
+      ],
+      error: /line-oversize/u,
+    },
+    { name: "coverage", steps: [{ xml: clean.replace('files="4"', 'files="3"') }], error: /reported 3 scanned files/u },
+    { name: "empty exit zero", steps: [{ xml: "" }], error: /complete Ripwire report/u },
+    { name: "truncated exit zero", steps: [{ xml: clean.replace("</skillscan>", "") }], error: /complete Ripwire report/u },
+    { name: "failed scanner", steps: [{ xml: clean, code: 3 }], error: /complete Ripwire report/u },
+    { name: "wrong version", steps: [{ xml: clean }], version: "0.0.1", error: /not the pinned/u },
+    { name: "malformed JSON", steps: [{ xml: clean }], contents: "{", error: /requires valid UTF-8 JSON/u },
+    { name: "non-UTF-8 JSON", steps: [{ xml: clean }], contents: Buffer.from([0xff]), error: /requires valid UTF-8 JSON/u },
+    { name: "staged original changed", steps: [{ xml: clean, before: 'echo changed >> "$root/notes.txt"' }], error: /tree that changed/u },
+    {
+      name: "staged candidate changed",
+      steps: [{ xml: clean }, { xml: clean, before: 'echo changed >> "$root/notes.txt"' }],
+      error: /tree that changed/u,
+    },
+  ];
+  for (const scenario of scenarios) {
+    await t.test(scenario.name, async (sub) => {
+      const { root, source, output, home } = await fixture(sub);
+      if (scenario.contents !== undefined) await writeFile(path.join(source, selected), scenario.contents);
+      const fakeBin = await scanner(root, scenario.steps, scenario.version);
+      const result = await runCli(prepArgs(source, output), { home, fakeBin });
+      assert.equal(result.code, 1, result.stderr);
+      assert.match(result.stderr, scenario.error);
+      assert.deepEqual((await readdir(root)).sort(), ["scanner", "source", "store"]);
+      assert.deepEqual(await readdir(home), []);
+    });
+  }
+});
+
+test("prepare preserves a concurrently created destination", async (t) => {
+  const { root, source, output, home } = await fixture(t);
+  const marker = path.join(output, "other-writer");
+  const fakeBin = await scanner(root, [{ xml: clean }, { xml: clean, before: `mkdir "${output}"; printf 'theirs' > "${marker}"` }]);
+  const result = await runCli(prepArgs(source, output), { home, fakeBin });
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(await readFile(marker, "utf8"), "theirs");
+  assert.deepEqual(await readdir(output), ["other-writer"]);
+  assert.deepEqual(await readdir(home), []);
+});
+
+test("prepare removes its reservation if the final move fails", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const bin = await scanner(root, [{ xml: clean }, { xml: clean }]);
+  const failure = new Error("fixture rename failure");
+  mock.method(fsp, "rename", () => Promise.reject(failure));
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => assert.rejects(preparePack(source, output, [selected]), failure));
+  assert.deepEqual((await readdir(root)).sort(), ["scanner", "source", "store"]);
+});
+
+test("prepare requires the vendored scanner and POSIX ownership support", async (t) => {
+  const { source, output, home } = await fixture(t);
+  const missing = await runCli(prepArgs(source, output), { home, extra: { PATH: "/usr/bin:/bin" } });
+  assert.equal(missing.code, 1, missing.stderr);
+  assert.match(missing.stderr, /requires the vendored Ripwire scanner/u);
+  const getuid = Object.getOwnPropertyDescriptor(process, "getuid")!;
+  Object.defineProperty(process, "getuid", { value: undefined });
+  t.after(() => Object.defineProperty(process, "getuid", getuid));
+  await assert.rejects(preparePack(source, output, [selected]), /requires POSIX file ownership/u);
+});
+
+test("prepare refuses a file that differs from its inventory when opened", async (t) => {
+  const { source, output } = await fixture(t);
+  const file = path.join(source, selected);
+  const realOpen = fsp.open;
+  mock.method(fsp, "open", (async (input: string, ...args: unknown[]) => {
+    const handle = await (realOpen as (...values: unknown[]) => ReturnType<typeof realOpen>)(input, ...args);
+    if (input === file) {
+      const current = await handle.stat();
+      current.ino += 1;
+      mock.method(handle, "stat", () => Promise.resolve(current));
+    }
+    return handle;
+  }) as typeof fsp.open);
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await assert.rejects(preparePack(source, output, [selected]), /file that changed/u);
+});
+
+test("prepare refuses changed JSON bytes after the original scan", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const bin = await scanner(root, [{ xml: clean }]);
+  const read = fsp.readFile;
+  mock.method(fsp, "readFile", ((file: string, ...args: unknown[]) =>
+    file.includes("/.margrave-prepare-") && file.endsWith(selected)
+      ? Promise.resolve(Buffer.from('{"changed":true}'))
+      : (read as (...values: unknown[]) => ReturnType<typeof read>)(file, ...args)) as typeof fsp.readFile);
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await withPath(`${bin}:${process.env["PATH"] ?? ""}`, () =>
+    assert.rejects(preparePack(source, output, [selected]), /JSON data changed/u),
+  );
+});
+
+test("prepare refuses a changed output parent before publication", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const bin = await scanner(root, [{ xml: clean }, { xml: clean, before: 'touch "$bin/changed"' }]);
+  const realLstat = fsp.lstat;
+  mock.method(fsp, "lstat", (async (file: string, ...args: unknown[]) => {
+    const info = await (realLstat as (...values: unknown[]) => Promise<Stats>)(file, ...args);
+    if (file === root && existsSync(path.join(bin, "changed"))) info.ino += 1;
+    return info;
+  }) as typeof fsp.lstat);
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await withPath(`${bin}:${process.env["PATH"] ?? ""}`, () =>
+    assert.rejects(preparePack(source, output, [selected]), /output parent changed/u),
+  );
+});
+
+test("prepare checks the source again after copying", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const file = path.join(source, selected);
+  let reads = 0;
+  const realOpen = fsp.open;
+  mock.method(fsp, "open", (async (input: string, ...args: unknown[]) => {
+    if (input === file && 2 === ++reads) await writeFile(file, '{"changed":true}');
+    return (realOpen as (...values: unknown[]) => ReturnType<typeof realOpen>)(input, ...args);
+  }) as typeof fsp.open);
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await assert.rejects(preparePack(source, output, [selected]), /tree that changed/u);
+  assert.deepEqual((await readdir(root)).sort(), ["source", "store"]);
+});
+
+test("interrupting the prepare process before publication leaves no installable pack", async (t) => {
+  const { root, source, output, home } = await fixture(t);
+  const fakeBin = await scanner(root, [{ xml: clean }, { xml: clean, before: 'kill -KILL "$PPID"' }]);
+  const result = await runCli(prepArgs(source, output), { home, fakeBin });
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(existsSync(output), false);
+  assert.deepEqual(await readdir(home), []);
+});

@@ -8,6 +8,7 @@ import { listSkillCatalog } from "./source-maintenance.ts";
 import { verifyBackupChild } from "./migration-backup.ts";
 import { exportLock, readLock, restoreLock } from "./lock.ts";
 import { runMcp, version } from "./mcp.ts";
+import { preparePack } from "./prepare.ts";
 import {
   NO_SOURCES_MESSAGE,
   clean,
@@ -39,6 +40,7 @@ import { FIND_CATEGORY_ERROR, FIND_GUIDANCE, formatClarification, formatSuggesti
 const USAGE = `usage: margrave <command>
 
   install <spec> [--ref R] [--allow-unsafe] [--skill NAME ...]   add a skill source (owner/repo[/sub/path], git URL, or local path)
+  prepare <dir> --wrap-json <path> ... --output <dir>   prepare a separate pack with wrapped JSON data
   update [source] [--ref R] [--allow-unsafe] [--skill NAME ...]  refresh one source, or all
   check [source] [--json]                     check for updates and installed-file drift
   lock export [--source <id> ...]             export installed Git sources
@@ -275,6 +277,16 @@ async function serveCommand(rest: string[]): Promise<void> {
   await serveHttp(host, Number(port));
 }
 
+async function prepareCommand(rest: string[]): Promise<void> {
+  const p = parse(rest, { "wrap-json": { type: "string", multiple: true }, output: { type: "string" } });
+  const usage = "prepare <dir> --wrap-json <path> ... --output <dir>";
+  const [source] = positionals(p, 1, 1, usage);
+  const files = p.values["wrap-json"] as string[] | undefined;
+  const output = p.values["output"];
+  if (files === undefined || "string" !== typeof output || "" === output) throw new UsageError(`expected ${usage}`);
+  json(await preparePack(source!, output, files));
+}
+
 async function run(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command === undefined) throw new UsageError("missing command");
@@ -289,6 +301,8 @@ async function run(argv: string[]): Promise<void> {
   switch (command) {
     case "lock":
       return lockCommand(rest);
+    case "prepare":
+      return prepareCommand(rest);
     case "install": {
       const p = parse(rest, { ref: { type: "string" }, "allow-unsafe": { type: "boolean" }, skill: { type: "string", multiple: true } });
       const [spec] = positionals(p, 1, 1, "install <spec>");

@@ -12,6 +12,7 @@ import { copyLegacyStoreFixture, newEntry, ROOT, runCli, seedIndex, stdioTestEnv
 const usage = `usage: margrave <command>
 
   install <spec> [--ref R] [--allow-unsafe] [--skill NAME ...]   add a skill source (owner/repo[/sub/path], git URL, or local path)
+  prepare <dir> --wrap-json <path> ... --output <dir>   prepare a separate pack with wrapped JSON data
   update [source] [--ref R] [--allow-unsafe] [--skill NAME ...]  refresh one source, or all
   check [source] [--json]                     check for updates and installed-file drift
   lock export [--source <id> ...]             export installed Git sources
@@ -81,6 +82,7 @@ test("CLI direct version aliases", async (t) => {
 
 const invalidPositionals: [string[], string][] = [
   [["install"], "install <spec>"],
+  [["prepare"], "prepare <dir> --wrap-json <path> ... --output <dir>"],
   [["remove"], "remove <source>"],
   [["update", "one", "two"], "update [source]"],
   [["check", "one", "two"], "check [source] [--json]"],

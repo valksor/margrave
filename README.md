@@ -242,6 +242,21 @@ This syntax was checked against `ripwire --help` and against a clean directory (
 
 `--allow-unsafe` overrides a refusal for that one `install` or `update` and prints what it overrode. Git sources are scanned in staging, so `update` never leaves an unscanned revision live. Local sources are scanned on `install`. `update` on a local source only reindexes.
 
+### Prepare JSON data with oversized lines
+
+If the scanner reports `SCAN-INCOMPLETE:line-oversize` on a JSON data file, prepare a copy of the pack before installing it:
+
+```sh
+margrave prepare ./snapshot --wrap-json data/catalog.json --output ./prepared
+margrave install ./prepared/snapshot
+```
+
+On macOS or Linux, use a local source snapshot, such as a Git export. Keep the upstream commit for reference. Name each JSON file with a relative `--wrap-json` path and use a new output directory outside the source. Keep the source and output parent under your control, and stop other writers during preparation. The command prints file sizes, longest lines, and hashes before and after wrapping. Keep that summary with the prepared copy.
+
+Preparation adds line breaks outside JSON strings and verifies that the tokens and the other files match. Ripwire scans the original staged tree and the prepared copy. Every original finding must be an oversized line in a selected file. Margrave requires a complete clean scan of the copy before it moves the pack into the output directory. If the file count differs, check for files in directories Ripwire skips, such as `build/`. An oversized string can still block the scan.
+
+Margrave serves a local pack from its registered path. Retain the prepared directory and keep it and its ancestors under trusted ownership. To refresh it, prepare and scan a replacement first. Pause readers and writers, keep the old directory for recovery, and put the verified copy at the same path. Confirm its tree hash and run `margrave update <source>` to reindex. Verify the active revision before resuming access. If verification fails, restore the previous directory and reindex it.
+
 ### Where ripwire comes from
 
 margrave runs only the ripwire in `vendor/ripwire/` in the package root, never one installed elsewhere. `pnpm run build` and `node scripts/ensure-ripwire.mjs` always make sure `vendor/ripwire/` holds the pinned version. The script does nothing when `vendor/ripwire/` already holds it. Otherwise it downloads the pinned ripwire release (0.7.0 from [redhat-et/ripwire](https://github.com/redhat-et/ripwire)), checks the SHA-256 that is hard-coded in the script, and unpacks only the binary and its `LICENSE` into `vendor/ripwire/` (git-ignored). A failed download or checksum fails the build.
