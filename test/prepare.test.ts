@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { existsSync } from "node:fs";
 import type { Stats } from "node:fs";
 import fsp, { chmod, mkdir, readFile, readdir, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
@@ -6,6 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test, { mock } from "node:test";
 import type { TestContext } from "node:test";
+import { promisify } from "node:util";
 import { preparePack } from "../src/prepare.ts";
 import { PINNED_RIPWIRE } from "../src/safety-runner.ts";
 import { sha256 } from "../src/store-files.ts";
@@ -79,7 +81,7 @@ const prepArgs = (source: string, output: string, ...paths: string[]): string[] 
 
 test("prepare wraps explicitly selected JSON and the ordinary install serves the verified bytes", async (t) => {
   const { root, source, output, home } = await fixture(t);
-  const fakeBin = await scanner(root, [{ xml: finding(), code: 2 }, { xml: clean }, { xml: clean }]);
+  const fakeBin = await scanner(root, [{ xml: finding(), code: 2 }, { xml: clean }, { xml: clean }, { xml: clean }, { xml: clean }]);
   const run = await runCli(prepArgs(source, output, selected, "data/other.json"), { home, fakeBin });
   assert.equal(run.code, 0, run.stderr);
   const result = JSON.parse(run.stdout) as Awaited<ReturnType<typeof preparePack>>;
@@ -107,6 +109,12 @@ test("prepare wraps explicitly selected JSON and the ordinary install serves the
   assert.ok(entry);
   const load = await runCli(["load", entry.id, "--revision", entry.hash, "--file", selected], { home, fakeBin });
   assert.deepEqual(load, { code: 0, stdout: wrapped, stderr: "" });
+  const verification = await runCli(prepArgs(result.prepared, path.join(root, "verify"), selected, "data/other.json"), {
+    home,
+    fakeBin,
+  });
+  assert.equal(verification.code, 0, verification.stderr);
+  assert.equal(JSON.parse(verification.stdout).originalHash, result.preparedHash);
 });
 
 test("prepare requires a destination and at least one named JSON file", async (t) => {
@@ -159,6 +167,11 @@ test("prepare refuses invalid selections, links, unsafe ownership, and occupied 
 test("prepare retains no pack after scanner and source refusals", async (t) => {
   const scenarios = [
     { name: "original finding", steps: [{ xml: finding(selected, "1", "INJECTION:fixture"), code: 2 }], error: /INJECTION:fixture/u },
+    {
+      name: "complete warning report for a selected oversized line",
+      steps: [{ xml: finding().replace('verdict="critical"', 'verdict="warn"').replace('sev="critical"', 'sev="warn"'), code: 1 }],
+      error: /complete Ripwire report \(exit 1\)/u,
+    },
     {
       name: "warning alongside an allowed critical finding",
       steps: [
@@ -216,6 +229,90 @@ test("prepare retains no pack after scanner and source refusals", async (t) => {
       assert.deepEqual(await readdir(home), []);
     });
   }
+});
+
+test("prepare prints scanner findings on one line", async (t) => {
+  const { root, source, output, home } = await fixture(t);
+  const fakeBin = await scanner(root, [{ xml: finding("data/&#10;catalog.json", "1", "fixture&#9;rule"), code: 2 }]);
+  const result = await runCli(prepArgs(source, output), { home, fakeBin });
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /^[^\n]*fixture\\x09rule at [^\n]*data\/\\x0acatalog\.json:1\n$/u);
+  assert.equal(existsSync(output), false);
+});
+
+test("prepare checks macOS ACLs on the source, ancestors, staging directory, and output", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const bin = await scanner(root, [{ xml: clean }, { xml: clean }]);
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const realExecFile = promisify(childProcess.execFile);
+  let listAcl: (file: string) => string = () => "";
+  const execFile = Object.assign(childProcess.execFile.bind(childProcess), {
+    [promisify.custom]: async (file: string, args: string[], options: Parameters<typeof realExecFile>[2]) => {
+      if ("/bin/ls" !== file) return realExecFile(file, args, options);
+      assert.deepEqual(args.slice(0, 2), ["-ldbenf", "--"]);
+      assert.deepEqual(options, { env: { LC_ALL: "C" } });
+      return { stdout: args.slice(2).map(listAcl).join(""), stderr: "" };
+    },
+  });
+  mock.property(childProcess, "execFile", execFile);
+  syncBuiltinESMExports();
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+    Object.defineProperty(process, "platform", platform);
+  });
+  const header = (file: string) => `drwx------   1 501 20 64 Nov 21 00:00 ${file}\n`;
+  const prepare = () => withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => preparePack(source, output, [selected]));
+  for (const unsafe of [
+    (file: string) => file === path.dirname(root),
+    (file: string) => file === path.join(source, selected),
+    (file: string) => path.basename(file).startsWith(".margrave-prepare-"),
+    (file: string) => file === output,
+  ]) {
+    listAcl = (file) => header(file) + (unsafe(file) ? " 0: everyone allow add_file,file_inherit\n" : "");
+    await assert.rejects(prepare(), /ACL that grants mutation access/u);
+    assert.deepEqual((await readdir(root)).sort(), ["scanner", "source", "store"]);
+  }
+  for (const incomplete of [() => "", () => " 0: everyone allow read\n", (file: string) => (file === source ? header(file) : "")]) {
+    listAcl = incomplete;
+    await assert.rejects(prepare(), /could not read macOS file ACLs/u);
+  }
+  listAcl = (file) => {
+    if (path.basename(file).startsWith(".margrave-prepare-")) throw new Error("raw\nACL diagnostic");
+    return header(file);
+  };
+  await assert.rejects(prepare(), { message: /^prepare could not read macOS file ACLs \(starting at [^\n]+\)$/u });
+  assert.deepEqual((await readdir(root)).sort(), ["scanner", "source", "store"]);
+  listAcl = (file) => header(file) + " 0: everyone deny delete\n 1: everyone allow read,readattr,file_inherit\n";
+  await writeFile(path.join(bin, "count"), "0\n");
+  assert.equal((await prepare()).prepared, path.join(output, "source"));
+  Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  listAcl = () => assert.fail("Linux does not use macOS ACL output");
+  await writeFile(path.join(bin, "count"), "0\n");
+  await rm(output, { recursive: true });
+  assert.equal((await prepare()).prepared, path.join(output, "source"));
+});
+
+test("prepare removes an empty stage with an inherited macOS ACL denial", { skip: "darwin" !== process.platform }, async (t) => {
+  const { root, source, home } = await fixture(t);
+  const parent = path.join(root, "output\nparent");
+  await mkdir(parent);
+  const output = path.join(parent, "prepared");
+  const fakeBin = await scanner(root, [{ xml: clean }, { xml: clean }]);
+  await promisify(childProcess.execFile)("/bin/chmod", ["+a", "group:everyone deny readsecurity,directory_inherit,only_inherit", parent]);
+  const result = await runCli(prepArgs(source, output), { home, fakeBin });
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(
+    result.stderr,
+    /^margrave: prepare could not read macOS file ACLs \(starting at [^\n]*output\\x0aparent\/\.margrave-prepare-[^\n]+\)\n$/u,
+  );
+  assert.deepEqual(await readdir(parent), []);
+  await promisify(childProcess.execFile)("/bin/chmod", ["-N", parent]);
+  const retryParent = path.join(root, "retry");
+  await fsp.rename(parent, retryParent);
+  const retry = await runCli(prepArgs(source, path.join(retryParent, "prepared")), { home, fakeBin });
+  assert.equal(retry.code, 0, retry.stderr);
 });
 
 test("prepare preserves a concurrently created destination", async (t) => {

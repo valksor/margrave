@@ -1,8 +1,8 @@
 import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { controlledDirectory, inventoryTree } from "./prepare-tree.ts";
+import { checkMacAcl, controlledDirectory, inventoryTree } from "./prepare-tree.ts";
 import type { TreeEntry } from "./prepare-tree.ts";
-import { parsePreparationReport, runRipwire } from "./safety-runner.ts";
+import { esc, parsePreparationReport, runRipwire } from "./safety-runner.ts";
 import { lstatOrMissing, MargraveError, sha256, UsageError } from "./store-files.ts";
 
 const OVERSIZE = "SCAN-INCOMPLETE:line-oversize";
@@ -82,7 +82,7 @@ async function requirePreparationScan(dir: string, count: number, allowed: Reado
   }
   for (const row of report.rows) {
     if (row.rule !== OVERSIZE || !selectedFinding(row.p, allowed)) {
-      throw new MargraveError(`prepare refused a Ripwire finding: ${row.rule} at ${row.p}`);
+      throw new MargraveError(`prepare refused a Ripwire finding: ${esc(row.rule)} at ${esc(row.p)}`);
     }
   }
 }
@@ -91,6 +91,7 @@ async function publishPack(candidate: string, output: string, name: string): Pro
   await mkdir(output, { mode: 0o700 });
   const prepared = path.join(output, name);
   try {
+    await checkMacAcl([output]);
     await rename(candidate, prepared);
     return prepared;
   } catch (error) {
@@ -119,6 +120,13 @@ export async function preparePack(input: string, destination: string, jsonPaths:
   const originalHash = treeHash(entries);
   const count = [...entries.values()].filter((entry) => null !== entry.digest).length;
   const stage = await mkdtemp(path.join(parent, ".margrave-prepare-"));
+  try {
+    await checkMacAcl([stage]);
+  } catch (error) {
+    // The stage is still empty. Recursive removal may require permission to inspect its ACL.
+    await rmdir(stage);
+    throw error;
+  }
   const candidate = path.join(stage, "pack");
   const directories: string[] = [];
   let prepared: string | undefined;

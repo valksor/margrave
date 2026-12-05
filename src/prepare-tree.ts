@@ -1,7 +1,10 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, open, readdir, realpath } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
+import { esc } from "./safety-runner.ts";
 import { READ_NO_FOLLOW } from "./skill-files.ts";
 import { MargraveError } from "./store-files.ts";
 
@@ -17,15 +20,61 @@ function checkOwner(file: string, stat: Stats, uid: number, stickyParent = false
   }
 }
 
+const READ_ONLY_ACL = new Set([
+  "read",
+  "list",
+  "search",
+  "execute",
+  "readattr",
+  "readextattr",
+  "readsecurity",
+  "synchronize",
+  "file_inherit",
+  "directory_inherit",
+  "limit_inherit",
+  "only_inherit",
+  "inherited",
+]);
+
+export async function checkMacAcl(paths: readonly string[]): Promise<void> {
+  if ("darwin" !== process.platform) return;
+  for (let start = 0; start < paths.length; start += 64) {
+    const batch = paths.slice(start, start + 64);
+    // Keep input order and escape filenames that could be mistaken for ACL rows.
+    const { stdout } = await promisify(execFile)("/bin/ls", ["-ldbenf", "--", ...batch], { env: { LC_ALL: "C" } }).catch(
+      (error: unknown) => {
+        throw new MargraveError(`prepare could not read macOS file ACLs (starting at ${esc(batch[0]!)})`, { cause: error });
+      },
+    );
+    let index = -1;
+    for (const line of stdout.trimEnd().split("\n")) {
+      if (/^[d-][rwxstST-]{9}[+@ ]/u.test(line)) {
+        index++;
+        continue;
+      }
+      const acl = /^[ \t]+\d+: .+ (allow|deny) ([a-z_,]+)$/u.exec(line);
+      const file = batch[index];
+      if (null === acl || file === undefined) throw new MargraveError("prepare could not read macOS file ACLs");
+      if ("allow" === acl[1] && acl[2]!.split(",").some((permission) => !READ_ONLY_ACL.has(permission))) {
+        throw new MargraveError(`prepare found a macOS ACL that grants mutation access: ${esc(file)}`);
+      }
+    }
+    if (index + 1 !== batch.length) throw new MargraveError("prepare could not read macOS file ACLs");
+  }
+}
+
 export async function controlledDirectory(directory: string, uid: number): Promise<string> {
   if (!(await lstat(directory)).isDirectory()) throw new MargraveError(`prepare requires a regular directory: ${directory}`);
   const canonical = await realpath(directory);
   checkOwner(canonical, await lstat(canonical), uid);
+  const ancestors = [canonical];
   let current = canonical;
   do {
     current = path.dirname(current);
     checkOwner(current, await lstat(current), uid, true);
+    ancestors.push(current);
   } while (path.dirname(current) !== current);
+  await checkMacAcl(ancestors);
   return canonical;
 }
 
@@ -88,5 +137,6 @@ export async function inventoryTree(
     }
   }
   await visit("");
+  await checkMacAcl([...entries.keys()].map((relative) => path.join(root, relative)));
   return entries;
 }

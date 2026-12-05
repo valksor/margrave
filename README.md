@@ -255,7 +255,15 @@ On macOS or Linux, use a local source snapshot, such as a Git export. Keep the u
 
 Preparation adds line breaks outside JSON strings and verifies that the tokens and the other files match. Ripwire scans the original staged tree and the prepared copy. Every original finding must be an oversized line in a selected file. Margrave requires a complete clean scan of the copy before it moves the pack into the output directory. If the file count differs, check for files in directories Ripwire skips, such as `build/`. An oversized string can still block the scan.
 
-Margrave serves a local pack from its registered path. Retain the prepared directory and keep it and its ancestors under trusted ownership. To refresh it, prepare and scan a replacement first. Pause readers and writers, keep the old directory for recovery, and put the verified copy at the same path. Confirm its tree hash and run `margrave update <source>` to reindex. Verify the active revision before resuming access. If verification fails, restore the previous directory and reindex it.
+Margrave serves a local pack from its registered path. Retain the prepared directory and keep it and its ancestors under trusted ownership. To refresh it, prepare and scan a replacement first. Save its `preparedHash`. Pause readers and writers, keep the old directory for recovery, and put the verified copy at the same path.
+
+Run `prepare` once more on the registered path with the same JSON paths and a new verification directory outside the pack:
+
+```sh
+margrave prepare "$registered_path" --wrap-json data/catalog.json --output ./verify-refresh
+```
+
+Compare this run's `originalHash` with the saved `preparedHash`. If they match, run `margrave update <source>` to reindex the registered copy. Verify the active revision before resuming access. If verification fails, restore the previous directory and reindex it. You can delete the verification directory after the check.
 
 ### Where ripwire comes from
 
