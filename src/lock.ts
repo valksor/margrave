@@ -8,7 +8,20 @@ import type { ScanOutcome } from "./safety.ts";
 import { git } from "./source-git.ts";
 import { commit, gitDir, logWarnings, ownedStage, resolveScanRoot, selectSkills, syncSnapshot, toEntries } from "./source-files.ts";
 import type { Ctx } from "./source-files.ts";
-import { MargraveError, atomicWrite, ensureDirs, home, isRecord, isSha256, lstatOrMissing, validSource } from "./store-files.ts";
+import {
+  MargraveError,
+  atomicWrite,
+  ensureDirs,
+  home,
+  isRecord,
+  isSha256,
+  lstatOrMissing,
+  readIfExists,
+  reportsRoot,
+  sha256,
+  syncPath,
+  validSource,
+} from "./store-files.ts";
 import { catalogSources, deleteSourceSkills, insertSkills, openCatalogReadOptional } from "./catalog.ts";
 import type { NewEntry, SourceRecord } from "./store-files.ts";
 
@@ -23,6 +36,20 @@ const recoveryIdentity = (rec: SourceRecord, rows: unknown): string =>
     .update(JSON.stringify([rec, rows]))
     .digest("hex");
 const pendingPath = (id: string): string => path.join(home(), "restore-pending", `${id}.json`);
+
+function reviewReceiptPath(record: SourceRecord): string {
+  const key = sha256(JSON.stringify([record.id, record.snapshot, record.scan?.tree]));
+  return path.join(reportsRoot(), "restore-approvals", `${key}.txt`);
+}
+
+async function pendingFingerprint(record: SourceRecord): Promise<string | undefined> {
+  if (record.reviewedScan !== undefined) return record.reviewedScan;
+  const receipt = await readIfExists(reviewReceiptPath(record));
+  if (null === receipt) return undefined;
+  const fingerprint = receipt.trimEnd();
+  if (!isSha256(fingerprint)) throw new MargraveError(`pending restore approval is malformed: ${record.id}`);
+  return fingerprint;
+}
 
 async function readPending(source: LockedSource): Promise<PendingRestore | undefined> {
   let data: Buffer;
@@ -79,7 +106,8 @@ async function scanLockedDirectory(
   review?: ScanReview,
 ): Promise<{ entries: NewEntry[]; scan: Awaited<ReturnType<typeof scanWithRipwire>> }> {
   const root = await resolveScanRoot(dir, source.subpath);
-  const acceptedScan = prior !== undefined && "failed" !== prior.verdict && null !== prior.tree ? prior : null;
+  const acceptedScan =
+    review?.fingerprint === undefined && prior !== undefined && "failed" !== prior.verdict && null !== prior.tree ? prior : null;
   const failed = (err: unknown): never => {
     throw scanFailure(source.id, err);
   };
@@ -148,6 +176,7 @@ async function preflightPending(
   db: DatabaseSync | null,
   stage: string,
   ctx: Ctx,
+  review?: ScanReview,
 ): Promise<RestorePlan | undefined> {
   const destination = gitDir(marker.record);
   const exists = await lstatOrMissing(destination);
@@ -155,9 +184,11 @@ async function preflightPending(
   const originalMatches = marker.original !== undefined && recoveryIdentity(rec!, indexedEntries(db!, source.id)) === marker.original;
   if (rec !== undefined && (!matchesLock(rec, source) || (rec.snapshot !== marker.record.snapshot && !originalMatches)))
     throw new MargraveError(`installed source differs from the lock: ${source.id}`);
+  const fingerprint = review?.fingerprint ?? rec?.reviewedScan ?? (await pendingFingerprint(marker.record));
+  const record = fingerprint === undefined ? marker.record : { ...marker.record, reviewedScan: fingerprint };
   if (null !== exists) {
     if (!exists.isDirectory() || exists.isSymbolicLink()) throw new MargraveError(`pending restore record is malformed: ${source.id}`);
-    const { entries } = await scanLockedDirectory(destination, source, ctx, marker.record.scan);
+    const { entries } = await scanLockedDirectory(destination, source, ctx, marker.record.scan, review);
     let verified = false;
     if (rec !== undefined && rec.snapshot === marker.record.snapshot) {
       try {
@@ -172,7 +203,7 @@ async function preflightPending(
     }
     return {
       dir: destination,
-      record: marker.record,
+      record: verified ? rec! : record,
       entries,
       marker,
       verified,
@@ -182,10 +213,10 @@ async function preflightPending(
   }
   if (rec !== undefined && !originalMatches) throw new MargraveError(`installed source differs from the lock: ${source.id}`);
   if (originalMatches) {
-    const staged = await stageLockedCommit(source, stage, ctx, marker.record.scan);
+    const staged = await stageLockedCommit(source, stage, ctx, marker.record.scan, review);
     const indexed = JSON.stringify(indexedEntries(db!, source.id));
     verifyStagedRows(source, staged, indexed);
-    return { dir: staged.dir, entries: staged.entries, record: marker.record, marker, verified: false, indexed, original: rec };
+    return { dir: staged.dir, entries: staged.entries, record, marker, verified: false, indexed, original: rec };
   }
   return undefined;
 }
@@ -218,6 +249,13 @@ async function preflightInstalled(
   }
 }
 
+function verifyReviewTarget(id: string, marker: PendingRestore | undefined, rec: SourceRecord | undefined, review?: ScanReview): void {
+  if (review?.fingerprint === undefined) return;
+  const pendingScan = marker?.record.scan;
+  if (marker === undefined ? rec !== undefined : true !== pendingScan?.overridden || "critical" !== pendingScan.verdict)
+    throw new MargraveError(`--accept-scan is only for a new source or its matching pending restore: ${id}`);
+}
+
 async function preflightSource(
   source: LockedSource,
   marker: PendingRestore | undefined,
@@ -225,16 +263,17 @@ async function preflightSource(
   db: DatabaseSync | null,
   stage: string,
   ctx: Ctx,
-  fingerprint: string | undefined,
+  review?: ScanReview,
 ): Promise<RestorePlan> {
-  if (fingerprint !== undefined && (marker === undefined ? rec !== undefined : marker.record.reviewedScan !== fingerprint))
-    throw new MargraveError(`--accept-scan is only for a new source or its matching pending restore: ${source.id}`);
+  verifyReviewTarget(source.id, marker, rec, review);
+  const fingerprint = review?.fingerprint;
+  const activeReview = marker === undefined || fingerprint !== undefined ? review : undefined;
   if (marker !== undefined) {
-    const pending = await preflightPending(source, marker, rec, db, stage, ctx);
+    const pending = await preflightPending(source, marker, rec, db, stage, ctx, activeReview);
     if (pending !== undefined) return pending;
   } else if (rec !== undefined) return preflightInstalled(source, rec, db!, stage, ctx);
-  const staged = await stageLockedCommit(source, stage, ctx, marker?.record.scan, marker === undefined ? { fingerprint } : undefined);
-  const record: SourceRecord = marker?.record ?? {
+  const staged = await stageLockedCommit(source, stage, ctx, marker?.record.scan, activeReview);
+  const base: SourceRecord = marker?.record ?? {
     id: source.id,
     kind: "git",
     spec: source.spec,
@@ -245,9 +284,10 @@ async function preflightSource(
     snapshot: `${source.commit}-${randomBytes(8).toString("hex")}`,
     installedAt: new Date().toISOString(),
     scan: staged.scan,
-    ...(fingerprint === undefined ? {} : { reviewedScan: fingerprint }),
     ...(null == source.selection ? {} : { selection: source.selection }),
   };
+  const approved = fingerprint ?? (marker === undefined ? undefined : await pendingFingerprint(marker.record));
+  const record = approved === undefined ? base : { ...base, reviewedScan: approved };
   return { ...staged, record, marker, verified: false };
 }
 
@@ -271,9 +311,11 @@ async function checkPublication(source: LockedSource, plan: RestorePlan, fresh: 
 }
 
 function markerFor(source: LockedSource, plan: RestorePlan): PendingRestore {
+  // Keep the journal readable by the previous CLI. The published record carries the audit marker.
+  const { reviewedScan: _reviewedScan, ...record } = plan.record;
   return {
     source,
-    record: plan.record,
+    record,
     ...(plan.original === undefined ? {} : { original: recoveryIdentity(plan.original, JSON.parse(plan.indexed!) as unknown) }),
   };
 }
@@ -283,7 +325,15 @@ async function publishSource(source: LockedSource, plan: RestorePlan): Promise<v
   await commit(async (fresh, writer) => {
     await checkPublication(source, plan, fresh, writer);
     if (plan.verified) return undefined;
-    if (plan.marker === undefined) await atomicWrite(pendingPath(source.id), `${JSON.stringify(markerFor(source, plan), null, 2)}\n`);
+    if (plan.marker === undefined) {
+      if (plan.record.reviewedScan !== undefined) {
+        const receipt = reviewReceiptPath(plan.record);
+        await atomicWrite(receipt, `${plan.record.reviewedScan}\n`, "keep");
+        await syncPath(path.dirname(receipt));
+        await syncPath(reportsRoot());
+      }
+      await atomicWrite(pendingPath(source.id), `${JSON.stringify(markerFor(source, plan), null, 2)}\n`);
+    }
     if (plan.dir !== destination) {
       await mkdir(path.dirname(destination), { recursive: true });
       if (null !== (await lstatOrMissing(destination))) {
@@ -321,6 +371,7 @@ export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: strin
   const pending = new Map<string, PendingRestore | undefined>();
   for (const source of lock.sources) pending.set(source.id, await readPending(source));
   if (0 === lock.sources.length) return;
+  const review = 1 === lock.sources.length ? { fingerprint } : undefined;
   await ensureDirs();
   const stage = await ownedStage("restore-");
   let completed = 0;
@@ -339,7 +390,7 @@ export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: strin
             db,
             stage.dir,
             ctx,
-            fingerprint,
+            review,
           ),
         );
       }

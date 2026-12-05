@@ -19,6 +19,7 @@ import { scanInventory } from "../src/safety.ts";
 import { toEntries } from "../src/source-files.ts";
 import { parseSpec } from "../src/source-git.ts";
 import { installSource } from "../src/sources.ts";
+import { atomicWrite } from "../src/store-files.ts";
 import {
   catalogRecords,
   changeAtLock,
@@ -33,6 +34,19 @@ import {
   writeCatalogRecords,
   writeIndexRows,
 } from "./helpers.ts";
+
+test("keeping an immutable report cleans up after an unexpected link failure", async (t) => {
+  const dir = await tmp("mg-review-report-");
+  const error = Object.assign(new Error("link denied"), { code: "EACCES" });
+  mock.method(fsp, "link", () => Promise.reject(error));
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await assert.rejects(atomicWrite(path.join(dir, "report.xml"), "content", "keep"), (failure) => failure === error);
+  assert.deepEqual(await fsp.readdir(dir), []);
+});
 
 test("lock pending direct validates markers before touching sources", async (t) => {
   const previous = process.env["MARGRAVE_HOME"];
@@ -674,6 +688,22 @@ test("lock restore direct recovers a pending snapshot beside an unrelated catalo
   assert.equal(existsSync(fixture.dir), true);
   assert.equal(existsSync(marker), false);
   assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
+});
+
+test("lock restore preserves approval recorded directly in an older pending journal", async (t) => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const fixture = await directRestoreFixture(home, false);
+  const { marker, scan } = await directPending(home, fixture);
+  const reviewedScan = "a".repeat(64);
+  const record = { ...fixture.record, scan: { ...scan, code: 2, verdict: "critical", overridden: true }, reviewedScan };
+  await writeFile(marker, JSON.stringify({ source: fixture.lock.sources[0], record }));
+
+  await restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {});
+
+  assert.deepEqual(catalogRecords(home), [record]);
+  assert.equal(existsSync(marker), false);
 });
 
 test("lock restore direct compares the recorded tree before its own scan", async (t) => {

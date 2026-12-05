@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, lstat } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, lstat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -70,7 +70,7 @@ export async function ensureDirs(): Promise<void> {
 }
 
 /** Write a file by writing a temp file in the same directory, then renaming it. */
-export async function atomicWrite(file: string, data: string): Promise<void> {
+export async function atomicWrite(file: string, data: string, mode: "replace" | "keep" = "replace"): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
@@ -81,7 +81,15 @@ export async function atomicWrite(file: string, data: string): Promise<void> {
     } finally {
       await fh.close();
     }
-    await rename(tmp, file);
+    if ("replace" === mode) await rename(tmp, file);
+    else {
+      try {
+        await link(tmp, file);
+      } catch (err) {
+        if ("EEXIST" !== (err as NodeJS.ErrnoException).code) throw err;
+      }
+      await rm(tmp);
+    }
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;
@@ -156,7 +164,8 @@ export function validSource(v: unknown): v is SourceRecord {
   if (!isRecord(v) || !validSourceFields(v)) return false;
   const scan = v["scan"];
   if (scan !== undefined && ("git" !== v["kind"] || !validScan(scan))) return false;
-  return v["reviewedScan"] === undefined || (isSha256(v["reviewedScan"]) && true === scan?.overridden && "critical" === scan.verdict);
+  // Older CLIs can carry the marker forward when replacing scan metadata. It grants no baseline.
+  return v["reviewedScan"] === undefined || ("git" === v["kind"] && isSha256(v["reviewedScan"]));
 }
 
 export function validScan(value: unknown): value is ScanOutcome {

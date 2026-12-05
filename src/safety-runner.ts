@@ -135,6 +135,7 @@ export function parseScanXml(xml: string, code: number): Parsed {
 
 /** A reviewed exception needs the whole report, including its closing tag. */
 export function completeCriticalReport(xml: string, count: number): boolean {
+  if (INVALID_XML_CHARACTER.test(xml)) return false;
   const report = xml.trim().replace(/^(?:<!--[\s\S]*?-->\s*)+/u, "");
   const tags = [...report.matchAll(TAG_RE)];
   const [root, ...rows] = tags;
@@ -151,8 +152,17 @@ export function completeCriticalReport(xml: string, count: number): boolean {
   return "</skillscan>" === report.slice(end).trim();
 }
 
+// oxlint-disable-next-line no-control-regex -- XML 1.0 permits only these code points.
+const INVALID_XML_CHARACTER = /[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
+
 function completeAttributes(raw: string): Map<string, string> | undefined {
   const pattern = new RegExp(`\\s+${ATTR_RE.source}`, "gu");
   const values = attrs(raw);
-  return "" === raw.replace(pattern, "").trim() && values.size === [...raw.matchAll(pattern)].length ? values : undefined;
+  return "" === raw.replace(pattern, "").trim() &&
+    values.size === [...raw.matchAll(pattern)].length &&
+    !raw.replace(ENTITY_RE, "").includes("&") &&
+    [...raw.matchAll(ENTITY_RE)].every(([entity]) => entity !== unescapeXml(entity)) &&
+    [...values.values()].every((value) => !INVALID_XML_CHARACTER.test(value))
+    ? values
+    : undefined;
 }

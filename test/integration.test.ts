@@ -1329,6 +1329,9 @@ test("lock restore publishes only the exact reviewed scan and does not approve l
   assert.equal(refused.code, 1, refused.stderr);
   const fingerprint = /^reviewed scan fingerprint: ([a-f0-9]{64})$/mu.exec(refused.stderr)?.[1];
   assert.ok(fingerprint, refused.stderr);
+  const approvalReport = path.join(to.home, "reports", "reviewed", `${fingerprint}.xml`);
+  assert.ok(refused.stderr.includes(approvalReport));
+  const reviewedReport = await readFile(approvalReport, "utf8");
   const reviewed = [...restore, "--accept-scan", fingerprint];
 
   const rejectedScans: Record<string, string>[] = [
@@ -1342,6 +1345,7 @@ test("lock restore publishes only the exact reviewed scan and does not approve l
     assert.equal(result.code, 1, result.stderr);
     assert.deepEqual(await names(path.join(to.home, "sources")), []);
   }
+  assert.equal(await readFile(approvalReport, "utf8"), reviewedReport);
   for (const spec of [{}, { stdout: '<skillscan files="1" findings="0" verdict="clean"></skillscan>' }]) {
     const result = await runCli(reviewed, { home: to.home, fakeBin: await scriptedRipwire(spec) });
     assert.equal(result.code, 1, result.stderr);
@@ -1356,6 +1360,14 @@ test("lock restore publishes only the exact reviewed scan and does not approve l
   const empty = await mg(to, reviewed);
   assert.equal(empty.code, 1, empty.stderr);
   assert.match(empty.stderr, /requires exactly one locked source/u);
+  const second = await makeRepo();
+  assert.equal((await mg(from, ["install", second.url])).code, 0);
+  const multiple = await mg(from, ["lock", "export"]);
+  assert.equal(multiple.code, 0, multiple.stderr);
+  await writeFile(file, multiple.stdout);
+  const multiSource = await mg(to, restore);
+  assert.equal(multiSource.code, 1, multiSource.stderr);
+  assert.doesNotMatch(multiSource.stderr, /^reviewed scan fingerprint:/mu);
 
   await git(repo.dir, "commit", "--allow-empty", "-qm", "new commit with the same findings");
   const later = JSON.parse(exported.stdout) as { sources: { commit: string }[] };
@@ -1365,17 +1377,47 @@ test("lock restore publishes only the exact reviewed scan and does not approve l
   assert.deepEqual(await names(path.join(to.home, "sources")), []);
   await writeFile(file, exported.stdout);
 
+  const marker = path.join(to.home, "restore-pending", `${id}.json`);
+  const preload = path.join(await tmp(), "interrupt-publication.mjs");
+  await writeFile(
+    preload,
+    `import { DatabaseSync } from "node:sqlite";\nimport { existsSync } from "node:fs";\nimport path from "node:path";\nconst marker = path.join(process.env.MARGRAVE_HOME, "restore-pending", ${JSON.stringify(`${id}.json`)});\nconst original = DatabaseSync.prototype.exec;\nDatabaseSync.prototype.exec = function(sql) { if (sql === "COMMIT" && existsSync(marker)) process.kill(process.pid, "SIGKILL"); return original.call(this, sql); };\n`,
+  );
+  const interrupted = await runCli(reviewed, { home: to.home, fakeBin: to.fakeBin, nodeArgs: ["--import", preload] });
+  assert.equal(interrupted.code, 1, interrupted.stderr);
+  assert.doesNotMatch(await readFile(marker, "utf8"), /"reviewedScan"/u);
+  const mismatched = await mg(to, [...restore, "--accept-scan", "0".repeat(64)]);
+  assert.equal(mismatched.code, 1, mismatched.stderr);
+  assert.match(mismatched.stderr, /fingerprint does not match/u);
   const restored = await mg(to, reviewed);
   assert.equal(restored.code, 0, restored.stderr);
   assert.equal(restored.stdout, `restored ${id}\n`);
   assert.equal(catalogRecords(to.home)[0]?.reviewedScan, fingerprint);
   assert.deepEqual(catalogRecords(to.home)[0]?.scan?.keys, []);
   assert.equal(catalogRecords(to.home)[0]?.scan?.overridden, true);
+  assert.equal(await readFile(approvalReport, "utf8"), reviewedReport);
   assert.ok(await readFile(path.join(to.home, "reports", `${id}.xml`), "utf8"));
   const again = await mg(to, reviewed);
   assert.equal(again.code, 1, again.stderr);
   assert.match(again.stderr, /only for a new source/u);
   assert.equal((await mg(to, restore)).stdout, `already restored ${id}\n`);
+
+  const withoutFlag = await setup();
+  const stopped = await runCli(reviewed, { home: withoutFlag.home, fakeBin: withoutFlag.fakeBin, nodeArgs: ["--import", preload] });
+  assert.equal(stopped.code, 1, stopped.stderr);
+  const receiptDir = path.join(withoutFlag.home, "reports", "restore-approvals");
+  const [receiptName] = await names(receiptDir);
+  assert.ok(receiptName);
+  const receipt = path.join(receiptDir, receiptName);
+  assert.equal(await readFile(receipt, "utf8"), `${fingerprint}\n`);
+  await writeFile(receipt, "invalid\n");
+  const malformedReceipt = await mg(withoutFlag, restore);
+  assert.equal(malformedReceipt.code, 1, malformedReceipt.stderr);
+  assert.match(malformedReceipt.stderr, /pending restore approval is malformed/u);
+  await writeFile(receipt, `${fingerprint}\n`);
+  const resumedWithoutFlag = await mg(withoutFlag, restore);
+  assert.equal(resumedWithoutFlag.code, 0, resumedWithoutFlag.stderr);
+  assert.equal(catalogRecords(withoutFlag.home)[0]?.reviewedScan, fingerprint);
   const updated = await mg(to, ["update", id]);
   assert.equal(updated.code, 1, updated.stderr);
   assert.match(updated.stderr, /CRITICAL/u);
@@ -1385,7 +1427,13 @@ test("lock restore publishes only the exact reviewed scan and does not approve l
   await git(repo.dir, "commit", "-qm", "remove findings");
   const cleanUpdate = await mg(to, ["update", id]);
   assert.equal(cleanUpdate.code, 0, cleanUpdate.stderr);
-  assert.equal(catalogRecords(to.home)[0]?.reviewedScan, undefined);
+  const cleanRecord = catalogRecords(to.home)[0]!;
+  assert.equal(cleanRecord.reviewedScan, undefined);
+  // The previous CLI can retain the marker while replacing the scan.
+  writeCatalogRecords(to.home, [{ ...cleanRecord, reviewedScan: fingerprint }]);
+  const reupgraded = await mg(to, ["list", "--skills", "--json"]);
+  assert.equal(reupgraded.code, 0, reupgraded.stderr);
+  assert.ok(reupgraded.stdout.includes(id));
 });
 
 test("lock validation and staging failures do not publish", async () => {

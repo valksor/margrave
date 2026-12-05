@@ -114,6 +114,10 @@ test("reviewed exceptions require a complete critical report", () => {
     xml('findings="1" verdict="critical"', row.replace('rule="R"', 'rule=""')),
     xml('findings="1" verdict="critical"', row.replace(' sev="critical"', "")),
     xml('findings="1" verdict="critical"', row.replace(' sev="critical"', 'sev="critical"')),
+    xml('findings="1" verdict="critical"', row.replace("/r/a.md", "/r/a\u0001.md")),
+    xml('findings="1" verdict="critical"', row.replace("/r/a.md", "/r/a&#1;.md")),
+    xml('findings="1" verdict="critical"', row.replace("/r/a.md", "/r/a&#1114112;.md")),
+    xml('findings="1" verdict="critical"', row.replace("/r/a.md", "/r/a&unknown;.md")),
     valid.replace("</skillscan>", ""),
   ])
     assert.equal(completeCriticalReport(bad, 1), false, bad);

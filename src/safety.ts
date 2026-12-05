@@ -336,14 +336,18 @@ export async function scanWithRipwire(dir: string, opts: ScanOptions): Promise<S
   return applyFindings(res, outcome, opts, reportFile, approved);
 }
 
-function applyFindings(
+async function applyFindings(
   res: Extract<ScanResult, { status: "findings" }>,
   outcome: ScanOutcome,
   opts: ScanOptions,
   reportFile: string,
   approved: string | undefined,
-): ScanOutcome {
+): Promise<ScanOutcome> {
   const fingerprint = reviewFingerprint(opts, outcome.tree, res);
+  if (fingerprint !== undefined) {
+    reportFile = path.join(reportsRoot(), "reviewed", `${fingerprint}.xml`);
+    await atomicWrite(reportFile, res.xml, "keep");
+  }
   if (approved !== undefined || fingerprint !== undefined) {
     const approvalSummary = summarize(res.findings, opts, reportFile, null);
     if (approved === undefined)
