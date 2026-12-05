@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { PINNED_RIPWIRE, VENDORED_RIPWIRE, esc } from "../src/safety-runner.ts";
-import { parseScanXml, runRipwire } from "../src/safety-runner.ts";
+import { completeCriticalReport, parseScanXml, runRipwire } from "../src/safety-runner.ts";
 
 import { MargraveError } from "../src/store.ts";
 import {
@@ -94,6 +94,30 @@ test("parser fails closed: no root, count mismatch, CRITICAL without a critical 
 
 test("esc shows control characters and DEL as \\xNN and leaves other text alone", () => {
   assert.equal(esc("a\u001b[31mb\u007f\u0085\nc é"), "a\\x1b[31mb\\x7f\\x85\\x0ac é");
+});
+
+test("reviewed exceptions require a complete critical report", () => {
+  const row = '<f p="/r/a.md:1" rule="R" sev="critical"/>';
+  const valid = xml('findings="1" verdict="critical"', row);
+  assert.equal(completeCriticalReport(`<!--scanner schema-->\n${valid}`, 1), true);
+  for (const bad of [
+    "",
+    `prefix${valid}`,
+    '<skillscan findings="1" verdict="critical"/>',
+    xml('findings="1" verdict="warn"', row),
+    xml('findings="1" verdict="critical"', "<other/>"),
+    xml('findings="1" verdict="critical"', row.replace("/>", ">")),
+    xml('findings="1" verdict="critical"', `unexpected${row}`),
+    xml('findings="1" verdict="critical"', row.replace('sev="critical"', 'sev="unknown"')),
+    xml('findings="1" verdict="critical" unexpected', row),
+    xml('findings="1" verdict="critical" verdict="critical"', row),
+    xml('findings="1" verdict="critical"', row.replace('rule="R"', 'rule=""')),
+    xml('findings="1" verdict="critical"', row.replace(' sev="critical"', "")),
+    xml('findings="1" verdict="critical"', row.replace(' sev="critical"', 'sev="critical"')),
+    valid.replace("</skillscan>", ""),
+  ])
+    assert.equal(completeCriticalReport(bad, 1), false, bad);
+  assert.equal(completeCriticalReport(valid, 2), false);
 });
 
 test("the pinned ripwire version equals the VERSION in scripts/ensure-ripwire.mjs", async () => {

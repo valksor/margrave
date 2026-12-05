@@ -77,6 +77,7 @@ export async function copyLegacyStoreFixture(destination: string): Promise<void>
  * on stdout, a tally line on stderr, and exits 2, 1, or 0 to match. Env knobs:
  *   FAKE_RIPWIRE_EXIT=<n>        force the exit code (3 and above print no XML)
  *   FAKE_RIPWIRE_DROP_ROW=1      drop the last row, so findings= no longer matches
+ *   FAKE_RIPWIRE_TRUNCATE=1      omit the closing report tag
  *   FAKE_RIPWIRE_SEV=<sev>       override every row's severity
  *   FAKE_RIPWIRE_SEV_ON=<text>   with SEV: only when the scanned dir path contains <text>
  *   FAKE_RIPWIRE_FAIL_ON=<text>  exit 3 when the scanned dir path contains <text>
@@ -119,7 +120,8 @@ if [ -n "$forced" ]; then
   case "$code" in 2) verdict=critical ;; 1) verdict=warn ;; *) verdict=clean ;; esac
 fi
 echo "ripwire scan: $n finding(s) total" >&2
-printf '<skillscan files="1" findings="%s" skipped="0" verdict="%s">%s</skillscan>\n' "$n" "$verdict" "$body"
+printf '<skillscan files="1" findings="%s" skipped="0" verdict="%s">%s' "$n" "$verdict" "$body"
+if [ "$FAKE_RIPWIRE_TRUNCATE" != 1 ]; then printf '</skillscan>\n'; fi
 exit "$code"
 `;
 

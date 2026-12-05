@@ -285,7 +285,9 @@ async function updateGit(rec: SourceRecord, ctx: Ctx, ref: string | null, select
         id,
         entries,
         diff,
-      )(fresh, db).map((s) => (s.id === id ? { ...s, commit: sha, snapshot, ref: selected, scan: acceptedScan, selection } : s));
+      )(fresh, db).map((s) =>
+        s.id === id ? { ...s, commit: sha, snapshot, ref: selected, scan: acceptedScan, reviewedScan: undefined, selection } : s,
+      );
     });
     return { id, kind: "git" as const, oldCommit: rec.commit, newCommit: sha, ...(diff.value as ReturnType<typeof diffEntries>) };
   });

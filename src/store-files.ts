@@ -31,6 +31,8 @@ export interface SourceRecord {
   /** Managed Git snapshot key. */
   snapshot?: string;
   scan?: ScanOutcome;
+  /** Approval of the scan for this exact locked commit. */
+  reviewedScan?: string;
   selection?: string[];
 }
 
@@ -151,7 +153,10 @@ export function validSelection(value: unknown): value is string[] {
 }
 
 export function validSource(v: unknown): v is SourceRecord {
-  return isRecord(v) && validSourceFields(v) && (v["scan"] === undefined || ("git" === v["kind"] && validScan(v["scan"])));
+  if (!isRecord(v) || !validSourceFields(v)) return false;
+  const scan = v["scan"];
+  if (scan !== undefined && ("git" !== v["kind"] || !validScan(scan))) return false;
+  return v["reviewedScan"] === undefined || (isSha256(v["reviewedScan"]) && true === scan?.overridden && "critical" === scan.verdict);
 }
 
 export function validScan(value: unknown): value is ScanOutcome {

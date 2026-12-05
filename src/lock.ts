@@ -17,6 +17,7 @@ import type { LockFile, LockedSource } from "./lock-format.ts";
 export { readLock, exportLock } from "./lock-format.ts";
 
 type PendingRestore = { source: LockedSource; record: SourceRecord; original?: string };
+type ScanReview = { fingerprint: string | undefined };
 const recoveryIdentity = (rec: SourceRecord, rows: unknown): string =>
   createHash("sha256")
     .update(JSON.stringify([rec, rows]))
@@ -59,6 +60,8 @@ function validatePending(raw: unknown, source: LockedSource): PendingRestore {
       "commit,id,installedAt,kind,ref,snapshot,spec,subpath,url",
       "commit,id,installedAt,kind,ref,scan,snapshot,spec,subpath,url",
       "commit,id,installedAt,kind,ref,scan,selection,snapshot,spec,subpath,url",
+      "commit,id,installedAt,kind,ref,reviewedScan,scan,snapshot,spec,subpath,url",
+      "commit,id,installedAt,kind,ref,reviewedScan,scan,selection,snapshot,spec,subpath,url",
       "commit,id,installedAt,kind,ref,selection,snapshot,spec,subpath,url",
     ].includes(Object.keys(record).sort().join(",")) ||
     !matchesLock(record, locked)
@@ -73,6 +76,7 @@ async function scanLockedDirectory(
   source: LockedSource,
   ctx: Ctx,
   prior?: ScanOutcome,
+  review?: ScanReview,
 ): Promise<{ entries: NewEntry[]; scan: Awaited<ReturnType<typeof scanWithRipwire>> }> {
   const root = await resolveScanRoot(dir, source.subpath);
   const acceptedScan = prior !== undefined && "failed" !== prior.verdict && null !== prior.tree ? prior : null;
@@ -86,7 +90,15 @@ async function scanLockedDirectory(
   const scan = await scanSource(root, false, await realpath(dir)).catch(failed);
   logWarnings(ctx, scan.warnings);
   if (0 === scan.skills.length) throw new MargraveError(`staged skills differ from the lock: ${source.id}`);
-  const accepted = acceptedScan ?? (await scanWithRipwire(root, { ...ctx, sourceId: source.id, skills: scan.skills, tree }));
+  const accepted =
+    acceptedScan ??
+    (await scanWithRipwire(root, {
+      ...ctx,
+      sourceId: source.id,
+      skills: scan.skills,
+      tree,
+      ...(review === undefined ? {} : { review: { commit: source.commit, ...review } }),
+    }));
   const entries = toEntries(source.id, selectSkills(source.id, scan, source.selection ?? undefined), (d) => d);
   if ((await scanInventory(root)) !== accepted.tree) throw new MargraveError(`installed source differs from the lock: ${source.id}`);
   if (!sameInventory(entries, source)) throw new MargraveError(`staged skills differ from the lock: ${source.id}`);
@@ -108,6 +120,7 @@ async function stageLockedCommit(
   stage: string,
   ctx: Ctx,
   prior?: ScanOutcome,
+  review?: ScanReview,
 ): Promise<{ dir: string; entries: NewEntry[]; scan: Awaited<ReturnType<typeof scanWithRipwire>> }> {
   const clone = path.join(stage, source.id);
   try {
@@ -120,7 +133,7 @@ async function stageLockedCommit(
     throw new MargraveError(`locked commit is unavailable for ${source.id}; restore a known-good backup`);
   }
   await rm(path.join(clone, ".git"), { recursive: true, force: true });
-  return { dir: clone, ...(await scanLockedDirectory(clone, source, ctx, prior)) };
+  return { dir: clone, ...(await scanLockedDirectory(clone, source, ctx, prior, review)) };
 }
 
 function verifyStagedRows(source: LockedSource, staged: { dir: string; entries: NewEntry[] }, indexed: string): void {
@@ -212,12 +225,15 @@ async function preflightSource(
   db: DatabaseSync | null,
   stage: string,
   ctx: Ctx,
+  fingerprint: string | undefined,
 ): Promise<RestorePlan> {
+  if (fingerprint !== undefined && (marker === undefined ? rec !== undefined : marker.record.reviewedScan !== fingerprint))
+    throw new MargraveError(`--accept-scan is only for a new source or its matching pending restore: ${source.id}`);
   if (marker !== undefined) {
     const pending = await preflightPending(source, marker, rec, db, stage, ctx);
     if (pending !== undefined) return pending;
   } else if (rec !== undefined) return preflightInstalled(source, rec, db!, stage, ctx);
-  const staged = await stageLockedCommit(source, stage, ctx, marker?.record.scan);
+  const staged = await stageLockedCommit(source, stage, ctx, marker?.record.scan, marker === undefined ? { fingerprint } : undefined);
   const record: SourceRecord = marker?.record ?? {
     id: source.id,
     kind: "git",
@@ -229,6 +245,7 @@ async function preflightSource(
     snapshot: `${source.commit}-${randomBytes(8).toString("hex")}`,
     installedAt: new Date().toISOString(),
     scan: staged.scan,
+    ...(fingerprint === undefined ? {} : { reviewedScan: fingerprint }),
     ...(null == source.selection ? {} : { selection: source.selection }),
   };
   return { ...staged, record, marker, verified: false };
@@ -299,7 +316,8 @@ async function clearMarker(source: LockedSource, expected: PendingRestore): Prom
   );
 }
 
-export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: string) => void): Promise<void> {
+export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: string) => void, fingerprint?: string): Promise<void> {
+  if (fingerprint !== undefined && 1 !== lock.sources.length) throw new MargraveError("--accept-scan requires exactly one locked source");
   const pending = new Map<string, PendingRestore | undefined>();
   for (const source of lock.sources) pending.set(source.id, await readPending(source));
   if (0 === lock.sources.length) return;
@@ -321,6 +339,7 @@ export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: strin
             db,
             stage.dir,
             ctx,
+            fingerprint,
           ),
         );
       }

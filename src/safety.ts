@@ -12,14 +12,14 @@ import path from "node:path";
 import { READ_NO_FOLLOW, cannotBeRead, isInside } from "./scan.ts";
 import { sha256 } from "./store-files.ts";
 import { MargraveError, atomicWrite, reportsRoot } from "./store.ts";
-import { ENSURE_RIPWIRE, esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
+import { completeCriticalReport, ENSURE_RIPWIRE, esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
 import type { Row } from "./safety-runner.ts";
 export { esc } from "./safety-runner.ts";
 
 export interface ScanOutcome {
   /** ripwire exit code, or null when ripwire could not run. */
   code: number | null;
-  /** True when --allow-unsafe overrode a refusal. */
+  /** True when an explicit CLI option overrode a refusal. */
   overridden: boolean;
   version: string | null;
   verdict: "clean" | "warn" | "critical" | "failed";
@@ -42,6 +42,8 @@ interface ScanOptions {
   baseline?: ScanOutcome | null;
   /** Tree hash of `dir`, taken by the caller before it scanned the skills. The scan is refused when the hash differs after ripwire. Left out for a directory that is not staged. */
   tree?: string;
+  /** Only a fresh Git lock restore can offer or accept a reviewed scan. */
+  review?: { commit: string; fingerprint: string | undefined };
   /** The vendored ripwire. Tests only: the default is the vendored binary in the package root. */
   vendored?: string;
 }
@@ -280,6 +282,20 @@ function clipDetail(detail: string): string {
   return `\n${shown.join("\n")}`;
 }
 
+function reviewFingerprint(opts: ScanOptions, tree: string | null, res: Extract<ScanResult, { status: "findings" }>): string | undefined {
+  if (
+    opts.review === undefined ||
+    null === tree ||
+    null === res.version ||
+    2 !== res.code ||
+    !completeCriticalReport(res.xml, res.findings.length) ||
+    res.findings.some((f) => null === f.key || f.rule.startsWith("SCAN-INCOMPLETE:"))
+  )
+    return undefined;
+  const findings = res.findings.map((f) => JSON.stringify([f.line, f.key])).sort();
+  return sha256(JSON.stringify([opts.sourceId, opts.review.commit, tree, res.version, findings]));
+}
+
 /**
  * Scan `dir` with ripwire. A clean scan continues silently and a WARN scan continues after a summary.
  * With a baseline (`update`), only new critical or unreadable findings refuse. Without one, exit 2,
@@ -303,14 +319,42 @@ export async function scanWithRipwire(dir: string, opts: ScanOptions): Promise<S
     files: [...base.files],
     tree: before,
   };
-  if ("clean" === res.status) return outcome;
+  const approved = opts.review?.fingerprint;
+  if ("clean" === res.status) {
+    if (approved !== undefined) throw new MargraveError("reviewed scan fingerprint does not match the scan");
+    return outcome;
+  }
 
   const reportFile = path.join(reportsRoot(), `${opts.sourceId}.xml`);
   if ("failed" === res.status) {
     if (null !== res.xml) await atomicWrite(reportFile, res.xml);
+    if (approved !== undefined) throw new MargraveError(res.reason + clipDetail(res.detail));
     return refuseOrOverride(res.reason + clipDetail(res.detail), outcome, opts);
   }
   await atomicWrite(reportFile, res.xml);
+
+  return applyFindings(res, outcome, opts, reportFile, approved);
+}
+
+function applyFindings(
+  res: Extract<ScanResult, { status: "findings" }>,
+  outcome: ScanOutcome,
+  opts: ScanOptions,
+  reportFile: string,
+  approved: string | undefined,
+): ScanOutcome {
+  const fingerprint = reviewFingerprint(opts, outcome.tree, res);
+  if (approved !== undefined || fingerprint !== undefined) {
+    const approvalSummary = summarize(res.findings, opts, reportFile, null);
+    if (approved === undefined)
+      throw new MargraveError(
+        `refused: ripwire found CRITICAL findings (exit 2)\n${approvalSummary}\nreviewed scan fingerprint: ${fingerprint}\nReview the report before using --accept-scan.`,
+      );
+    if (approved !== fingerprint) throw new MargraveError(`reviewed scan fingerprint does not match the scan\n${approvalSummary}`);
+    opts.log(`${approvalSummary}\naccepted reviewed scan: ${approved}`);
+    // Keep the full report, but do not grant an update baseline from this approval.
+    return { ...outcome, overridden: true, keys: [], files: [] };
+  }
 
   // Compare with the recorded accepted scan, never with mutable installed files.
   let cmp: Compared | null = null;

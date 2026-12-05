@@ -183,6 +183,8 @@ Each suggestion links to its catalog page and shows a manual command. Use `margr
 
 `margrave lock restore margrave-lock.json` verifies and restores the locked Git sources. Use a clean store for an exact catalog. Restore keeps unrelated installed sources and rejects conflicting copies.
 
+For a lock with one new Git source, a complete scan that reports a reviewable critical finding also prints a fingerprint. Review the full report before passing that fingerprint to `margrave lock restore margrave-lock.json --accept-scan HASH`. Margrave fetches the locked commit and repeats the scan before it publishes the source. It accepts only the same complete findings on the same staged tree. The approval applies to that restore. Later updates scan without using the approval as a baseline.
+
 Git reindex verifies the installed files against the accepted manifest. If the files differ, the command reports drift and keeps the accepted revision. Restore the source from a verified lock or restore a known-good backup. Local reindex refreshes the authoring index. An unscanned local revision has unknown scan provenance.
 
 If a restore stops during publication, run the same command again. Margrave verifies completed content and resumes the restore.

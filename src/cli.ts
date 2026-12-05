@@ -32,6 +32,7 @@ import {
 } from "./sources.ts";
 import type { Ctx } from "./sources.ts";
 import { MargraveError, RequestError, UsageError } from "./store.ts";
+import { isSha256 } from "./store-files.ts";
 import { wrap } from "./wrap.ts";
 import { FIND_CATEGORY_ERROR, FIND_GUIDANCE, formatClarification, formatSuggestions, parseFindCategory, searchSkills } from "./search.ts";
 
@@ -41,7 +42,7 @@ const USAGE = `usage: margrave <command>
   update [source] [--ref R] [--allow-unsafe] [--skill NAME ...]  refresh one source, or all
   check [source] [--json]                     check for updates and installed-file drift
   lock export [--source <id> ...]             export installed Git sources
-  lock restore <file>                         restore locked Git sources
+  lock restore <file> [--accept-scan HASH]    restore locked Git sources
   remove <source>                             remove a source (never deletes a local directory)
   list [--skills] [--json]                    list sources, and with --skills every skill
   find "<task>" --category CATEGORY [--limit N] [--json] [--explain] [--browse] [--catalog-query QUERY]
@@ -161,10 +162,13 @@ async function lockCommand(rest: string[]): Promise<void> {
     return;
   }
   if ("restore" === action) {
-    const [file] = positionals(parse(args, {}), 1, 1, "lock restore <file>");
+    const p = parse(args, { "accept-scan": { type: "string" } });
+    const [file] = positionals(p, 1, 1, "lock restore <file> [--accept-scan HASH]");
+    const fingerprint = p.values["accept-scan"];
+    if (fingerprint !== undefined && !isSha256(fingerprint)) throw new UsageError("--accept-scan requires a SHA-256 fingerprint");
     const locked = await readLock(file as string);
     await migrateStore();
-    await restoreLock(locked, ctx(), out);
+    await restoreLock(locked, ctx(), out, fingerprint);
     return;
   }
   throw new UsageError("expected lock export or lock restore");

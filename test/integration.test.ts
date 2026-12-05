@@ -14,6 +14,7 @@ import {
   link,
   makeRepo,
   runCli,
+  scriptedRipwire,
   skillMd,
   stdioTestEnv,
   tmp,
@@ -1308,6 +1309,84 @@ for (const aliasState of ["missing", "incorrect"] as const) {
     }
   });
 }
+
+test("lock restore publishes only the exact reviewed scan and does not approve later commits", async () => {
+  const from = await setup();
+  const to = await setup();
+  const repo = await makeRepo();
+  await writeFile(path.join(repo.dir, "review.txt"), "FAKE-CRIT EXFILTRATE:review\nFAKE-WARN EXFILTRATE:example\n");
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "add reviewed findings");
+  const installed = await mg(from, ["install", repo.url, "--allow-unsafe"]);
+  assert.equal(installed.code, 0, installed.stderr);
+  const id = sourceId(installed);
+  const exported = await mg(from, ["lock", "export"]);
+  assert.equal(exported.code, 0, exported.stderr);
+  const file = path.join(await tmp(), "lock.json");
+  await writeFile(file, exported.stdout);
+  const restore = ["lock", "restore", file];
+  const refused = await mg(to, restore);
+  assert.equal(refused.code, 1, refused.stderr);
+  const fingerprint = /^reviewed scan fingerprint: ([a-f0-9]{64})$/mu.exec(refused.stderr)?.[1];
+  assert.ok(fingerprint, refused.stderr);
+  const reviewed = [...restore, "--accept-scan", fingerprint];
+
+  const rejectedScans: Record<string, string>[] = [
+    { FAKE_RIPWIRE_SEV: "critical" },
+    { FAKE_RIPWIRE_EXIT: "3" },
+    { FAKE_RIPWIRE_DROP_ROW: "1" },
+    { FAKE_RIPWIRE_TRUNCATE: "1" },
+  ];
+  for (const extra of rejectedScans) {
+    const result = await mg(to, reviewed, extra);
+    assert.equal(result.code, 1, result.stderr);
+    assert.deepEqual(await names(path.join(to.home, "sources")), []);
+  }
+  for (const spec of [{}, { stdout: '<skillscan files="1" findings="0" verdict="clean"></skillscan>' }]) {
+    const result = await runCli(reviewed, { home: to.home, fakeBin: await scriptedRipwire(spec) });
+    assert.equal(result.code, 1, result.stderr);
+    assert.deepEqual(await names(path.join(to.home, "sources")), []);
+  }
+  const invalid = await mg(to, [...restore, "--accept-scan", "invalid"]);
+  assert.equal(invalid.code, 2, invalid.stderr);
+  const missingScanner = await runCli(reviewed, { home: to.home, extra: { PATH: "/usr/bin:/bin" } });
+  assert.equal(missingScanner.code, 1, missingScanner.stderr);
+  assert.match(missingScanner.stderr, /ripwire was not found/u);
+  await writeFile(file, '{"version":2,"sources":[]}');
+  const empty = await mg(to, reviewed);
+  assert.equal(empty.code, 1, empty.stderr);
+  assert.match(empty.stderr, /requires exactly one locked source/u);
+
+  await git(repo.dir, "commit", "--allow-empty", "-qm", "new commit with the same findings");
+  const later = JSON.parse(exported.stdout) as { sources: { commit: string }[] };
+  later.sources[0]!.commit = await head(repo.dir);
+  await writeFile(file, JSON.stringify(later));
+  assert.equal((await mg(to, reviewed)).code, 1);
+  assert.deepEqual(await names(path.join(to.home, "sources")), []);
+  await writeFile(file, exported.stdout);
+
+  const restored = await mg(to, reviewed);
+  assert.equal(restored.code, 0, restored.stderr);
+  assert.equal(restored.stdout, `restored ${id}\n`);
+  assert.equal(catalogRecords(to.home)[0]?.reviewedScan, fingerprint);
+  assert.deepEqual(catalogRecords(to.home)[0]?.scan?.keys, []);
+  assert.equal(catalogRecords(to.home)[0]?.scan?.overridden, true);
+  assert.ok(await readFile(path.join(to.home, "reports", `${id}.xml`), "utf8"));
+  const again = await mg(to, reviewed);
+  assert.equal(again.code, 1, again.stderr);
+  assert.match(again.stderr, /only for a new source/u);
+  assert.equal((await mg(to, restore)).stdout, `already restored ${id}\n`);
+  const updated = await mg(to, ["update", id]);
+  assert.equal(updated.code, 1, updated.stderr);
+  assert.match(updated.stderr, /CRITICAL/u);
+  assert.notEqual(catalogRecords(to.home)[0]?.commit, later.sources[0]?.commit);
+  await writeFile(path.join(repo.dir, "review.txt"), "clean\n");
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "remove findings");
+  const cleanUpdate = await mg(to, ["update", id]);
+  assert.equal(cleanUpdate.code, 0, cleanUpdate.stderr);
+  assert.equal(catalogRecords(to.home)[0]?.reviewedScan, undefined);
+});
 
 test("lock validation and staging failures do not publish", async () => {
   const from = await setup();

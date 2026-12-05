@@ -977,6 +977,10 @@ test("lock restore direct records original identity before interrupted restage p
   assert.deepEqual(marker.source, lock.sources[0]);
   assert.equal(marker.original, identity);
   assert.equal(marker.record.snapshot, path.basename(published));
+  await assert.rejects(
+    restoreLock(lock, ctx, () => {}, "a".repeat(64)),
+    /only for a new source or its matching pending restore/u,
+  );
   assert.deepEqual(await fsp.readdir(path.join(home, "staging")), []);
 });
 

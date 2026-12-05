@@ -15,7 +15,7 @@ const usage = `usage: margrave <command>
   update [source] [--ref R] [--allow-unsafe] [--skill NAME ...]  refresh one source, or all
   check [source] [--json]                     check for updates and installed-file drift
   lock export [--source <id> ...]             export installed Git sources
-  lock restore <file>                         restore locked Git sources
+  lock restore <file> [--accept-scan HASH]    restore locked Git sources
   remove <source>                             remove a source (never deletes a local directory)
   list [--skills] [--json]                    list sources, and with --skills every skill
   find "<task>" --category CATEGORY [--limit N] [--json] [--explain] [--browse] [--catalog-query QUERY]
@@ -86,7 +86,7 @@ const invalidPositionals: [string[], string][] = [
   [["check", "one", "two"], "check [source] [--json]"],
   [["list", "extra"], "list [--skills] [--json]"],
   [["lock", "export", "extra"], "lock export [--source <id> ...]"],
-  [["lock", "restore"], "lock restore <file>"],
+  [["lock", "restore"], "lock restore <file> [--accept-scan HASH]"],
   [["lock", "invalid"], "lock export or lock restore"],
   [["find"], 'find "<task>" --category CATEGORY'],
   [["load"], "load <id>"],

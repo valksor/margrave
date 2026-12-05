@@ -132,3 +132,27 @@ export function parseScanXml(xml: string, code: number): Parsed {
   if (1 === code && 0 === rows.length) return { ok: false, reason: "ripwire exited 1 (WARN) but no finding row was parsed" };
   return { ok: true, rows };
 }
+
+/** A reviewed exception needs the whole report, including its closing tag. */
+export function completeCriticalReport(xml: string, count: number): boolean {
+  const report = xml.trim().replace(/^(?:<!--[\s\S]*?-->\s*)+/u, "");
+  const tags = [...report.matchAll(TAG_RE)];
+  const [root, ...rows] = tags;
+  if (0 !== root?.index || "skillscan" !== root[1] || root[0].endsWith("/>")) return false;
+  const header = completeAttributes(root[2]!);
+  if ("critical" !== header?.get("verdict") || rows.length !== count) return false;
+  let end = root[0].length;
+  for (const row of rows) {
+    if ("f" !== row[1] || !row[0].endsWith("/>") || "" !== report.slice(end, row.index).trim()) return false;
+    const finding = completeAttributes(row[2]!);
+    if (!finding?.get("rule") || !["warn", "critical"].includes(finding.get("sev") ?? "")) return false;
+    end = row.index + row[0].length;
+  }
+  return "</skillscan>" === report.slice(end).trim();
+}
+
+function completeAttributes(raw: string): Map<string, string> | undefined {
+  const pattern = new RegExp(`\\s+${ATTR_RE.source}`, "gu");
+  const values = attrs(raw);
+  return "" === raw.replace(pattern, "").trim() && values.size === [...raw.matchAll(pattern)].length ? values : undefined;
+}
