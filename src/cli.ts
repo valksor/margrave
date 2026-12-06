@@ -35,7 +35,7 @@ import type { Ctx } from "./sources.ts";
 import { MargraveError, RequestError, UsageError } from "./store.ts";
 import { isSha256 } from "./store-files.ts";
 import { wrap } from "./wrap.ts";
-import { FIND_CATEGORY_ERROR, FIND_GUIDANCE, formatClarification, formatSuggestions, parseFindCategory, searchSkills } from "./search.ts";
+import { FIND_CATEGORY_ERROR, findGuidance, formatClarification, formatSuggestions, parseFindCategory, searchSkills } from "./search.ts";
 
 const USAGE = `usage: margrave <command>
 
@@ -212,7 +212,7 @@ async function findCommand(rest: string[]): Promise<void> {
   const categoryQuery = parseFindCategory(p.values["category"] as string | undefined);
   if (categoryQuery === undefined) throw new UsageError(`Invalid --category. ${FIND_CATEGORY_ERROR}`);
   await migrateStore();
-  const { hits, noSources, suggestions, clarification } = await searchSkills(
+  const result = await searchSkills(
     task,
     p.values["limit"],
     true === p.values["explain"],
@@ -222,21 +222,19 @@ async function findCommand(rest: string[]): Promise<void> {
     true === p.values["browse"],
     categoryQuery,
   );
+  const { hits, matchCount, noSources, suggestions, clarification } = result;
+  const guidance = findGuidance("cli", result);
   if (true === p.values["json"])
     json({
       task,
       results: hits,
-      guidance: FIND_GUIDANCE,
+      guidance,
       ...(clarification ? { clarification } : {}),
       ...(noSources ? { message: NO_SOURCES_MESSAGE } : {}),
       ...(0 < suggestions.length ? { suggestions } : {}),
     });
-  else
-    out(
-      (clarification ? formatClarification(clarification, "cli") : noSources ? NO_SOURCES_MESSAGE : formatFind(hits)) +
-        formatSuggestions(suggestions) +
-        `\n\n${FIND_GUIDANCE}`,
-    );
+  else if (clarification) out(`${guidance}\n\n${formatClarification(clarification)}`);
+  else out((noSources ? NO_SOURCES_MESSAGE : formatFind(hits, matchCount)) + formatSuggestions(suggestions) + `\n\n${guidance}`);
 }
 
 async function loadCommand(rest: string[]): Promise<void> {

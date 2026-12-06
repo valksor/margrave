@@ -350,7 +350,7 @@ test("a query with no tokens skips the text search; only an exact name or id mat
     assert.deepEqual(hit?.matchedTerms, { name: [], description: [], headings: [], body: [] });
     const exactId = findSkillsWithCount(db, "S/OF", undefined, true).hits;
     assert.equal(exactId[0]?.id, "s/of");
-    const text = formatFind(exactId);
+    const text = formatFind(exactId, 1);
     assert.match(text, /exact name or id/u);
     assert.doesNotMatch(text, /matches in/u);
     assert.match(text, /load: margrave load s\/of/u);

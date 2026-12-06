@@ -570,16 +570,9 @@ test("CLI, stdio and hosted support catalog opt-in", async (t) => {
   }
 });
 
-test("clarification text names the frontend browse option", () => {
+test("clarification text includes the question and match count", () => {
   const clarification = { kind: "refine" as const, question: "Which task?", matchCount: 3 };
-  assert.equal(
-    formatClarification(clarification, "cli"),
-    "Which task?\n3 installed skills match.\nUse --browse to see ranked results for this task.",
-  );
-  assert.equal(
-    formatClarification(clarification, "mcp"),
-    "Which task?\n3 installed skills match.\nSet browse to true to see ranked results for this task.",
-  );
+  assert.equal(formatClarification(clarification), "Which task?\n3 installed skills match.");
 });
 
 test("find categories normalize and return an exact filter", () => {

@@ -8,14 +8,17 @@ import type { ScanOutcome } from "./safety.ts";
 const MAX_CATEGORY_LENGTH = 1024;
 export const FIND_CATEGORY_ERROR = `Use general or enter 1 to ${MAX_QUERY_TERMS} distinct searchable words. Limit the category to ${MAX_CATEGORY_LENGTH} characters.`;
 export const FIND_GUIDANCE =
-  "If a focused search returns no useful results, repeat the same task with general. If no returned skill or suggestion fits the task, check the project for more details. Ask the user a specific question if you need more information. Repeat the search with the new details.";
+  "If the descriptions from a focused search miss the action or constraints, repeat the same task with general. Compare the descriptions if several skills qualify. Load only a recommended skill whose description fits the task. If you need more details to choose, check the project. Ask the user a specific question if you still need details.";
 
 export type Clarification = { kind: "refine"; question: string; matchCount: number };
 
-const BROWSE_HINT = { cli: "Use --browse", mcp: "Set browse to true" };
+const FIND_OPTIONS = {
+  cli: { browse: "--browse", limit: "--limit" },
+  mcp: { browse: "browse: true", limit: "limit" },
+};
 
-export function formatClarification(clarification: Clarification, frontend: "cli" | "mcp"): string {
-  return `${clarification.question}\n${clarification.matchCount} installed skills match.\n${BROWSE_HINT[frontend]} to see ranked results for this task.`;
+export function formatClarification(clarification: Clarification): string {
+  return `${clarification.question}\n${clarification.matchCount} installed skills match.`;
 }
 
 interface Recommendation extends FindHit {
@@ -24,6 +27,21 @@ interface Recommendation extends FindHit {
   license: string | null;
   scanVerdict: ScanOutcome["verdict"] | "unknown";
   scanOverridden: boolean | null;
+}
+
+interface InstalledResult {
+  hits: Recommendation[];
+  matchCount: number;
+  clarification?: Clarification;
+}
+
+export function findGuidance(frontend: keyof typeof FIND_OPTIONS, { hits, matchCount, clarification }: InstalledResult): string {
+  const { browse, limit } = FIND_OPTIONS[frontend];
+  if (clarification)
+    return `If the task already specifies the action and target, repeat the same task and category with ${browse}.\n${FIND_GUIDANCE}`;
+  if (matchCount > hits.length)
+    return `Increase ${limit} up to ${MAX_LIMIT} or refine the task to see other recommendations.\n${FIND_GUIDANCE}`;
+  return FIND_GUIDANCE;
 }
 
 interface Suggestion {
@@ -136,17 +154,15 @@ export function parseFindCategory(category: string | undefined): string | null |
   return `{name headings} : (${terms.map((term) => `"${term}"`).join(" AND ")})`;
 }
 
-function searchInstalled(
-  ctx: Context,
-  { task, categoryQuery, limit, explain, allowedSources, browse }: InstalledSearch,
-): { hits: Recommendation[]; clarification?: Clarification } {
+function searchInstalled(ctx: Context, { task, categoryQuery, limit, explain, allowedSources, browse }: InstalledSearch): InstalledResult {
   const { hits, matchCount, exact } = findSkillsWithCount(ctx.db, task, limit, explain, allowedSources, categoryQuery);
   if (!exact && !browse && matchCount >= MAX_LIMIT)
     return {
       hits: [],
+      matchCount,
       clarification: { kind: "refine", question: "What specific task should the skills cover?", matchCount },
     };
-  return { hits: enrichRecommendations(ctx, hits) };
+  return { hits: enrichRecommendations(ctx, hits), matchCount };
 }
 
 export async function searchSkills(
@@ -158,9 +174,9 @@ export async function searchSkills(
   catalogQuery?: string,
   browse = false,
   categoryQuery: string | null = null,
-): Promise<{ hits: Recommendation[]; noSources: boolean; suggestions: Suggestion[]; clarification?: Clarification }> {
+): Promise<InstalledResult & { noSources: boolean; suggestions: Suggestion[] }> {
   const ctx = await loadContext();
-  let result: { hits: Recommendation[]; clarification?: Clarification } = { hits: [] };
+  let result: InstalledResult = { hits: [], matchCount: 0 };
   if (null !== ctx) {
     try {
       result = searchInstalled(ctx, { task, categoryQuery, limit, explain, allowedSources, browse });
@@ -169,10 +185,10 @@ export async function searchSkills(
     }
   }
   const { hits, clarification } = result;
-  if (clarification) return { hits, noSources: false, suggestions: [], clarification };
+  if (clarification) return { ...result, noSources: false, suggestions: [] };
   const noSources = null === ctx;
   const publicQuery = catalogQuery?.trim();
-  if (!skillsSh || !publicQuery || hits.some((hit) => false !== hit.recommended)) return { hits, noSources, suggestions: [] };
+  if (!skillsSh || !publicQuery || hits.some((hit) => false !== hit.recommended)) return { ...result, noSources, suggestions: [] };
   const installed = new Map<string, SourceRecord[]>();
   const sources = new Map(ctx?.sources.map((source) => [source.id, source] as const));
   for (const id of [...sources.keys()].sort()) {
@@ -182,7 +198,7 @@ export async function searchSkills(
     if (repo !== undefined) installed.set(repo, [...(installed.get(repo) ?? []), source]);
   }
   const suggestions = await catalog(publicQuery, clampLimit(limit), installed);
-  return { hits, noSources, suggestions };
+  return { ...result, noSources, suggestions };
 }
 
 export function formatSuggestions(suggestions: readonly Suggestion[], hosted = false): string {

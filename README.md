@@ -165,7 +165,7 @@ Each suggestion links to its catalog page and shows a manual command. Use `margr
 | `margrave update [source] [--ref R] [--allow-unsafe] [--skill NAME ...]`                                         | For Git, rescan all installed paths of the repository, then publish the new revision together. Keep retired snapshots for readers and print the commits and skill changes. Local updates reindex the registered directory. Omit the source to update all repositories and local directories. |
 | `margrave remove <source>`                                                                                       | Unregister the source and remove its compatibility link. Keep retired Git snapshots for readers. The command leaves registered local directories untouched.                                                                                                                                  |
 | `margrave list [--skills] [--json]`                                                                              | Sources with kind, ref, commit, and skill count. `--skills` adds every skill id and its description.                                                                                                                                                                                         |
-| `margrave find "<task>" --category CATEGORY [--limit N] [--json] [--explain] [--browse] [--catalog-query QUERY]` | Top N recommended skills by BM25 (default 5, clamped to 1..25). Use `general` to search across technologies. With no recommendation it exits 0 and prints `no match`. Use `--explain` to include weak matches and see why each skill matched.                                                |
+| `margrave find "<task>" --category CATEGORY [--limit N] [--json] [--explain] [--browse] [--catalog-query QUERY]` | Top N recommended skills (default 5, clamped to 1..25). Use `general` to search across technologies. With no recommendation it exits 0 and prints `no match`. Use `--explain` to include weak matches and see why each skill matched.                                                        |
 | `margrave load <id> [--json] [--revision <hash>]`                                                                | Prints a header and the `SKILL.md` body. The header has `skill:`, `source:`, `commit:`, `base:` (the absolute skill directory, so relative references such as `references/x.md` resolve), the raw frontmatter, and the file list.                                                            |
 | `margrave load <id> --file <rel> [--revision <hash>]`                                                            | Prints one file in the skill directory. See "Path guard".                                                                                                                                                                                                                                    |
 | `margrave reindex`                                                                                               | Rescan all sources and rebuild `index.db`.                                                                                                                                                                                                                                                   |
@@ -326,11 +326,11 @@ Both MCP load tools verify file contents against the selected revision. The acti
 
 ### Clarify a broad search
 
-If at least 25 installed skills qualify for recommendation, Margrave asks for a more specific task. The count includes every visible recommendation before the result limit. Exact skill names and IDs bypass the question.
+If at least 25 installed skills qualify for recommendation, Margrave offers browse mode and asks for a more specific task. The count includes every visible recommendation before the result limit. Exact skill names and IDs bypass the question.
 
-MCP structured content and CLI JSON include a `guidance` field in every successful search. If no skill or suggestion fits the task, ask the user a specific question and repeat the search with the answer.
+MCP structured content and CLI JSON include a `guidance` field in every successful search. Describe the action, target, and relevant constraints. Compare the descriptions if several skills qualify. Increase the result limit or refine the task if the shortlist omits other recommendations.
 
-The count question returns an empty result list and a `clarification` field with `kind: "refine"`, `question`, and `matchCount`. To browse a broad list, set `browse: true` in MCP or pass `--browse` to `margrave find`. Browse mode skips the count question and uses the requested result limit.
+The count question returns an empty result list and a `clarification` field with `kind: "refine"`, `question`, and `matchCount`. If the task is already specific, repeat the same task and category with `browse: true` in MCP or pass `--browse` to `margrave find`. Browse mode skips the count question and uses the requested result limit.
 
 Set `MARGRAVE_ALLOWED_SOURCES` for a stdio server to a comma-separated list of source IDs from `margrave list`. Leave the variable unset to serve all sources. Set it to an empty string to serve none.
 
@@ -393,19 +393,21 @@ Pass `handleHostedMcp` as the example's `handle` option. Supply bearer tokens fr
 
 Each result includes the indexed skill revision. Pass it with `margrave load <id> --revision <hash>` to verify the selected content.
 
-Use `general` to search across all visible installed skills. A technology category such as `react`, `vue`, or `php` accepts 1 to 32 distinct searchable terms. Every term must appear in the skill name or headings. The task then determines which of those skills to recommend. If a focused search misses, retry the same task with `general`.
+Use `general` to search across all visible installed skills. A technology category such as `react`, `vue`, or `php` accepts 1 to 32 distinct searchable terms. Every term must appear in the skill name or headings. The task then determines which of those skills to recommend. If the descriptions from a focused search miss the action or constraints, retry the same task with `general`.
 
 Categories are case-insensitive and have a limit of 1,024 characters. Values such as `C`, `C++`, and `C#` have no searchable terms. Use a spelling such as `cpp` or `csharp` if it appears in the skill name or headings.
 
-Margrave ranks results with weighted SQLite FTS5 BM25. Field weights are name 3, description 2, headings 1, and body 0.3. The index uses the first 2,000 body tokens. Margrave normalizes Unicode text, preserves accents, and applies English stemming to ASCII words.
+Margrave scores results with weighted SQLite FTS5 BM25. Field weights are name 3, description 2, headings 1, and body 0.3. The index uses the first 2,000 body tokens. Margrave normalizes Unicode text, preserves accents, and applies English stemming to ASCII words.
 
 An exact match of the query to a name or id (case-insensitive) ranks first. Its shown score has a fixed bonus of 10. Ties break by id in byte order (the UTF-8 bytes of the id). A query uses at most 32 distinct tokens, in the order they appear; later tokens are dropped.
 
+For recommendations after any exact matches, the name and description can boost a skill's BM25 score for ordering by up to 25%, based on the share of distinct query terms they cover. After the first result, a source already in the shortlist receives a 10% ordering discount. This lets a close match from another source move up.
+
 An exact query match to a skill name or ID ranks first. A single term also qualifies when it uniquely matches a visible skill description and matches no visible skill name. For longer queries, a skill qualifies when all terms match or when at least two distinct terms match its name, description, or headings and cover one third of the query.
 
-`margrave find "<task>" --category general --explain` includes weak matches after recommendations. The explanation shows the indexed fields and stemmed terms that matched. `--json` adds `recommended`, `exact`, and `matchedTerms` to each result. The load hint points to a recommended result when one exists.
+`margrave find "<task>" --category general --explain` includes weak matches after recommendations. The explanation shows the indexed fields and stemmed terms that matched. `--json` adds `recommended`, `exact`, and `matchedTerms` to each result. The text includes a direct load command when exactly one skill qualifies.
 
-FTS5 sets the IDF of a term that is in half or more of the skills to almost zero. On a small store, or for a common word, scores can show as `0.000`. Scores rank the results of one query; do not use them as absolute thresholds.
+FTS5 sets the IDF of a term that is in half or more of the skills to almost zero. On a small store, or for a common word, scores can show as `0.000`. The displayed score reports BM25 and the exact-match bonus. Use the result order to find the highest-ranked recommendations.
 
 Scores have a different scale from earlier versions (per-column BM25 replaced BM25F), so re-tune any score threshold that you apply to `find --json`.
 

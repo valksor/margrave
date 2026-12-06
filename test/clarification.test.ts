@@ -171,22 +171,38 @@ test("count clarification skips public lookup", async (t) => {
   }
 });
 
-test("stdio and hosted MCP return clarification text and structured content", async (t) => {
+test("CLI, stdio and hosted MCP guide agents from a specific clarification to a shortlist", async (t) => {
   const home = await disposableHome(t);
+  const task = "Audit a settings screen for keyboard accessibility and visible focus";
+  const audit = newEntry("one", "accessibility-audit", task);
+  const focusedGuide = newEntry("two", "react-style-audit", "Audit settings screen colors and spacing for visual consistency");
   await seedIndex([
     newEntry("one", "react-frontend", "React frontend development"),
     newEntry("two", "vue-frontend", "Vue frontend development"),
-    ...Array.from({ length: 25 }, (_, i) => newEntry("count", `database-task-${i}`, "Database task guidance")),
+    audit,
+    focusedGuide,
+    ...Array.from({ length: 24 }, (_, i) => newEntry("count", `theme-${i}`, "Audit settings screen typography and color")),
   ]);
   const cli = await runCli(["find", "--category", "general", "frontend development"], { home });
   assert.equal(cli.code, 0, cli.stderr);
   assert.equal(cli.stdout.split(FIND_GUIDANCE).length - 1, 1);
   const json = await runCli(["find", "--category", "general", "frontend development", "--json"], { home });
   assert.equal(JSON.parse(json.stdout).guidance, FIND_GUIDANCE);
-  const countCli = await runCli(["find", "--category", "general", "database task guidance"], { home });
-  assert.match(countCli.stdout, /25 installed skills match/u);
-  assert.match(countCli.stdout, /Use --browse/u);
+  const browseCli = /repeat the same task and category with --browse/u;
+  const countCli = await runCli(["find", "--category", "general", task], { home });
+  assert.match(countCli.stdout.split("\n")[0]!, browseCli);
+  assert.match(countCli.stdout, /26 installed skills match/u);
   assert.equal(countCli.stdout.split(FIND_GUIDANCE).length - 1, 1);
+  const countJson = await runCli(["find", "--category", "general", task, "--json"], { home });
+  assert.match(JSON.parse(countJson.stdout).guidance, browseCli);
+  const truncatedCli = await runCli(["find", "--category", "general", task, "--browse", "--limit", "1"], { home });
+  assert.match(truncatedCli.stdout, /^1\. one\/accessibility-audit /u);
+  assert.match(truncatedCli.stdout, /Increase --limit up to 25/u);
+  assert.doesNotMatch(truncatedCli.stdout, /load:/u);
+  const focusCli = await runCli(["find", "--category", "react", task, "--limit", "1"], { home });
+  assert.match(focusCli.stdout, /load: margrave load two\/react-style-audit/u);
+  assert.match(focusCli.stdout, /repeat the same task with general/u);
+  assert.doesNotMatch(focusCli.stdout, /Increase --limit/u);
   const local = new Client({ name: "clarification", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await local.connect(
     new StdioClientTransport({
@@ -202,17 +218,34 @@ test("stdio and hosted MCP return clarification text and structured content", as
     assert.notEqual(result.isError, true);
     assert.equal((result.structuredContent as { guidance: string }).guidance, FIND_GUIDANCE);
     assert.equal((result.content as { text: string }[])[0]!.text.split(FIND_GUIDANCE).length - 1, 1);
-    const count = await client.callTool({
-      name: "find_skills",
-      arguments: { category: "general", task: "database task guidance", limit: 1 },
-    });
+    const count = await client.callTool({ name: "find_skills", arguments: { category: "general", task, limit: 1 } });
     assert.notEqual(count.isError, true);
     const countData = count.structuredContent as { results: unknown[]; suggestions: unknown[]; clarification?: Clarification } | undefined;
     assert.ok(countData?.clarification);
     assert.equal(countData.clarification.kind, "refine");
-    assert.equal(countData.clarification.matchCount, 25);
-    assert.match((count.content as { text: string }[])[0]!.text, /Set browse to true/u);
-    assert.equal((count.structuredContent as { guidance: string }).guidance, FIND_GUIDANCE);
+    assert.equal(countData.clarification.matchCount, 26);
+    const browseMcp = /repeat the same task and category with browse: true/u;
+    assert.match((count.content as { text: string }[])[0]!.text.split("\n")[0]!, browseMcp);
+    assert.match((count.structuredContent as { guidance: string }).guidance, browseMcp);
     assert.equal((count.content as { text: string }[])[0]!.text.split(FIND_GUIDANCE).length - 1, 1);
+
+    const focus = await client.callTool({ name: "find_skills", arguments: { category: "react", task, limit: 1 } });
+    const focusData = focus.structuredContent as { results: { id: string }[]; guidance: string };
+    assert.deepEqual(
+      focusData.results.map(({ id }) => id),
+      [focusedGuide.id],
+    );
+    assert.match(focusData.guidance, /repeat the same task with general/u);
+    assert.doesNotMatch(focusData.guidance, /Increase limit/u);
+    assert.match((focus.content as { text: string }[])[0]!.text, /load: .*two\/react-style-audit/u);
+
+    const truncated = await client.callTool({ name: "find_skills", arguments: { category: "general", task, limit: 1, browse: true } });
+    const truncatedData = truncated.structuredContent as { results: { id: string }[]; guidance: string };
+    assert.deepEqual(
+      truncatedData.results.map(({ id }) => id),
+      [audit.id],
+    );
+    assert.match(truncatedData.guidance, /Increase limit up to 25/u);
+    assert.doesNotMatch((truncated.content as { text: string }[])[0]!.text, /load:/u);
   }
 });

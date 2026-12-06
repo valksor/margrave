@@ -272,7 +272,7 @@ test("CLI direct clarifies broad find results and browses on request", async (t)
   assert.equal(browsedJson.results.length, 1);
   const text = await runCli(["find", "--category", "general", "database task"], { home });
   assert.equal(text.code, 0, text.stderr);
-  assert.match(text.stdout, /Use --browse to see ranked results for this task\./u);
+  assert.match(text.stdout, /repeat the same task and category with --browse\./u);
   assert.ok(text.stdout.includes(FIND_GUIDANCE));
 });
 

@@ -11,6 +11,105 @@ import { insertSkills, temporaryCatalog } from "../src/catalog.ts";
 
 import { CLI, fakeRipwire, runCli, stdioTestEnv, tmp, writeSkill } from "./helpers.ts";
 
+test("ranking favors metadata coverage and source diversity", async (t) => {
+  const home = await tmp("mg-ranking-");
+  const previous = process.env["MARGRAVE_HOME"];
+  process.env["MARGRAVE_HOME"] = home;
+  const { db } = await temporaryCatalog();
+  if (previous === undefined) delete process.env["MARGRAVE_HOME"];
+  else process.env["MARGRAVE_HOME"] = previous;
+  t.after(async () => {
+    db.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const skills = [
+    ["a-presets/one", "Audit design system", ["typography spacing color tokens"]],
+    ["a-presets/two", "Audit design system", ["typography spacing color tokens"]],
+    ["a-presets/three", "Audit design system", ["typography spacing color tokens"]],
+    ["b-audit/design-system", `Audit design system typography spacing color tokens ${"guidance ".repeat(12)}`, []],
+    ["c-audit/review", "Audit design system", ["typography spacing color tokens"]],
+    ["d-specialist/concise", "Zephyr deployment", ["Zephyr deployment rollback recovery ".repeat(12)]],
+    ["e-general/broad", `Zephyr deployment rollback recovery ${"generic guidance ".repeat(20)}`, []],
+    ["f-strong/first", "Inspect nebula engines", ["Inspect nebula engines", "Inspect nebula engines"]],
+    ["f-strong/second", "Inspect nebula engines", ["Inspect nebula engines"]],
+    ["g-weak/third", `Inspect nebula engines ${"general guidance ".repeat(20)}`, []],
+    ["h-equal/early", "Calibrate quantum sensors", []],
+    ["i-equal/later", "Calibrate quantum sensors", ["Calibrate quantum sensors"]],
+  ] as const;
+  insertSkills(
+    db,
+    skills.map(([id, description, headings]) => {
+      const [source = "", name = ""] = id.split("/");
+      return {
+        id,
+        source,
+        name,
+        description,
+        dir: name,
+        revision: "revision",
+        manifest: "{}",
+        frontmatter: "{}",
+        tokens: buildFieldTokens({ name, description, headings: [...headings], body: "" }),
+      };
+    }),
+  );
+  const query = "Audit design system typography spacing color tokens";
+  const result = findSkillsWithCount(db, query, 5, true);
+  assert.equal(result.hits[0]?.id, "b-audit/design-system");
+  const preset = result.hits.find((hit) => "a-presets/one" === hit.id);
+  assert.ok(preset && result.hits[0].score < preset.score);
+  assert.ok(result.hits.slice(0, 3).some((hit) => "c-audit/review" === hit.id));
+  assert.deepEqual(
+    findSkillsWithCount(db, query, 2).hits.map((hit) => hit.id),
+    result.hits.slice(0, 2).map((hit) => hit.id),
+  );
+  assert.equal(result.matchCount, 5);
+  assert.ok(result.hits.every((hit) => !("source" in hit)));
+  assert.ok(findSkillsWithCount(db, query, 5).hits.every((hit) => !("source" in hit) && !("matchedTerms" in hit)));
+
+  const [specialist, generic] = findSkillsWithCount(db, "Zephyr deployment rollback recovery", 5, true).hits;
+  assert.equal(specialist?.id, "d-specialist/concise");
+  assert.ok(specialist.matchedTerms && generic?.matchedTerms);
+  assert.ok(specialist.score > generic.score);
+  assert.ok(
+    new Set([...specialist.matchedTerms.name, ...specialist.matchedTerms.description]).size <
+      new Set([...generic.matchedTerms.name, ...generic.matchedTerms.description]).size,
+  );
+
+  const strong = findSkillsWithCount(db, "Inspect nebula engines", 3, true).hits;
+  assert.deepEqual(
+    strong.slice(0, 2).map((hit) => hit.id),
+    ["f-strong/first", "f-strong/second"],
+  );
+  assert.equal(strong[2]?.id, "g-weak/third");
+
+  const equal = findSkillsWithCount(db, "Calibrate quantum sensors", 2, true).hits;
+  assert.deepEqual(
+    equal.map((hit) => hit.id),
+    ["i-equal/later", "h-equal/early"],
+  );
+  assert.ok(equal[0]!.score > equal[1]!.score);
+  assert.deepEqual(equal[0]!.matchedTerms!.description, equal[1]!.matchedTerms!.description);
+
+  const exact = {
+    id: "exact/known",
+    source: "exact",
+    name: query,
+    description: "Audit checklist",
+    dir: "known",
+    revision: "revision",
+    manifest: "{}",
+    frontmatter: "{}",
+  };
+  insertSkills(db, [{ ...exact, tokens: buildFieldTokens({ ...exact, headings: [], body: "" }) }]);
+  const withExact = findSkillsWithCount(db, query, 3, true);
+  assert.equal(withExact.exact, true);
+  assert.deepEqual(
+    withExact.hits.slice(0, 2).map((hit) => hit.id),
+    [exact.id, "b-audit/design-system"],
+  );
+});
+
 test("frozen search benchmark", async (t) => {
   const home = await tmp("mg-benchmark-");
   const previous = process.env["MARGRAVE_HOME"];
@@ -291,7 +390,8 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
         [...text.matchAll(/^\d+\. (\S+)/gmu)].map((match) => match[1]),
         ids,
       );
-      assert.ok(text.includes(`load: margrave load ${ids[0]}`));
+      assert.doesNotMatch(text, /load:/u);
+      assert.match(text, /Compare the descriptions if several skills qualify/u);
       const focused = await runCli(["find", query, "--category", "react", "--json"], { home, fakeBin });
       assert.equal(focused.code, 0, focused.stderr);
       const reactId = `${source}/react-perf`;
@@ -311,7 +411,8 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
       assert.deepEqual(generalMcp.structuredContent, result.structuredContent);
       const plain = await runCli(["find", "--category", "general", query, "--limit", "2"], { home, fakeBin });
       assert.equal(plain.code, 0, plain.stderr);
-      assert.ok(plain.stdout.includes(`load: margrave load ${ids[0]}`));
+      assert.doesNotMatch(plain.stdout, /load:/u);
+      assert.match(plain.stdout, /Compare the descriptions if several skills qualify/u);
       const weakQuery = "How do I repair a toaster with Docker?";
       const weak = await client.callTool({ name: "find_skills", arguments: { category: "general", task: weakQuery, explain: true } });
       const weakText = (weak.content as { text: string }[]).map((item) => item.text).join("\n");

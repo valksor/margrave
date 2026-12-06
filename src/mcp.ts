@@ -19,8 +19,8 @@ import type { IndexEntry } from "./store.ts";
 import { checkId, migrateStore } from "./sources.ts";
 import {
   FIND_CATEGORY_ERROR,
-  FIND_GUIDANCE,
   HOSTED_SUGGESTION_GUIDANCE,
+  findGuidance,
   formatClarification,
   formatSuggestions,
   parseFindCategory,
@@ -29,10 +29,10 @@ import {
 import { attachMargraveSkills } from "./mcp-skills.ts";
 
 export const SERVER_INSTRUCTIONS =
-  "This server gives access to installed skills that the agent does not load by default. Before an unfamiliar task, call find_skills with the task in plain words and a category. Use a technology such as react or use general for a broad search. Call load_skill only for a recommended result. Call read_skill_file for a file that the skill names.";
+  "Use find_skills to discover installed skills for the current task. Describe the action, target, and relevant constraints. Use general if skills can apply across technologies. Use a technology such as react to filter the results. Compare the recommended descriptions before you call load_skill. Use read_skill_file for a file that the skill names.";
 
 export const FIND_DESCRIPTION =
-  "Find recommended installed skills for a task in plain words. Use explain to see matching terms and weak matches. Use load_skill only for a recommended result. If the result contains a clarification question, repeat the search with more details. Set browse to true to skip the match count check.";
+  "Find recommended installed skills for the current task. Describe the action, target, and relevant constraints. Compare recommended descriptions to choose a skill. Use explain to see matching terms and weak matches. If a detailed search returns a clarification question, repeat it with browse: true.";
 export const LOAD_DESCRIPTION =
   "Load the instructions of one skill. Use an id from find_skills. Returns the skill text, its source, and its base directory.";
 export const READ_DESCRIPTION =
@@ -186,8 +186,8 @@ function registerFind(server: McpServer, variant: Variant, allowedSources: Reado
               : HOSTED_SUGGESTION_GUIDANCE)
           : ""),
       inputSchema: z.object({
-        task: z.string(),
-        category: z.string().describe("Technology for installed skills. Use general for a broad search."),
+        task: z.string().describe("Action, target, and relevant constraints in plain words."),
+        category: z.string().describe("Use a technology to filter the results. Use general to search across technologies."),
         limit: z.number().int().optional(),
         explain: z.boolean().optional(),
         browse: z.boolean().optional(),
@@ -199,29 +199,19 @@ function registerFind(server: McpServer, variant: Variant, allowedSources: Reado
       try {
         const categoryQuery = parseFindCategory(category);
         if (categoryQuery === undefined) throw new RequestError(FIND_CATEGORY_ERROR);
-        const { hits, noSources, suggestions, clarification } = await searchSkills(
-          task,
-          limit,
-          true === explain,
-          skillsSh,
-          allowedSources,
-          catalogQuery,
-          browse,
-          categoryQuery,
-        );
+        const result = await searchSkills(task, limit, true === explain, skillsSh, allowedSources, catalogQuery, browse, categoryQuery);
+        const { hits, matchCount, noSources, suggestions, clarification } = result;
+        const guidance = findGuidance("mcp", result);
+        const message = clarification
+          ? `${guidance}\n\n${formatClarification(clarification)}`
+          : (noSources ? variant.noSources : formatFind(hits, matchCount, variant.findText)) +
+            formatSuggestions(suggestions, !variant.showHostPaths) +
+            `\n\n${guidance}`;
         return {
-          ...ok(
-            (clarification
-              ? formatClarification(clarification, "mcp")
-              : noSources
-                ? variant.noSources
-                : formatFind(hits, variant.findText)) +
-              formatSuggestions(suggestions, !variant.showHostPaths) +
-              `\n\n${FIND_GUIDANCE}`,
-          ),
+          ...ok(message),
           structuredContent: {
             results: hits,
-            guidance: FIND_GUIDANCE,
+            guidance,
             suggestions: suggestions.map(({ id, source }) => ({ id, source })),
             ...(clarification ? { clarification } : {}),
           },

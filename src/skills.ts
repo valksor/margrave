@@ -113,13 +113,38 @@ const FIND_FTS = `WITH hits AS MATERIALIZED (
   UNION ALL SELECT rowid, 0 FROM skills WHERE (name_lc = ? OR id_lc = ?) AND rowid NOT IN (SELECT rowid FROM hits)
 )`;
 const FIND_EXACT_ONLY = "WITH cand AS (SELECT rowid, 0 AS s FROM skills WHERE name_lc = ? OR id_lc = ?)";
-const FIND_TAIL = `SELECT k.rowid, k.id, k.name, k.description, k.hash AS revision, (k.name_lc = ? OR k.id_lc = ?) AS exact,
+const FIND_TAIL = `SELECT k.rowid, k.id, k.name, k.description, k.source, k.hash AS revision, (k.name_lc = ? OR k.id_lc = ?) AS exact,
   c.s + CASE WHEN k.name_lc = ? OR k.id_lc = ? THEN ${NAME_BONUS} ELSE 0 END AS score
 FROM cand c JOIN skills k ON k.rowid = c.rowid
 WHERE (? IS NULL OR k.source IN (SELECT value FROM json_each(?)))
   AND (? IS NULL OR k.rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?))`;
 
-type FindCandidate = FindHit & { exact: boolean; matchedTerms: MatchedTerms };
+type FindCandidate = FindHit & { source: string; exact: boolean; matchedTerms: MatchedTerms };
+type FindRow =
+  | {
+      rowid: number;
+      id: string;
+      name: string;
+      description: string;
+      source: string;
+      revision: string;
+      score: number;
+      exact: number;
+      col: null;
+      term: null;
+    }
+  | {
+      rowid: number;
+      id: null;
+      name: null;
+      description: null;
+      source: null;
+      revision: null;
+      score: number;
+      exact: number;
+      col: Field;
+      term: string;
+    };
 
 function classifyCandidates(ranked: FindCandidate[], terms: string[]): FindCandidate[] {
   const uniqueDescription =
@@ -132,12 +157,40 @@ function classifyCandidates(ranked: FindCandidate[], terms: string[]): FindCandi
   return ranked;
 }
 
-function selectCandidates(ranked: FindCandidate[], limit: unknown, explain: boolean): FindHit[] {
-  const selected = [...ranked.filter((hit) => hit.recommended), ...(explain ? ranked.filter((hit) => !hit.recommended) : [])].slice(
-    0,
-    clampLimit(limit),
-  );
-  return explain ? selected : selected.map(({ id, name, description, revision, score }) => ({ id, name, description, revision, score }));
+function rankRecommendations(recommendations: FindCandidate[], max: number, termCount: number): FindCandidate[] {
+  const selected = recommendations.filter((hit) => hit.exact).slice(0, max);
+  const sources = new Set(selected.map((hit) => hit.source));
+  const remaining = recommendations
+    .filter((hit) => !hit.exact)
+    .map((hit) => ({
+      hit,
+      orderingScore: hit.score * (1 + (0.25 * new Set([...hit.matchedTerms.name, ...hit.matchedTerms.description]).size) / termCount),
+    }));
+  while (selected.length < max && 0 < remaining.length) {
+    let best = 0;
+    let bestScore = -Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const candidate = remaining[i]!;
+      const score = candidate.orderingScore * (sources.has(candidate.hit.source) ? 0.9 : 1);
+      if (score > bestScore) {
+        best = i;
+        bestScore = score;
+      }
+    }
+    const { hit } = remaining.splice(best, 1)[0]!;
+    selected.push(hit);
+    sources.add(hit.source);
+  }
+  return selected;
+}
+
+function selectCandidates(ranked: FindCandidate[], limit: unknown, explain: boolean, termCount: number): FindHit[] {
+  const max = clampLimit(limit);
+  const recommendations = ranked.filter((hit) => hit.recommended);
+  const selected = rankRecommendations(recommendations, max, termCount);
+  if (explain) selected.push(...ranked.filter((hit) => !hit.recommended).slice(0, max - selected.length));
+  if (explain) return selected.map(({ source: _source, ...hit }) => hit);
+  return selected.map(({ id, name, description, revision, score }) => ({ id, name, description, revision, score }));
 }
 
 /** BM25 over the FTS columns. An exact name or id match ranks first. Ties break by id in byte order. */
@@ -153,42 +206,30 @@ function findCandidates(
   const exact = [q, q, q, q, q, q];
   const scopeJson = scope === undefined ? null : JSON.stringify([...scope]);
   const filters = [scopeJson, scopeJson, categoryQuery, categoryQuery];
-  type Row =
-    | {
-        rowid: number;
-        id: string;
-        name: string;
-        description: string;
-        revision: string;
-        score: number;
-        exact: number;
-        col: null;
-        term: null;
-      }
-    | { rowid: number; id: null; name: null; description: null; revision: null; score: number; exact: number; col: Field; term: string };
-  let rows: Row[];
+  let rows: FindRow[];
   if (0 === terms.length) {
     rows = db
       .prepare(
         `${FIND_EXACT_ONLY} SELECT ranked.*, NULL AS col, NULL AS term FROM (${FIND_TAIL}) ranked ORDER BY exact DESC, score DESC, id`,
       )
-      .all(...exact, ...filters) as Row[];
+      .all(...exact, ...filters) as FindRow[];
   } else {
     db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.find_vocab USING fts5vocab(main, fts, instance)");
     const sql = `${FIND_FTS}, ranked AS MATERIALIZED (${FIND_TAIL}), evidence AS MATERIALIZED (
       SELECT doc, col, term FROM temp.find_vocab WHERE term IN (${terms.map(() => "?").join(",")}) AND doc IN (SELECT rowid FROM ranked) GROUP BY doc, col, term
-    ) SELECT rowid, id, name, description, revision, exact, score, NULL AS col, NULL AS term, 0 AS kind FROM ranked
-      UNION ALL SELECT doc, NULL, NULL, NULL, NULL, 0, 0, col, term, 1 FROM evidence
+    ) SELECT rowid, id, name, description, source, revision, exact, score, NULL AS col, NULL AS term, 0 AS kind FROM ranked
+      UNION ALL SELECT doc, NULL, NULL, NULL, NULL, NULL, 0, 0, col, term, 1 FROM evidence
       ORDER BY kind, exact DESC, score DESC, id, col, term`;
-    rows = db.prepare(sql).all(terms.map((t) => `"${t}"`).join(" OR "), ...exact, ...filters, ...terms) as Row[];
+    rows = db.prepare(sql).all(terms.map((t) => `"${t}"`).join(" OR "), ...exact, ...filters, ...terms) as FindRow[];
   }
-  const hits = new Map<number, FindHit & { exact: boolean; matchedTerms: MatchedTerms }>();
+  const hits = new Map<number, FindCandidate>();
   for (const row of rows) {
     if (null !== row.id) {
       hits.set(row.rowid, {
         id: row.id,
         name: row.name,
         description: row.description,
+        source: row.source,
         revision: row.revision,
         score: row.score,
         exact: Boolean(row.exact),
@@ -214,7 +255,7 @@ export function findSkillsWithCount(
   const ranked = classifyCandidates(findCandidates(db, task, terms, scope, categoryQuery), terms);
   const matchCount = ranked.filter((hit) => hit.recommended).length;
   const exact = ranked.some((hit) => hit.exact);
-  return { hits: selectCandidates(ranked, limit, explain), matchCount, exact };
+  return { hits: selectCandidates(ranked, limit, explain, terms.length), matchCount, exact };
 }
 
 export interface FindText {
@@ -229,11 +270,11 @@ const CLI_FIND_TEXT: FindText = {
   noMatch: "no match\ntry other words, or list everything with: margrave list --skills",
 };
 
-export function formatFind(hits: readonly FindHit[], text: FindText = CLI_FIND_TEXT): string {
+export function formatFind(hits: readonly FindHit[], matchCount: number, text: FindText = CLI_FIND_TEXT): string {
   if (0 === hits.length) return text.noMatch;
   const lines: string[] = [];
   hits.forEach((h, i) => {
-    lines.push(`${i + 1}. ${clean(h.id)}  (score ${h.score.toFixed(3)}${false === h.recommended ? ", weak match" : ""})`);
+    lines.push(`${i + 1}. ${clean(h.id)}  (BM25 score ${h.score.toFixed(3)}${false === h.recommended ? ", weak match" : ""})`);
     lines.push(`   ${clean(h.description)}`);
     lines.push(`   revision: ${h.revision}`);
     if (true === h.exact) lines.push("   exact name or id");
@@ -244,7 +285,7 @@ export function formatFind(hits: readonly FindHit[], text: FindText = CLI_FIND_T
     }
   });
   const top = hits[0];
-  if (top !== undefined && false !== top.recommended) lines.push(text.loadHint(clean(top.id)));
+  if (1 === matchCount && top !== undefined) lines.push(text.loadHint(clean(top.id)));
   return lines.join("\n");
 }
 

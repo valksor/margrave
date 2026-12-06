@@ -44,14 +44,14 @@ test("MCP smoke: three tools, exact texts, no-sources, no-match, load, read, gua
   assert.equal(client.getInstructions(), SERVER_INSTRUCTIONS);
   assert.equal(
     SERVER_INSTRUCTIONS,
-    "This server gives access to installed skills that the agent does not load by default. Before an unfamiliar task, call find_skills with the task in plain words and a category. Use a technology such as react or use general for a broad search. Call load_skill only for a recommended result. Call read_skill_file for a file that the skill names.",
+    "Use find_skills to discover installed skills for the current task. Describe the action, target, and relevant constraints. Use general if skills can apply across technologies. Use a technology such as react to filter the results. Compare the recommended descriptions before you call load_skill. Use read_skill_file for a file that the skill names.",
   );
   const tools = (await client.listTools()).tools;
   assert.deepEqual(tools.map((x) => x.name).sort(), ["find_skills", "load_skill", "read_skill_file"]);
   const desc = Object.fromEntries(tools.map((x) => [x.name, x.description]));
   assert.equal(
     desc["find_skills"],
-    "Find recommended installed skills for a task in plain words. Use explain to see matching terms and weak matches. Use load_skill only for a recommended result. If the result contains a clarification question, repeat the search with more details. Set browse to true to skip the match count check.",
+    "Find recommended installed skills for the current task. Describe the action, target, and relevant constraints. Compare recommended descriptions to choose a skill. Use explain to see matching terms and weak matches. If a detailed search returns a clarification question, repeat it with browse: true.",
   );
   assert.equal(
     desc["load_skill"],
@@ -1225,13 +1225,15 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
   assert.deepEqual(Object.keys(output.properties.suggestions.items.properties).sort(), ["id", "source"]);
   assert.deepEqual(Object.keys(output.properties.clarification.properties).sort(), ["kind", "matchCount", "question"]);
   assert.equal(output.properties.clarification.properties.kind?.const, "refine");
-  const category = (enabledFind.inputSchema as unknown as { properties: { category: { description?: string } } }).properties.category;
-  assert.equal(category.description, "Technology for installed skills. Use general for a broad search.");
+  const { task, category } = (enabledFind.inputSchema as unknown as { properties: Record<"task" | "category", { description?: string }> })
+    .properties;
+  assert.equal(task.description, "Action, target, and relevant constraints in plain words.");
+  assert.equal(category.description, "Use a technology to filter the results. Use general to search across technologies.");
 
   await seedIndex(Array.from({ length: 25 }, (_, i) => newEntry("count", `database-task-${i}`, "Database task guidance")));
   const clarified = await enabled.callTool({ name: "find_skills", arguments: { task: "database task", category: "general" } });
   assert.notEqual(clarified.isError, true);
-  assert.match((clarified.content as { text: string }[])[0]!.text, /Set browse to true to see ranked results for this task\./u);
+  assert.match((clarified.content as { text: string }[])[0]!.text, /repeat the same task and category with browse: true\./u);
   assert.deepEqual((clarified.structuredContent as { clarification: unknown }).clarification, {
     kind: "refine",
     question: "What specific task should the skills cover?",
