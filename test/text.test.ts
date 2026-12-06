@@ -20,37 +20,37 @@ test("cleanBlock keeps newlines and tabs", () => {
 test("find output is cleaned", () => {
   const text = formatFind(
     [{ id: "s/\u001b[31mx\u001b[0m", name: "x", description: "bad \u0007desc\u001b[2J", revision: `sha256:${"a".repeat(64)}`, score: 1.5 }],
-    1,
+    true,
   );
   // oxlint-disable-next-line no-control-regex -- intentional: the test looks for control characters
   assert.equal(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u.test(text.replace(/\n/gu, "")), false);
-  assert.match(text, /^1\. s\/x {2}\(BM25 score 1\.500\)\n {3}bad desc\n {3}revision: sha256:a{64}\nload: margrave load s\/x$/u);
+  assert.match(text, /^1\. s\/x {2}\(score 1\.500\)\n {3}bad desc\n {3}revision: sha256:a{64}\nload: margrave load s\/x$/u);
 });
 
 test("find with no hits says no match and suggests list --skills", () => {
-  assert.match(formatFind([], 0), /^no match\n.*margrave list --skills/u);
+  assert.match(formatFind([], false), /^no match\n.*margrave list --skills/u);
 });
 
 test("find formats weak, exact, and mixed evidence with the correct load hint", () => {
   const base = { id: "s/one", name: "one", description: "First", revision: "sha256:abc", score: 1 };
   assert.equal(
-    formatFind([{ ...base, recommended: false }], 0),
-    "1. s/one  (BM25 score 1.000, weak match)\n   First\n   revision: sha256:abc",
+    formatFind([{ ...base, recommended: false }], false),
+    "1. s/one  (score 1.000, weak match)\n   First\n   revision: sha256:abc",
   );
   assert.equal(
-    formatFind([{ ...base, recommended: true, exact: true, matchedTerms: { name: [], description: [], headings: [], body: [] } }], 1),
-    "1. s/one  (BM25 score 1.000)\n   First\n   revision: sha256:abc\n   exact name or id\nload: margrave load s/one",
+    formatFind([{ ...base, recommended: true, exact: true, matchedTerms: { name: [], description: [], headings: [], body: [] } }], true),
+    "1. s/one  (score 1.000)\n   First\n   revision: sha256:abc\n   exact name or id\nload: margrave load s/one",
   );
   assert.equal(
     formatFind(
       [{ ...base, matchedTerms: { name: ["alpha", "beta"], description: [], headings: ["gamma"], body: ["delta", "epsilon"] } }],
-      1,
+      true,
     ),
-    "1. s/one  (BM25 score 1.000)\n   First\n   revision: sha256:abc\n   matches in name (alpha, beta), headings (gamma), body (delta, epsilon)\nload: margrave load s/one",
+    "1. s/one  (score 1.000)\n   First\n   revision: sha256:abc\n   matches in name (alpha, beta), headings (gamma), body (delta, epsilon)\nload: margrave load s/one",
   );
   const sparse = new Array<typeof base>(2);
   sparse[1] = base;
-  assert.equal(formatFind(sparse, 1), "2. s/one  (BM25 score 1.000)\n   First\n   revision: sha256:abc");
+  assert.equal(formatFind(sparse, true), "2. s/one  (score 1.000)\n   First\n   revision: sha256:abc");
 });
 
 test("load formats host paths and the complete frontmatter and body", () => {

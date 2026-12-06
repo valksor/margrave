@@ -160,6 +160,7 @@ function classifyCandidates(ranked: FindCandidate[], terms: string[]): FindCandi
 function rankRecommendations(recommendations: FindCandidate[], max: number, termCount: number): FindCandidate[] {
   const selected = recommendations.filter((hit) => hit.exact).slice(0, max);
   const sources = new Set(selected.map((hit) => hit.source));
+  const revisions = new Set(selected.map((hit) => hit.revision));
   const remaining = recommendations
     .filter((hit) => !hit.exact)
     .map((hit) => ({
@@ -171,7 +172,8 @@ function rankRecommendations(recommendations: FindCandidate[], max: number, term
     let bestScore = -Infinity;
     for (let i = 0; i < remaining.length; i++) {
       const candidate = remaining[i]!;
-      const score = candidate.orderingScore * (sources.has(candidate.hit.source) ? 0.9 : 1);
+      const repeated = sources.has(candidate.hit.source) || revisions.has(candidate.hit.revision);
+      const score = candidate.orderingScore * (repeated ? 0.9 : 1);
       if (score > bestScore) {
         best = i;
         bestScore = score;
@@ -180,6 +182,7 @@ function rankRecommendations(recommendations: FindCandidate[], max: number, term
     const { hit } = remaining.splice(best, 1)[0]!;
     selected.push(hit);
     sources.add(hit.source);
+    revisions.add(hit.revision);
   }
   return selected;
 }
@@ -270,11 +273,11 @@ const CLI_FIND_TEXT: FindText = {
   noMatch: "no match\ntry other words, or list everything with: margrave list --skills",
 };
 
-export function formatFind(hits: readonly FindHit[], matchCount: number, text: FindText = CLI_FIND_TEXT): string {
+export function formatFind(hits: readonly FindHit[], showLoadHint: boolean, text: FindText = CLI_FIND_TEXT): string {
   if (0 === hits.length) return text.noMatch;
   const lines: string[] = [];
   hits.forEach((h, i) => {
-    lines.push(`${i + 1}. ${clean(h.id)}  (BM25 score ${h.score.toFixed(3)}${false === h.recommended ? ", weak match" : ""})`);
+    lines.push(`${i + 1}. ${clean(h.id)}  (score ${h.score.toFixed(3)}${false === h.recommended ? ", weak match" : ""})`);
     lines.push(`   ${clean(h.description)}`);
     lines.push(`   revision: ${h.revision}`);
     if (true === h.exact) lines.push("   exact name or id");
@@ -285,7 +288,7 @@ export function formatFind(hits: readonly FindHit[], matchCount: number, text: F
     }
   });
   const top = hits[0];
-  if (1 === matchCount && top !== undefined) lines.push(text.loadHint(clean(top.id)));
+  if (showLoadHint && top !== undefined) lines.push(text.loadHint(clean(top.id)));
   return lines.join("\n");
 }
 

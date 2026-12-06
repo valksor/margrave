@@ -222,7 +222,7 @@ async function findCommand(rest: string[]): Promise<void> {
     true === p.values["browse"],
     categoryQuery,
   );
-  const { hits, matchCount, noSources, suggestions, clarification } = result;
+  const { hits, showLoadHint, noSources, suggestions, clarification } = result;
   const guidance = findGuidance("cli", result);
   if (true === p.values["json"])
     json({
@@ -234,7 +234,7 @@ async function findCommand(rest: string[]): Promise<void> {
       ...(0 < suggestions.length ? { suggestions } : {}),
     });
   else if (clarification) out(`${guidance}\n\n${formatClarification(clarification)}`);
-  else out((noSources ? NO_SOURCES_MESSAGE : formatFind(hits, matchCount)) + formatSuggestions(suggestions) + `\n\n${guidance}`);
+  else out((noSources ? NO_SOURCES_MESSAGE : formatFind(hits, showLoadHint)) + formatSuggestions(suggestions) + `\n\n${guidance}`);
 }
 
 async function loadCommand(rest: string[]): Promise<void> {

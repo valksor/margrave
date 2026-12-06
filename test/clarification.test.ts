@@ -199,10 +199,25 @@ test("CLI, stdio and hosted MCP guide agents from a specific clarification to a 
   assert.match(truncatedCli.stdout, /^1\. one\/accessibility-audit /u);
   assert.match(truncatedCli.stdout, /Increase --limit up to 25/u);
   assert.doesNotMatch(truncatedCli.stdout, /load:/u);
+  const cappedCli = await runCli(["find", "--category", "general", task, "--browse", "--limit", "25"], { home });
+  assert.match(cappedCli.stdout, /^25\. /mu);
+  assert.match(cappedCli.stdout, /Refine the task to see other recommendations/u);
+  assert.doesNotMatch(cappedCli.stdout, /Increase --limit/u);
+  const cappedJson = await runCli(["find", "--category", "general", task, "--browse", "--limit", "25", "--json"], { home });
+  const cappedJsonData = JSON.parse(cappedJson.stdout) as { results: unknown[]; guidance: string };
+  assert.equal(cappedJsonData.results.length, 25);
+  assert.match(cappedJsonData.guidance, /Refine the task to see other recommendations/u);
+  assert.doesNotMatch(cappedJsonData.guidance, /Increase --limit/u);
   const focusCli = await runCli(["find", "--category", "react", task, "--limit", "1"], { home });
-  assert.match(focusCli.stdout, /load: margrave load two\/react-style-audit/u);
+  assert.match(focusCli.stdout, /^1\. two\/react-style-audit /u);
+  assert.doesNotMatch(focusCli.stdout, /load:/u);
   assert.match(focusCli.stdout, /repeat the same task with general/u);
   assert.doesNotMatch(focusCli.stdout, /Increase --limit/u);
+  const exactCli = await runCli(["find", "--category", "react", focusedGuide.id], { home });
+  assert.match(exactCli.stdout, /load: margrave load two\/react-style-audit/u);
+  const singleTask = "keyboard accessibility";
+  const singleCli = await runCli(["find", "--category", "general", singleTask], { home });
+  assert.match(singleCli.stdout, /load: margrave load one\/accessibility-audit/u);
   const local = new Client({ name: "clarification", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await local.connect(
     new StdioClientTransport({
@@ -237,7 +252,16 @@ test("CLI, stdio and hosted MCP guide agents from a specific clarification to a 
     );
     assert.match(focusData.guidance, /repeat the same task with general/u);
     assert.doesNotMatch(focusData.guidance, /Increase limit/u);
-    assert.match((focus.content as { text: string }[])[0]!.text, /load: .*two\/react-style-audit/u);
+    assert.doesNotMatch((focus.content as { text: string }[])[0]!.text, /load:/u);
+    const exactResult = await client.callTool({ name: "find_skills", arguments: { category: "react", task: focusedGuide.id } });
+    assert.match((exactResult.content as { text: string }[])[0]!.text, /load: .*two\/react-style-audit/u);
+    const single = await client.callTool({ name: "find_skills", arguments: { category: "general", task: singleTask, explain: true } });
+    const singleData = single.structuredContent as { results: { id: string; exact: boolean }[] };
+    assert.deepEqual(
+      singleData.results.map(({ id, exact }) => [id, exact]),
+      [[audit.id, false]],
+    );
+    assert.match((single.content as { text: string }[])[0]!.text, /load: .*one\/accessibility-audit/u);
 
     const truncated = await client.callTool({ name: "find_skills", arguments: { category: "general", task, limit: 1, browse: true } });
     const truncatedData = truncated.structuredContent as { results: { id: string }[]; guidance: string };
@@ -247,5 +271,13 @@ test("CLI, stdio and hosted MCP guide agents from a specific clarification to a 
     );
     assert.match(truncatedData.guidance, /Increase limit up to 25/u);
     assert.doesNotMatch((truncated.content as { text: string }[])[0]!.text, /load:/u);
+
+    const capped = await client.callTool({ name: "find_skills", arguments: { category: "general", task, limit: 25, browse: true } });
+    const cappedData = capped.structuredContent as { results: unknown[]; guidance: string };
+    assert.equal(cappedData.results.length, 25);
+    for (const guidance of [cappedData.guidance, (capped.content as { text: string }[])[0]!.text]) {
+      assert.match(guidance, /Refine the task to see other recommendations/u);
+      assert.doesNotMatch(guidance, /Increase limit/u);
+    }
   }
 });

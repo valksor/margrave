@@ -200,11 +200,11 @@ function registerFind(server: McpServer, variant: Variant, allowedSources: Reado
         const categoryQuery = parseFindCategory(category);
         if (categoryQuery === undefined) throw new RequestError(FIND_CATEGORY_ERROR);
         const result = await searchSkills(task, limit, true === explain, skillsSh, allowedSources, catalogQuery, browse, categoryQuery);
-        const { hits, matchCount, noSources, suggestions, clarification } = result;
+        const { hits, showLoadHint, noSources, suggestions, clarification } = result;
         const guidance = findGuidance("mcp", result);
         const message = clarification
           ? `${guidance}\n\n${formatClarification(clarification)}`
-          : (noSources ? variant.noSources : formatFind(hits, matchCount, variant.findText)) +
+          : (noSources ? variant.noSources : formatFind(hits, showLoadHint, variant.findText)) +
             formatSuggestions(suggestions, !variant.showHostPaths) +
             `\n\n${guidance}`;
         return {

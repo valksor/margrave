@@ -328,7 +328,7 @@ Both MCP load tools verify file contents against the selected revision. The acti
 
 If at least 25 installed skills qualify for recommendation, Margrave offers browse mode and asks for a more specific task. The count includes every visible recommendation before the result limit. Exact skill names and IDs bypass the question.
 
-MCP structured content and CLI JSON include a `guidance` field in every successful search. Describe the action, target, and relevant constraints. Compare the descriptions if several skills qualify. Increase the result limit or refine the task if the shortlist omits other recommendations.
+MCP structured content and CLI JSON include a `guidance` field in every successful search. Describe the action, target, and relevant constraints. Compare the descriptions if several skills qualify. If the shortlist omits other recommendations, increase the result limit or refine the task. At the maximum limit of 25, refine the task.
 
 The count question returns an empty result list and a `clarification` field with `kind: "refine"`, `question`, and `matchCount`. If the task is already specific, repeat the same task and category with `browse: true` in MCP or pass `--browse` to `margrave find`. Browse mode skips the count question and uses the requested result limit.
 
@@ -399,13 +399,13 @@ Categories are case-insensitive and have a limit of 1,024 characters. Values suc
 
 Margrave scores results with weighted SQLite FTS5 BM25. Field weights are name 3, description 2, headings 1, and body 0.3. The index uses the first 2,000 body tokens. Margrave normalizes Unicode text, preserves accents, and applies English stemming to ASCII words.
 
-An exact match of the query to a name or id (case-insensitive) ranks first. Its shown score has a fixed bonus of 10. Ties break by id in byte order (the UTF-8 bytes of the id). A query uses at most 32 distinct tokens, in the order they appear; later tokens are dropped.
+Exact name and ID matches rank first among skills that pass the category and source filters. The comparison ignores case. Exact matches receive a fixed score bonus of 10. A query uses at most 32 distinct tokens, in the order they appear.
 
-For recommendations after any exact matches, the name and description can boost a skill's BM25 score for ordering by up to 25%, based on the share of distinct query terms they cover. After the first result, a source already in the shortlist receives a 10% ordering discount. This lets a close match from another source move up.
+For recommendations after any exact matches, the name and description can boost a skill's BM25 score for ordering by up to 25%, based on the share of distinct query terms they cover. A skill receives a 10% ordering discount if its source or content revision already appears in the shortlist. Equal ordering scores keep BM25 order. If BM25 scores also tie, the UTF-8 bytes of the skill ID decide the order.
 
-An exact query match to a skill name or ID ranks first. A single term also qualifies when it uniquely matches a visible skill description and matches no visible skill name. For longer queries, a skill qualifies when all terms match or when at least two distinct terms match its name, description, or headings and cover one third of the query.
+An exact match qualifies for recommendation. A single term also qualifies when it uniquely matches a visible skill description and matches no visible skill name. For longer queries, a skill qualifies when all terms match or when at least two distinct terms match its name, description, or headings and cover one third of the query.
 
-`margrave find "<task>" --category general --explain` includes weak matches after recommendations. The explanation shows the indexed fields and stemmed terms that matched. `--json` adds `recommended`, `exact`, and `matchedTerms` to each result. The text includes a direct load command when exactly one skill qualifies.
+`margrave find "<task>" --category general --explain` includes weak matches after recommendations. The explanation shows the indexed fields and stemmed terms that matched. `--json` adds `recommended`, `exact`, and `matchedTerms` to each result. In text output, a `general` search includes a direct load command when exactly one skill qualifies. A focused search includes the command when its sole recommendation is an exact match.
 
 FTS5 sets the IDF of a term that is in half or more of the skills to almost zero. On a small store, or for a common word, scores can show as `0.000`. The displayed score reports BM25 and the exact-match bonus. Use the result order to find the highest-ranked recommendations.
 

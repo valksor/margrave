@@ -32,6 +32,7 @@ interface Recommendation extends FindHit {
 interface InstalledResult {
   hits: Recommendation[];
   matchCount: number;
+  showLoadHint: boolean;
   clarification?: Clarification;
 }
 
@@ -39,8 +40,10 @@ export function findGuidance(frontend: keyof typeof FIND_OPTIONS, { hits, matchC
   const { browse, limit } = FIND_OPTIONS[frontend];
   if (clarification)
     return `If the task already specifies the action and target, repeat the same task and category with ${browse}.\n${FIND_GUIDANCE}`;
-  if (matchCount > hits.length)
+  if (matchCount > hits.length) {
+    if (MAX_LIMIT === hits.length) return `Refine the task to see other recommendations.\n${FIND_GUIDANCE}`;
     return `Increase ${limit} up to ${MAX_LIMIT} or refine the task to see other recommendations.\n${FIND_GUIDANCE}`;
+  }
   return FIND_GUIDANCE;
 }
 
@@ -160,9 +163,10 @@ function searchInstalled(ctx: Context, { task, categoryQuery, limit, explain, al
     return {
       hits: [],
       matchCount,
+      showLoadHint: false,
       clarification: { kind: "refine", question: "What specific task should the skills cover?", matchCount },
     };
-  return { hits: enrichRecommendations(ctx, hits), matchCount };
+  return { hits: enrichRecommendations(ctx, hits), matchCount, showLoadHint: 1 === matchCount && (exact || null === categoryQuery) };
 }
 
 export async function searchSkills(
@@ -176,7 +180,7 @@ export async function searchSkills(
   categoryQuery: string | null = null,
 ): Promise<InstalledResult & { noSources: boolean; suggestions: Suggestion[] }> {
   const ctx = await loadContext();
-  let result: InstalledResult = { hits: [], matchCount: 0 };
+  let result: InstalledResult = { hits: [], matchCount: 0, showLoadHint: false };
   if (null !== ctx) {
     try {
       result = searchInstalled(ctx, { task, categoryQuery, limit, explain, allowedSources, browse });

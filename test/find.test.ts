@@ -9,7 +9,7 @@ import { BODY_TOKEN_LIMIT, FIELD_WEIGHTS, NAME_BONUS, buildFieldTokens, queryTer
 import { findSkillsWithCount } from "../src/skills.ts";
 import { insertSkills, temporaryCatalog } from "../src/catalog.ts";
 
-import { CLI, fakeRipwire, runCli, stdioTestEnv, tmp, writeSkill } from "./helpers.ts";
+import { CLI, fakeRipwire, newEntry, runCli, stdioTestEnv, tmp, writeSkill } from "./helpers.ts";
 
 test("ranking favors metadata coverage and source diversity", async (t) => {
   const home = await tmp("mg-ranking-");
@@ -46,7 +46,7 @@ test("ranking favors metadata coverage and source diversity", async (t) => {
         name,
         description,
         dir: name,
-        revision: "revision",
+        revision: id,
         manifest: "{}",
         frontmatter: "{}",
         tokens: buildFieldTokens({ name, description, headings: [...headings], body: "" }),
@@ -107,6 +107,16 @@ test("ranking favors metadata coverage and source diversity", async (t) => {
   assert.deepEqual(
     withExact.hits.slice(0, 2).map((hit) => hit.id),
     [exact.id, "b-audit/design-system"],
+  );
+
+  const original = newEntry("a", "audit-layout", "Audit layout for contrast");
+  const copy = { ...original, source: "b", id: "b/audit-layout" };
+  const keyboard = { ...newEntry("a", "layout-audit", "Audit layout for keyboard"), revision: "keyboard" };
+  insertSkills(db, [original, copy, keyboard]);
+  const withCopy = findSkillsWithCount(db, "audit layout", 3, true, new Set(["a", "b"]));
+  assert.deepEqual(
+    withCopy.hits.map((hit) => hit.id),
+    [original.id, keyboard.id, copy.id],
   );
 });
 
