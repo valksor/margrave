@@ -1,10 +1,160 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { catalogRecords, disposableHome, fakeRipwire, git, head, makeRepo, runCli, tmp, writeSkill } from "./helpers.ts";
+import {
+  catalogRecords,
+  disposableHome,
+  fakeRipwire,
+  git,
+  head,
+  indexRows,
+  makeRepo,
+  runCli,
+  tmp,
+  writeCatalogRecords,
+  writeSkill,
+} from "./helpers.ts";
+
+test("Git scopes share one installed revision and update in place", async (t) => {
+  const home = await disposableHome(t);
+  const fakeBin = await fakeRipwire();
+  const repo = await makeRepo();
+  t.after(async () => {
+    await Promise.all([repo.dir, fakeBin].map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+  const extra = {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${repo.url}.insteadOf`,
+    GIT_CONFIG_VALUE_0: "https://github.com/example/skills.git",
+  };
+  const cli = (args: string[]) => runCli(args, { home, fakeBin, extra });
+  await writeSkill(path.join(repo.dir, "compliance-os"), "review", "Review compliance");
+  await writeSkill(path.join(repo.dir, "team"), "audit", "Audit records");
+  await symlink("team", path.join(repo.dir, "ra-qm-team"));
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "add sources");
+  const initial = await head(repo.dir);
+  await git(repo.dir, "tag", "main");
+  const first = await cli(["install", "example/skills/compliance-os"]);
+  assert.equal(first.code, 0, first.stderr);
+  const differentPin = await cli(["install", "example/skills/ra-qm-team", "--ref", "refs/tags/main"]);
+  assert.equal(differentPin.code, 1);
+  assert.match(differentPin.stderr, /repository tracks refs\/heads\/main/u);
+  assert.equal(catalogRecords(home).length, 1);
+
+  await writeSkill(path.join(repo.dir, "team"), "audit", "Audit updated records");
+  await git(repo.dir, "commit", "-qam", "update audit");
+  const current = await head(repo.dir);
+  const second = await cli(["install", "example/skills/ra-qm-team", "--ref", "main", "--skill", "audit"]);
+  assert.equal(second.code, 0, second.stderr);
+  const installed = catalogRecords(home);
+  assert.deepEqual(
+    installed.map(({ ref, commit }) => [ref, commit]),
+    [
+      ["refs/heads/main", initial],
+      ["refs/heads/main", initial],
+    ],
+  );
+  const updated = await cli(["update", "example__skills__compliance-os"]);
+  assert.equal(updated.code, 0, updated.stderr);
+  assert.deepEqual(
+    catalogRecords(home).map(({ id, ref, commit }) => [id, ref, commit]),
+    installed.map(({ id, ref }) => [id, ref, current]),
+  );
+  const loaded = await cli(["load", "example__skills__ra-qm-team/audit"]);
+  assert.equal(loaded.code, 0, loaded.stderr);
+  assert.match(loaded.stdout, /Audit updated records/u);
+
+  const coherent = catalogRecords(home);
+  writeCatalogRecords(home, [installed[0]!, coherent[1]!]);
+  const legacy = await cli(["load", "example__skills__compliance-os/review"]);
+  assert.equal(legacy.code, 0, legacy.stderr);
+  assert.ok(legacy.stdout.includes(initial));
+  const addToMixedCommits = await cli(["install", "example/skills/skills"]);
+  assert.equal(addToMixedCommits.code, 1);
+  assert.match(addToMixedCommits.stderr, /repository has mixed revisions; run: margrave update example__skills__compliance-os\n/u);
+  assert.ok(addToMixedCommits.stderr.includes(initial));
+  assert.ok(addToMixedCommits.stderr.includes(current));
+  const bulk = await cli(["update"]);
+  assert.equal(bulk.code, 0, bulk.stderr);
+  assert.deepEqual(
+    catalogRecords(home).map(({ commit }) => commit),
+    [current, current],
+  );
+
+  const reconciled = catalogRecords(home);
+  writeCatalogRecords(home, [reconciled[0]!, { ...reconciled[1]!, ref: "refs/tags/main" }]);
+  const mixedPins = catalogRecords(home);
+  const addToMixedPins = await cli(["install", "example/skills/skills"]);
+  assert.equal(addToMixedPins.code, 1);
+  assert.match(addToMixedPins.stderr, /repository has mixed revisions/u);
+  const bulkWithMixedPins = await cli(["update"]);
+  assert.equal(bulkWithMixedPins.code, 1);
+  assert.match(bulkWithMixedPins.stderr, /refs\/tags\/main/u);
+  assert.deepEqual(catalogRecords(home), mixedPins);
+  const targeted = await cli(["update", "example__skills__ra-qm-team", "--ref", "refs/heads/main"]);
+  assert.equal(targeted.code, 0, targeted.stderr);
+  assert.deepEqual(
+    catalogRecords(home).map(({ id, ref, commit, selection }) => [id, ref, commit, selection]),
+    coherent.map(({ id, ref, commit, selection }) => [id, ref, commit, selection]),
+  );
+  const loadedBeforeRefusal = await cli(["load", "example__skills__ra-qm-team/audit"]);
+  const before = catalogRecords(home);
+  const rows = indexRows(home);
+  await writeSkill(path.join(repo.dir, "team"), "audit", "Refused audit", "FAKE-CRIT new-critical-rule\n");
+  await git(repo.dir, "commit", "-qam", "introduce critical finding");
+  const refused = await cli(["update", "example__skills__compliance-os", "--allow-unsafe"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /refused: new critical or unreadable findings/u);
+  assert.deepEqual(catalogRecords(home), before);
+  assert.deepEqual(indexRows(home), rows);
+
+  await rm(path.join(repo.dir, "ra-qm-team"));
+  await symlink(repo.dir, path.join(repo.dir, "ra-qm-team"));
+  await git(repo.dir, "commit", "-qam", "point second scope outside");
+  const outside = await cli(["update", "example__skills__compliance-os"]);
+  assert.equal(outside.code, 1);
+  assert.match(outside.stderr, /refused subpath "ra-qm-team": resolves outside the clone/u);
+  assert.deepEqual(catalogRecords(home), before);
+  assert.deepEqual(indexRows(home), rows);
+  assert.equal((await cli(["load", "example__skills__ra-qm-team/audit"])).stdout, loadedBeforeRefusal.stdout);
+});
+
+test("Git install refuses an equivalent spelling and distinguishes a port collision", async (t) => {
+  const home = await disposableHome(t);
+  const fakeBin = await fakeRipwire();
+  const repo = await makeRepo();
+  t.after(async () => {
+    await Promise.all([repo.dir, fakeBin].map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+  const remote = "https://github.com/example/skills.git";
+  const extra = {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${repo.url}.insteadOf`,
+    GIT_CONFIG_VALUE_0: remote,
+  };
+  const cli = (args: string[]) => runCli(args, { home, fakeBin, extra });
+  const installed = await cli(["install", remote]);
+  assert.equal(installed.code, 0, installed.stderr);
+  const sources = catalogRecords(home);
+  const rows = indexRows(home);
+  for (const spec of ["example/skills", "git@github.com:EXAMPLE/SKILLS.git", "https://github.com:443/example/skills"]) {
+    const duplicate = await cli(["install", spec]);
+    assert.equal(duplicate.code, 1);
+    assert.match(
+      duplicate.stderr,
+      /source github\.com__example__skills is already installed; run: margrave update github\.com__example__skills/u,
+    );
+  }
+  const port = await cli(["install", "https://github.com:8443/example/skills.git"]);
+  assert.equal(port.code, 1);
+  assert.match(port.stderr, /source ID collision: github\.com__example__skills/u);
+  assert.deepEqual(catalogRecords(home), sources);
+  assert.deepEqual(indexRows(home), rows);
+});
 
 test("CLI Git direct install, check, update, list and remove", async (t) => {
   const home = await disposableHome(t);

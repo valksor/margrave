@@ -41,7 +41,7 @@ const USAGE = `usage: margrave <command>
 
   install <spec> [--ref R] [--allow-unsafe] [--skill NAME ...]   add a skill source (owner/repo[/sub/path], git URL, or local path)
   prepare <dir> --wrap-json <path> ... --output <dir>   prepare a separate pack with wrapped JSON data
-  update [source] [--ref R] [--allow-unsafe] [--skill NAME ...]  refresh one source, or all
+  update [source] [--ref R] [--allow-unsafe] [--skill NAME ...]  refresh one Git repository or local source, or all
   check [source] [--json]                     check for updates and installed-file drift
   lock export [--source <id> ...]             export installed Git sources
   lock restore <file> [--accept-scan HASH]    restore locked Git sources

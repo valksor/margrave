@@ -14,11 +14,15 @@ import {
   catalogSetup,
   cliSnapshot,
   copyLegacyStoreFixture,
+  disposableHome,
+  gitSourceRecord,
   head,
   makeRepo,
+  newEntry,
   NO_VENDORED_PRELOAD,
   ROOT,
   runCli,
+  seedIndex,
   sourceId,
   stdioTestEnv,
   tmp,
@@ -143,6 +147,51 @@ async function startServer(
   assert.match(line, /^margrave HTTP listening on http:\/\//u);
   return { base: line.replace("margrave HTTP listening on ", ""), stop };
 }
+
+test("HTTP skill catalog groups siblings and keeps private Git metadata out of the response", async (t) => {
+  const home = await disposableHome(t);
+  const first = {
+    ...gitSourceRecord("alirezarezvani__claude-skills__compliance-os__skills", "PRIVATE-SPEC"),
+    url: "https://private-token@github.com/alirezarezvani/claude-skills.git",
+    subpath: "PRIVATE-PATH",
+    ref: "refs/heads/main",
+  };
+  const second = {
+    ...first,
+    id: "alirezarezvani__claude-skills__ra-qm-team__skills",
+    url: "git@github.com:ALIREZAREZVANI/claude-skills.git",
+    subpath: "ra-qm-team/skills",
+  };
+  const unrelated = {
+    ...first,
+    id: "elsewhere__claude-skills",
+    url: "https://internal.example/elsewhere/claude-skills.git",
+  };
+  const otherScope = { ...unrelated, id: "elsewhere__claude-skills__other", subpath: "other" };
+  await seedIndex(
+    [newEntry(first.id, "review"), newEntry(second.id, "audit"), newEntry(unrelated.id, "other"), newEntry(otherScope.id, "separate")],
+    [first, second, unrelated, otherScope],
+  );
+  const { base } = await startServer(t, { MARGRAVE_HOME: home, MARGRAVE_ALLOWED_HOSTS: "", MARGRAVE_ALLOWED_ORIGINS: "" });
+  const response = await fetch(`${base}/skills.json`);
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  for (const privateValue of ["private-token", "internal.example", "PRIVATE-SPEC", "PRIVATE-PATH", "/x/"]) {
+    assert.ok(!body.includes(privateValue));
+  }
+  const { bundles, sources, skills } = JSON.parse(body);
+  assert.equal(bundles.length, 2);
+  assert.match(bundles[0].id, /^[0-9a-f]{64}$/u);
+  assert.equal(bundles[0].label, "alirezarezvani/claude-skills");
+  assert.deepEqual(bundles[0].sources, [first.id, second.id]);
+  assert.equal(bundles[1].label, unrelated.id);
+  assert.deepEqual(bundles[1].sources, [unrelated.id, otherScope.id]);
+  assert.deepEqual(
+    sources.map((source: { id: string }) => source.id),
+    [first.id, second.id, unrelated.id, otherScope.id],
+  );
+  assert.equal(skills.length, 4);
+});
 
 test("HTTP skill catalog matches CLI output and checks access", async (t) => {
   const { home, fakeBin, dir, id, mg } = await catalogSetup();

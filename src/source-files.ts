@@ -250,12 +250,24 @@ export async function checkIndex(sources: readonly SourceRecord[]): Promise<void
   if (0 < sources.length) (await openIndexRead()).close();
 }
 
-/** Build and publish the next catalog while holding the separate writer lock. */
-export async function commit(
+export type CatalogWrite = (
   change: (fresh: SourceRecord[], db: DatabaseSync) => SourceRecord[] | undefined | Promise<SourceRecord[] | undefined>,
   rollback?: () => Promise<void>,
-): Promise<void> {
+) => Promise<void>;
+
+/** Multiple catalog publications can share the same writer lock. */
+export async function withCatalogWriter<T>(fn: (write: CatalogWrite) => Promise<T>): Promise<T> {
   const lock = await writerLock();
+  try {
+    return await fn(publishChange);
+  } finally {
+    lock.close();
+  }
+}
+
+export const commit: CatalogWrite = (change, rollback) => withCatalogWriter((write) => write(change, rollback));
+
+const publishChange: CatalogWrite = async (change, rollback) => {
   let db: DatabaseSync | undefined;
   let file: string | undefined;
   try {
@@ -288,16 +300,10 @@ export async function commit(
     }
     throw err;
   } finally {
-    try {
-      if (true === db?.isOpen) db.close();
-      if (file !== undefined) {
-        await cleanupCatalogTemps();
-      }
-    } finally {
-      lock.close();
-    }
+    if (true === db?.isOpen) db.close();
+    if (file !== undefined) await cleanupCatalogTemps();
   }
-}
+};
 
 export function logWarnings(ctx: Pick<Ctx, "log">, warnings: readonly string[]): void {
   for (const w of warnings) ctx.log(`warning: ${esc(w)}`);

@@ -107,6 +107,24 @@ export function localId(realPath: string): string {
   return checkId(`local__${sanitizeId(path.basename(realPath))}-${hash}`);
 }
 
+export function githubRepository(url: string): string | undefined {
+  const match = /^(?:https:\/\/(?:[^/?#@\s]+@)?github\.com(?::443)?\/|git@github\.com:)([a-z0-9-]+)\/([a-z0-9._-]+?)(?:\.git)?\/?$/iu.exec(
+    url,
+  );
+  if (null === match) return undefined;
+  return `${match[1]}/${match[2]}`.toLowerCase();
+}
+
+export function gitRepositoryKey(url: string): string {
+  const github = githubRepository(url);
+  return github === undefined ? `remote:${url}` : `github:${github}`;
+}
+
+export function repositorySources(sources: readonly SourceRecord[], url: string): SourceRecord[] {
+  const key = gitRepositoryKey(url);
+  return sources.filter((s) => "git" === s.kind && gitRepositoryKey(s.url as string) === key);
+}
+
 const GIT_ENV_PROTOCOLS = "https:ssh:git:file";
 export const qualifiedRef = (ref: string | null): ref is `refs/heads/${string}` | `refs/tags/${string}` =>
   /^refs\/(heads|tags)\//u.test(String(ref));
@@ -151,6 +169,14 @@ export async function gitClone(url: string, ref: string | null, dest: string): P
   return (await git(["-C", dest, "rev-parse", "HEAD"])).trim();
 }
 
+export async function gitCloneCommit(url: string, commit: string, dest: string): Promise<void> {
+  await git(["init", "--quiet", ...(64 === commit.length ? ["--object-format=sha256"] : []), dest]);
+  await git(["-C", dest, "remote", "add", "origin", url]);
+  await git(["-C", dest, "fetch", "--depth", "1", "origin", commit]);
+  await git(["-C", dest, "checkout", "--detach", "FETCH_HEAD"]);
+  if ((await git(["-C", dest, "rev-parse", "HEAD"])).trim() !== commit) throw new MargraveError("Git returned a different commit");
+}
+
 export async function installedRef(clone: string, ref: string | null): Promise<string> {
   if (qualifiedRef(ref)) return ref;
   if (null === ref) return (await git(["-C", clone, "symbolic-ref", "HEAD"])).trim();
@@ -181,8 +207,8 @@ export async function validateGitRef(ref: string, message?: string): Promise<voi
   }
 }
 
-export async function remoteRefs(url: string, ref: string): Promise<Map<string, string>> {
-  const names = [ref];
+export async function remoteRefs(url: string, ref: string, ...otherRefs: string[]): Promise<Map<string, string>> {
+  const names = [ref, ...otherRefs];
   let output: string;
   try {
     output = await git(["ls-remote", "--", url, ...names, ...names.map((name) => `${name}^{}`)]);

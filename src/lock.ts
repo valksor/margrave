@@ -5,9 +5,18 @@ import type { DatabaseSync } from "node:sqlite";
 import { scanFailure, scanSource } from "./scan.ts";
 import { scanInventory, scanWithRipwire } from "./safety.ts";
 import type { ScanOutcome } from "./safety.ts";
-import { git } from "./source-git.ts";
-import { commit, gitDir, logWarnings, ownedStage, resolveScanRoot, selectSkills, syncSnapshot, toEntries } from "./source-files.ts";
-import type { Ctx } from "./source-files.ts";
+import { gitCloneCommit, gitRepositoryKey, repositorySources } from "./source-git.ts";
+import {
+  gitDir,
+  logWarnings,
+  ownedStage,
+  resolveScanRoot,
+  selectSkills,
+  syncSnapshot,
+  toEntries,
+  withCatalogWriter,
+} from "./source-files.ts";
+import type { CatalogWrite, Ctx } from "./source-files.ts";
 import {
   MargraveError,
   atomicWrite,
@@ -152,11 +161,7 @@ async function stageLockedCommit(
 ): Promise<{ dir: string; entries: NewEntry[]; scan: Awaited<ReturnType<typeof scanWithRipwire>> }> {
   const clone = path.join(stage, source.id);
   try {
-    await git(["init", "--quiet", ...(64 === source.commit.length ? ["--object-format=sha256"] : []), clone]);
-    await git(["-C", clone, "remote", "add", "origin", source.url]);
-    await git(["-C", clone, "fetch", "--depth", "1", "origin", source.commit]);
-    await git(["-C", clone, "checkout", "--detach", "FETCH_HEAD"]);
-    if ((await git(["-C", clone, "rev-parse", "HEAD"])).trim() !== source.commit) throw new Error();
+    await gitCloneCommit(source.url, source.commit, clone);
   } catch {
     throw new MargraveError(`locked commit is unavailable for ${source.id}; restore a known-good backup`);
   }
@@ -320,10 +325,15 @@ function markerFor(source: LockedSource, plan: RestorePlan): PendingRestore {
   };
 }
 
-async function publishSource(source: LockedSource, plan: RestorePlan): Promise<void> {
+async function publishSource(
+  source: LockedSource,
+  plan: RestorePlan,
+  write: CatalogWrite,
+  validate: (fresh: SourceRecord[], writer: DatabaseSync) => Promise<void>,
+): Promise<void> {
   const destination = gitDir(plan.record);
-  await commit(async (fresh, writer) => {
-    await checkPublication(source, plan, fresh, writer);
+  await write(async (fresh, writer) => {
+    await validate(fresh, writer);
     if (plan.verified) return undefined;
     if (plan.marker === undefined) {
       if (plan.record.reviewedScan !== undefined) {
@@ -349,9 +359,9 @@ async function publishSource(source: LockedSource, plan: RestorePlan): Promise<v
   });
 }
 
-async function clearMarker(source: LockedSource, expected: PendingRestore): Promise<void> {
+async function clearMarker(source: LockedSource, expected: PendingRestore, write: CatalogWrite): Promise<void> {
   let removed = false;
-  await commit(
+  await write(
     async () => {
       const marker = await readPending(source);
       if (JSON.stringify(marker) !== JSON.stringify(expected))
@@ -366,6 +376,57 @@ async function clearMarker(source: LockedSource, expected: PendingRestore): Prom
   );
 }
 
+function validateRestoreRepositories(sources: readonly SourceRecord[], incoming: readonly LockedSource[]): void {
+  const grouped = Map.groupBy(incoming, (source) => gitRepositoryKey(source.url));
+  for (const group of grouped.values()) {
+    const first = group[0]!;
+    const installed = repositorySources(sources, first.url);
+    const incomingIds = new Set(group.map((source) => source.id));
+    const siblings = installed.filter((source) => !incomingIds.has(source.id));
+    if ([...siblings, ...group].some((source) => source.commit !== first.commit || source.ref !== first.ref)) {
+      throw new MargraveError(`restore would mix repository revisions for ${first.id}`);
+    }
+
+    const ids = new Set(installed.map((source) => source.id));
+    const paths = new Set(installed.map((source) => source.subpath));
+    for (const source of group) {
+      if (ids.has(source.id)) continue;
+      if (paths.has(source.subpath)) throw new MargraveError(`restore would add a second ID for the Git scope of ${source.id}`);
+      paths.add(source.subpath);
+    }
+  }
+}
+
+async function publishRestore(
+  sources: readonly LockedSource[],
+  plans: ReadonlyMap<string, RestorePlan>,
+  report: (line: string) => void,
+): Promise<void> {
+  const validateFirst = async (fresh: SourceRecord[], writer: DatabaseSync): Promise<void> => {
+    // Check the whole lock before the first publication. Other writers cannot enter
+    // until publication and journal cleanup finish.
+    validateRestoreRepositories(fresh, sources);
+    for (const item of sources) await checkPublication(item, plans.get(item.id)!, fresh, writer);
+  };
+  let completed = 0;
+  try {
+    await withCatalogWriter(async (write) => {
+      for (const source of sources) {
+        const plan = plans.get(source.id)!;
+        const validate = (fresh: SourceRecord[], writer: DatabaseSync): Promise<void> =>
+          0 === completed ? validateFirst(fresh, writer) : checkPublication(source, plan, fresh, writer);
+        await publishSource(source, plan, write, validate);
+        report(`${plan.verified ? "already restored" : "restored"} ${source.id}`);
+        completed++;
+        if (plan.marker !== undefined || !plan.verified) await clearMarker(source, plan.marker ?? markerFor(source, plan), write);
+      }
+    });
+  } catch (err) {
+    if (0 < completed) throw new MargraveError(`restore partially completed: ${err instanceof Error ? err.message : String(err)}`);
+    throw err;
+  }
+}
+
 export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: string) => void, fingerprint?: string): Promise<void> {
   if (fingerprint !== undefined && 1 !== lock.sources.length) throw new MargraveError("--accept-scan requires exactly one locked source");
   const pending = new Map<string, PendingRestore | undefined>();
@@ -374,19 +435,19 @@ export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: strin
   const review = 1 === lock.sources.length ? { fingerprint } : undefined;
   await ensureDirs();
   const stage = await ownedStage("restore-");
-  let completed = 0;
   try {
     const plans = new Map<string, RestorePlan>();
     const db = await openCatalogReadOptional();
     try {
-      const initial = null === db ? undefined : catalogSources(db);
+      const initial = null === db ? [] : catalogSources(db);
+      validateRestoreRepositories(initial, lock.sources);
       for (const source of lock.sources) {
         plans.set(
           source.id,
           await preflightSource(
             source,
             pending.get(source.id),
-            initial?.find((s) => s.id === source.id),
+            initial.find((s) => s.id === source.id),
             db,
             stage.dir,
             ctx,
@@ -397,16 +458,7 @@ export async function restoreLock(lock: LockFile, ctx: Ctx, report: (line: strin
     } finally {
       db?.close();
     }
-    for (const source of lock.sources) {
-      const plan = plans.get(source.id) as RestorePlan;
-      await publishSource(source, plan);
-      report(`${plan.verified ? "already restored" : "restored"} ${source.id}`);
-      completed++;
-      if (plan.marker !== undefined || !plan.verified) await clearMarker(source, plan.marker ?? markerFor(source, plan));
-    }
-  } catch (err) {
-    if (0 < completed) throw new MargraveError(`restore partially completed: ${err instanceof Error ? err.message : String(err)}`);
-    throw err;
+    await publishRestore(lock.sources, plans, report);
   } finally {
     await stage.close();
   }

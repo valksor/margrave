@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { esc } from "./safety.ts";
 import type { Ctx } from "./source-files.ts";
 import { checkIndex, commit, diffEntries, findSource, scanInstalledSource } from "./source-files.ts";
-import { trackingRef } from "./source-git.ts";
+import { gitRepositoryKey, githubRepository, trackingRef } from "./source-git.ts";
 import type { NewEntry, SourceRecord } from "./store-files.ts";
 import {
   catalogSources,
@@ -13,7 +13,7 @@ import {
   readSources,
   skillHashes,
 } from "./catalog.ts";
-import { MargraveError } from "./store-files.ts";
+import { MargraveError, sha256 } from "./store-files.ts";
 
 interface CheckResult {
   id: string;
@@ -185,7 +185,23 @@ export async function listSources(
 export async function listSkillCatalog(): Promise<{
   sources: (Pick<SourceRecord, "id" | "kind" | "ref" | "commit"> & { skillCount: number })[];
   skills: ListedSkill[];
+  bundles?: { id: string; label: string; sources: string[] }[];
 }> {
   const { sources, skills } = await listSources(true);
-  return { sources: sources.map(({ id, kind, ref, commit: sha, skillCount }) => ({ id, kind, ref, commit: sha, skillCount })), skills };
+  const grouped = Map.groupBy(
+    sources.filter((source) => "git" === source.kind),
+    (source) => gitRepositoryKey(source.url as string),
+  );
+  const bundles = [];
+  for (const members of grouped.values()) {
+    if (2 > members.length) continue;
+    const first = members[0]!;
+    const label = githubRepository(first.url as string) ?? first.id;
+    bundles.push({ id: sha256(label), label, sources: members.map((source) => source.id) });
+  }
+  return {
+    sources: sources.map(({ id, kind, ref, commit: sha, skillCount }) => ({ id, kind, ref, commit: sha, skillCount })),
+    skills,
+    ...(0 < bundles.length ? { bundles } : {}),
+  };
 }
