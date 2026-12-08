@@ -30,7 +30,7 @@
   "engines": {
     "node": ">=26"
   },
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "prepare": "GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0 lefthook install",
     "build": "tsrs && chmod +x dist/cli.js && node scripts/ensure-ripwire.mjs",
@@ -47,21 +47,21 @@
     "knip": "knip"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "stemmer": "2.0.1",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@stryker-mutator/core": "10.1.1",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "c8": "12.0.0",
     "esbuild": "0.28.2",
-    "knip": "6.53.0",
+    "knip": "6.55.0",
     "lefthook": "2.3.2",
     "oxlint": "1.97.0",
     "prettier": "3.10.2",
-    "tsrs": "7.1.0-rc.1"
+    "tsrs": "7.1.0-rc.3"
   }
 }
