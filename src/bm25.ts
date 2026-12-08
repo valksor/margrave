@@ -5,8 +5,8 @@ export const FIELDS = ["name", "description", "headings", "body"] as const;
 export type Field = (typeof FIELDS)[number];
 
 export const FIELD_WEIGHTS: Readonly<Record<Field, number>> = {
-  name: 3,
-  description: 2,
+  name: 2,
+  description: 5,
   headings: 1,
   body: 0.3,
 };

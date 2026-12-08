@@ -13,7 +13,7 @@ import {
 } from "../src/bm25.ts";
 
 test("ranking weights match the documented BM25 policy", () => {
-  assert.deepEqual(FIELD_WEIGHTS, { name: 3, description: 2, headings: 1, body: 0.3 });
+  assert.deepEqual(FIELD_WEIGHTS, { name: 2, description: 5, headings: 1, body: 0.3 });
 });
 
 test("Unicode terms normalize identically in the query and FTS vocabulary", () => {

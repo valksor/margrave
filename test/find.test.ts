@@ -26,14 +26,14 @@ test("ranking favors metadata coverage and source diversity", async (t) => {
     ["a-presets/one", "Audit design system", ["typography spacing color tokens"]],
     ["a-presets/two", "Audit design system", ["typography spacing color tokens"]],
     ["a-presets/three", "Audit design system", ["typography spacing color tokens"]],
-    ["b-audit/design-system", `Audit design system typography spacing color tokens ${"guidance ".repeat(12)}`, []],
+    ["b-audit/design-system", `Audit design system typography spacing color tokens ${"guidance ".repeat(40)}`, []],
     ["c-audit/review", "Audit design system", ["typography spacing color tokens"]],
     ["d-specialist/concise", "Zephyr deployment", ["Zephyr deployment rollback recovery ".repeat(12)]],
     ["e-general/broad", `Zephyr deployment rollback recovery ${"generic guidance ".repeat(20)}`, []],
     ["f-strong/first", "Inspect nebula engines", ["Inspect nebula engines", "Inspect nebula engines"]],
-    ["f-strong/second", "Inspect nebula engines", ["Inspect nebula engines"]],
+    ["f-strong/second", "Inspect nebula engines", ["Inspect nebula engines from maintenance records"]],
     ["g-weak/third", `Inspect nebula engines ${"general guidance ".repeat(20)}`, []],
-    ["h-equal/early", "Calibrate quantum sensors", []],
+    ["h-equal/early", "Calibrate quantum sensors", ["Setup and prerequisites"]],
     ["i-equal/later", "Calibrate quantum sensors", ["Calibrate quantum sensors"]],
   ] as const;
   insertSkills(

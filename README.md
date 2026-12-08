@@ -397,7 +397,7 @@ Use `general` to search across all visible installed skills. A technology catego
 
 Categories are case-insensitive and have a limit of 1,024 characters. Values such as `C`, `C++`, and `C#` have no searchable terms. Use a spelling such as `cpp` or `csharp` if it appears in the skill name or headings.
 
-Margrave scores results with weighted SQLite FTS5 BM25. Field weights are name 3, description 2, headings 1, and body 0.3. The index uses the first 2,000 body tokens. Margrave normalizes Unicode text, preserves accents, and applies English stemming to ASCII words.
+Margrave scores results with weighted SQLite FTS5 BM25. Field weights are name 2, description 5, headings 1, and body 0.3. The index uses the first 2,000 body tokens. Margrave normalizes Unicode text, preserves accents, and applies English stemming to ASCII words.
 
 Exact name and ID matches rank first among skills that pass the category and source filters. The comparison ignores case. Exact matches receive a fixed score bonus of 10. A query uses at most 32 distinct tokens, in the order they appear.
 
