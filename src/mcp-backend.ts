@@ -3,13 +3,18 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { createConnection, createServer as createListener, Socket } from "node:net";
+import { userInfo } from "node:os";
 import path from "node:path";
 import { isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
+import { getCACertificates } from "node:tls";
+import { parseJSONRPCMessage } from "@modelcontextprotocol/server";
+import type { JSONRPCMessage } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
+import { SCHEMA_VERSION } from "./catalog.ts";
 import { createServer, validateSessionOptions, version } from "./mcp.ts";
 import type { ServerOptions } from "./mcp.ts";
 import { createHostedClient } from "./mcp-hosted-client.ts";
@@ -19,22 +24,28 @@ import { home } from "./store-files.ts";
 
 const HANDSHAKE_MS = 10_000;
 const STARTUP_MS = 30_000;
+const MIGRATION_MS = 120_000;
 const IDLE_MS = 2_000;
 const DRAIN_MS = 30_000;
 const MAX_HANDSHAKE = 16_384;
+const MAX_SESSION_SETTINGS = 1024 * 1024;
+const MAX_MCP_FRAME = 10 * 1024 * 1024;
+const IPC_PROTOCOL = `1:${SCHEMA_VERSION}`;
 
 const settingsSchema = z.strictObject({
   allowedSources: z.array(z.string()).optional(),
   skillsSh: z.boolean(),
-  hosted: z.strictObject({ url: z.string(), token: z.string().optional() }).optional(),
+  hosted: z.strictObject({ url: z.string(), token: z.string().optional(), ca: z.array(z.string()) }).optional(),
 });
+const startupSchema = z.strictObject({ diagnostic: z.string().optional(), error: z.string().optional() });
 const greetingSchema = z.strictObject({
+  ...startupSchema.shape,
   endpoint: z.string(),
   version: z.string(),
-  diagnostic: z.string().optional(),
-  error: z.string().optional(),
+  protocol: z.string().optional(),
 });
 const acknowledgementSchema = z.strictObject({ ok: z.boolean(), error: z.string().optional() });
+const cancellationSchema = z.object({ requestId: z.union([z.string(), z.int()]), reason: z.string().optional() });
 
 type Paths = { dir: string; socket: string; lock: string; endpoint: string; store: string };
 
@@ -57,8 +68,32 @@ async function paths(): Promise<Paths> {
   }
   const store = path.join(existing, ...missing);
   const endpoint = createHash("sha256").update(store).digest("hex");
-  const dir = path.join("/tmp", `margrave-${uid}-${endpoint.slice(0, 24)}`);
+  const dir = await runtimeDirectory(endpoint, uid);
   return { dir, socket: path.join(dir, "mcp.sock"), lock: path.join(dir, "process.db"), endpoint, store };
+}
+
+async function runtimeDirectory(endpoint: string, uid: number): Promise<string> {
+  const root = path.join(userInfo().homedir, ".margrave-mcp");
+  const privateDir = path.join(root, endpoint.slice(0, 24));
+  const legacyDir = path.join("/tmp", `margrave-${uid}-${endpoint.slice(0, 24)}`);
+  // Use the macOS Unix socket limit on both supported platforms.
+  if (103 < Buffer.byteLength(path.join(privateDir, "mcp.sock"))) return legacyDir;
+  if (!(await checkEntry(privateDir, "directory"))) {
+    const legacy = await lstat(legacyDir).catch((error: NodeJS.ErrnoException) => {
+      if ("ENOENT" !== error.code) throw error;
+      return undefined;
+    });
+    if (legacy?.uid === uid && legacy.isDirectory() && 0 === (legacy.mode & 0o077)) return legacyDir;
+  }
+  try {
+    await createPrivateDirectory(root);
+    await createPrivateDirectory(privateDir);
+    return privateDir;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if ("EACCES" !== code && "EROFS" !== code) throw error;
+    return legacyDir;
+  }
 }
 
 async function checkEntry(file: string, kind: "directory" | "socket" | "file"): Promise<boolean> {
@@ -75,13 +110,17 @@ async function checkEntry(file: string, kind: "directory" | "socket" | "file"): 
   return true;
 }
 
-async function prepareRuntime(p: Paths): Promise<void> {
+async function createPrivateDirectory(dir: string): Promise<void> {
   try {
-    await mkdir(p.dir, { mode: 0o700 });
+    await mkdir(dir, { mode: 0o700 });
   } catch (error) {
     if ("EEXIST" !== (error as NodeJS.ErrnoException).code) throw error;
   }
-  if (!(await checkEntry(p.dir, "directory"))) throw new Error(`missing local MCP directory: ${p.dir}`);
+  if (!(await checkEntry(dir, "directory"))) throw new Error(`missing local MCP directory: ${dir}`);
+}
+
+async function prepareRuntime(p: Paths): Promise<void> {
+  await createPrivateDirectory(p.dir);
   await checkEntry(p.lock, "file");
   await checkEntry(p.socket, "socket");
 }
@@ -105,26 +144,25 @@ async function createLock(p: Paths): Promise<DatabaseSync | null> {
   }
 }
 
-function readLine(socket: Socket): Promise<string> {
+function readLine(socket: Socket, timeout = HANDSHAKE_MS, maximum = MAX_HANDSHAKE, waitFor = "handshake"): Promise<string> {
   return new Promise((resolve, reject) => {
     let buffer = Buffer.alloc(0);
-    const timer = setTimeout(() => finish(new Error("local MCP handshake timed out")), HANDSHAKE_MS);
+    const timer = setTimeout(() => finish(new Error(`local MCP ${waitFor} timed out`)), timeout);
     const finish = (error?: Error, line?: string): void => {
       clearTimeout(timer);
       socket.pause();
       socket.off("data", onData);
-      socket.off("error", onError);
+      socket.off("error", finish);
       socket.off("end", onEnd);
       socket.off("close", onEnd);
       if (error !== undefined) reject(error);
       else resolve(line!);
     };
-    const onError = (error: Error): void => finish(error);
     const onEnd = (): void => finish(new Error("local MCP connection closed during handshake"));
     const onData = (chunk: Buffer): void => {
       buffer = Buffer.concat([buffer, chunk]);
       const end = buffer.indexOf(10);
-      if (end > MAX_HANDSHAKE || (0 > end && buffer.length > MAX_HANDSHAKE)) {
+      if (end > maximum || (0 > end && buffer.length > maximum)) {
         finish(new Error("local MCP handshake is too large"));
       } else if (0 <= end) {
         const rest = buffer.subarray(end + 1);
@@ -134,7 +172,7 @@ function readLine(socket: Socket): Promise<string> {
       }
     };
     socket.on("data", onData);
-    socket.once("error", onError);
+    socket.once("error", finish);
     socket.once("end", onEnd);
     socket.once("close", onEnd);
     socket.resume();
@@ -145,6 +183,23 @@ function sendLine(socket: Socket, value: unknown): void {
   socket.write(`${JSON.stringify(value)}\n`);
 }
 
+class SocketTransport extends StdioServerTransport {
+  private readonly socket: Socket;
+
+  constructor(socket: Socket) {
+    super(socket, socket, { maxBufferSize: MAX_MCP_FRAME });
+    this.socket = socket;
+  }
+
+  override async close(): Promise<void> {
+    try {
+      await super.close();
+    } finally {
+      this.socket.destroySoon();
+    }
+  }
+}
+
 async function listen(
   socket: Socket,
   p: Paths,
@@ -152,21 +207,24 @@ async function listen(
 ): Promise<HostedClient | undefined> {
   socket.on("error", () => {});
   try {
+    socket.once("end", () => socket.end());
+    sendLine(socket, { endpoint: p.endpoint, version: version(), protocol: IPC_PROTOCOL });
     const startup = await ready;
-    if (socket.destroyed) return undefined;
-    sendLine(socket, { endpoint: p.endpoint, version: version(), ...startup });
+    if (socket.destroyed || socket.writableEnded) return undefined;
+    sendLine(socket, startup);
     if (startup.error !== undefined) {
       socket.end();
       return undefined;
     }
-    const { hosted: hostedSettings, ...options } = settingsSchema.parse(JSON.parse(await readLine(socket)));
+    const { hosted: hostedSettings, ...options } = settingsSchema.parse(
+      JSON.parse(await readLine(socket, HANDSHAKE_MS, MAX_SESSION_SETTINGS)),
+    );
     validateSessionOptions(options);
     const hosted = hostedSettings === undefined ? undefined : createHostedClient(hostedSettings, version());
     sendLine(socket, { ok: true });
     serveStdio(() => createServer(undefined, { ...options, hostedClient: hosted }), {
-      transport: new StdioServerTransport(socket, socket),
+      transport: new SocketTransport(socket),
     });
-    socket.once("end", () => socket.end());
     socket.resume();
     return hosted;
   } catch {
@@ -246,13 +304,11 @@ function launchBackend(store: string, failed: (message: string) => void): void {
     "GIT_CONFIG_GLOBAL",
     "GIT_CONFIG_NOSYSTEM",
     "NODE_V8_COVERAGE",
-    "NODE_EXTRA_CA_CERTS",
     "__STRYKER_ACTIVE_MUTANT__",
-    "FETCH_LOG",
   ]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
-  const args = isSea() ? ["--internal-mcp-backend"] : [...process.execArgv, process.argv[1]!, "--internal-mcp-backend"];
+  const args = isSea() ? ["--internal-mcp-backend"] : [process.argv[1]!, "--internal-mcp-backend"];
   const child = spawn(process.execPath, args, { detached: true, stdio: ["ignore", "ignore", "pipe"], env });
   let diagnostic = "";
   child.stderr.on("data", (chunk: Buffer) => {
@@ -277,33 +333,37 @@ async function connect(p: Paths): Promise<Socket> {
   });
 }
 
-function observeLines(onMessage: (message: Record<string, unknown>) => void): (chunk: Buffer) => void {
+function observeLines(onMessage: (message: JSONRPCMessage) => void, onOversize?: () => void): (chunk: Buffer) => void {
   let buffer = "";
   const decoder = new StringDecoder("utf8");
   return (chunk) => {
     buffer += decoder.write(chunk);
-    let end: number;
-    while (0 <= (end = buffer.indexOf("\n"))) {
-      const line = buffer.slice(0, end);
-      buffer = buffer.slice(end + 1);
+    for (;;) {
+      const end = buffer.indexOf("\n");
+      const line = 0 > end ? buffer : buffer.slice(0, end);
+      if (0 <= end) buffer = buffer.slice(end + 1);
+      if (Buffer.byteLength(line) > MAX_MCP_FRAME) {
+        if (0 > end) buffer = "";
+        onOversize?.();
+        return;
+      }
+      if (0 > end) return;
       try {
-        const message: unknown = JSON.parse(line);
-        if (null !== message && "object" === typeof message && !Array.isArray(message)) onMessage(message as Record<string, unknown>);
+        onMessage(parseJSONRPCMessage(JSON.parse(line)));
       } catch {
         // The SDK handles malformed MCP messages.
       }
     }
-    if (buffer.length > 10 * 1024 * 1024) buffer = "";
   };
 }
 
-export async function runBridge(settings: ServerOptions & { skillsSh: boolean; hosted?: HostedSettings }): Promise<void> {
-  const p = await paths();
-  const deadline = Date.now() + STARTUP_MS;
+async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Socket; legacy: boolean }> {
+  let deadline = Date.now() + STARTUP_MS;
+  let migrationDeadline: number | undefined;
   let nextLaunch = 0;
+  let launchAttempt = 0;
   let launchError: string | undefined;
-  let socket: Socket | undefined;
-  while (socket === undefined) {
+  for (;;) {
     await prepareRuntime(p);
     let candidate: Socket;
     try {
@@ -314,8 +374,9 @@ export async function runBridge(settings: ServerOptions & { skillsSh: boolean; h
       if (launchError !== undefined) throw new Error(launchError, { cause: error });
       if (Date.now() >= deadline) throw new Error("local MCP backend did not start", { cause: error });
       if (Date.now() >= nextLaunch) {
+        const attempt = ++launchAttempt;
         launchBackend(p.store, (message) => {
-          launchError ??= message;
+          if (launchAttempt === attempt) launchError ??= message;
         });
         nextLaunch = Date.now() + 1_000;
       }
@@ -326,13 +387,25 @@ export async function runBridge(settings: ServerOptions & { skillsSh: boolean; h
     try {
       const greeting = greetingSchema.parse(JSON.parse(await readLine(candidate)));
       if (greeting.endpoint !== p.endpoint) throw new Error("local MCP backend endpoint does not match this store");
-      if (greeting.version !== version())
+      // The first shared backend identified its local-only contract by package version.
+      const protocol = greeting.protocol ?? (!hybrid && /^0\.6\.5(?:-dirty)?$/.test(greeting.version) ? "1:4" : undefined);
+      if (protocol !== IPC_PROTOCOL)
         throw new Error(
-          "local MCP backend version differs. Close the other Margrave MCP clients, wait for the backend to exit, and reconnect",
+          "local MCP backend is incompatible. Close the other Margrave MCP clients, wait for the backend to exit, and reconnect",
         );
-      if (greeting.diagnostic !== undefined) process.stderr.write(greeting.diagnostic);
-      if (greeting.error !== undefined) throw new Error(greeting.error);
-      socket = candidate;
+      launchAttempt++;
+      launchError = undefined;
+      const legacy = greeting.protocol === undefined;
+      let startup: z.infer<typeof startupSchema> = greeting;
+      if (!legacy) {
+        migrationDeadline ??= Date.now() + MIGRATION_MS;
+        deadline = migrationDeadline;
+        const remaining = Math.max(1, deadline - Date.now());
+        startup = startupSchema.parse(JSON.parse(await readLine(candidate, remaining, MAX_HANDSHAKE, "store readiness")));
+      }
+      if (startup.diagnostic !== undefined) process.stderr.write(startup.diagnostic);
+      if (startup.error !== undefined) throw new Error(startup.error);
+      return { socket: candidate, legacy };
     } catch (error) {
       candidate.destroy();
       const code = (error as NodeJS.ErrnoException).code;
@@ -346,8 +419,12 @@ export async function runBridge(settings: ServerOptions & { skillsSh: boolean; h
       throw error;
     }
   }
+}
+
+export async function runBridge({ hosted, ...settings }: ServerOptions & { skillsSh: boolean; hosted?: HostedSettings }): Promise<void> {
+  const { socket, legacy } = await connectBackend(await paths(), hosted !== undefined);
   try {
-    sendLine(socket, settings);
+    sendLine(socket, hosted === undefined ? settings : { ...settings, hosted: { ...hosted, ca: getCACertificates("extra") } });
     const acknowledgementLine = await readLine(socket);
     let acknowledgement: z.infer<typeof acknowledgementSchema>;
     try {
@@ -361,7 +438,7 @@ export async function runBridge(settings: ServerOptions & { skillsSh: boolean; h
     throw error;
   }
 
-  const pending = new Set<string>();
+  const pending = new Map<string | number, string>();
   let ended = false;
   let drain: NodeJS.Timeout | undefined;
   const finish = (): void => {
@@ -372,16 +449,24 @@ export async function runBridge(settings: ServerOptions & { skillsSh: boolean; h
   };
   process.stdin.on(
     "data",
-    observeLines((message) => {
-      if ("string" === typeof message["method"] && ("string" === typeof message["id"] || "number" === typeof message["id"]))
-        pending.add(JSON.stringify(message["id"]));
-    }),
+    observeLines(
+      (message) => {
+        if (!("method" in message)) return;
+        if ("id" in message) pending.set(message.id, message.method);
+        else if ("notifications/cancelled" === message.method) {
+          const cancellation = cancellationSchema.safeParse(message.params);
+          if (cancellation.success && "initialize" !== pending.get(cancellation.data.requestId))
+            pending.delete(cancellation.data.requestId);
+        }
+      },
+      legacy ? () => socket.destroy() : undefined,
+    ),
   );
   socket.on(
     "data",
     observeLines((message) => {
-      if (message["method"] === undefined && ("string" === typeof message["id"] || "number" === typeof message["id"])) {
-        pending.delete(JSON.stringify(message["id"]));
+      if (!("method" in message) && "id" in message && null != message.id) {
+        pending.delete(message.id);
         finish();
       }
     }),

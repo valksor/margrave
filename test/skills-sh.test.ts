@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -416,7 +418,18 @@ test("CLI, stdio and hosted support catalog opt-in", async (t) => {
   await writeFile(fetchLog, "");
   await writeFile(
     preload,
-    `import { appendFileSync } from "node:fs"; globalThis.fetch = async (input) => { appendFileSync(process.env.FETCH_LOG, "fetch\\n"); if (new URL(input).searchParams.get("q") !== "terraform modules") throw new Error("wrong query"); return Response.json({ skills: [{ source: "owner/repo", skillId: "skill" }] }); };\n`,
+    `import { appendFileSync } from "node:fs";
+import { Server } from "node:net";
+const listen = Server.prototype.listen;
+Server.prototype.listen = function (...args) {
+  this.once("listening", () => process.stdout.write("ready\\n"));
+  return listen.apply(this, args);
+};
+globalThis.fetch = async (input) => {
+  appendFileSync(process.env.FETCH_LOG, "fetch\\n");
+  if (new URL(input).searchParams.get("q") !== "terraform modules") throw new Error("wrong query");
+  return Response.json({ skills: [{ source: "owner/repo", skillId: "skill" }] });
+};\n`,
   );
   t.after(async () => {
     globalThis.fetch = originalFetch;
@@ -466,11 +479,24 @@ test("CLI, stdio and hosted support catalog opt-in", async (t) => {
     /skills\.sh suggestions\n  https:\/\/skills\.sh\/owner\/repo\/skill\n  Manual install: margrave install owner\/repo/u,
   );
   const client = new Client({ name: "test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  const env = stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, ...extra });
+  const backend = spawn(process.execPath, [...nodeArgs, CLI, "--internal-mcp-backend"], { env, stdio: ["ignore", "pipe", "inherit"] });
+  const exited = once(backend, "exit");
+  t.after(async () => {
+    if (null === backend.exitCode && null === backend.signalCode) backend.kill();
+    await exited;
+  });
+  await Promise.race([
+    once(backend.stdout, "data"),
+    exited.then(() => {
+      throw new Error("Mock backend exited before startup");
+    }),
+  ]);
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: ["--import", preload, CLI, "mcp"],
-      env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, ...extra }),
+      args: [CLI, "mcp"],
+      env,
     }),
   );
   try {

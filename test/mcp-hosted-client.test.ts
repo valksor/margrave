@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 import { createHostedClient, validateHostedSettings } from "../src/mcp-hosted-client.ts";
 
 function serve(handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>): ReturnType<typeof createServer> {
@@ -39,8 +40,8 @@ test("validates endpoint and token without exposing values", () => {
 
 test("shares initialization, preserves results, recovers, cancels and terminates", async (t) => {
   const methods: string[] = [];
-  let stall = false;
-  let aborted = false;
+  let stall: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  let disconnected = Promise.withResolvers<void>();
   const server = serve(async (req, res) => {
     if ("DELETE" === req.method) {
       methods.push("DELETE");
@@ -74,9 +75,18 @@ test("shares initialization, preserves results, recovers, cancels and terminates
       return;
     }
     if (stall) {
-      res.on("close", () => {
-        aborted = true;
-      });
+      res.on("close", disconnected.resolve);
+      stall.resolve();
+      return;
+    }
+    if ("large" === message.params?.name) {
+      res
+        .writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" })
+        .end(
+          gzipSync(
+            JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: "x".repeat(9 * 1024 * 1024) }] } }),
+          ),
+        );
       return;
     }
     if ("fail" === message.params?.name) {
@@ -121,17 +131,21 @@ test("shares initialization, preserves results, recovers, cancels and terminates
   assert.equal((await client.callTool("recover", {})).content[0]?.type, "text");
   assert.equal(methods.filter((method) => "initialize" === method).length, 2);
   assert.equal(methods.filter((method) => "tools/call" === method).length, 7);
-  stall = true;
+  assert.equal((await client.callTool("large", {})).isError, true);
+  assert.match(JSON.stringify(await client.callTool("recover", {})), /recover/u);
+  stall = Promise.withResolvers<void>();
   const controller = new AbortController();
   const pending = client.callTool("stall", {}, controller.signal);
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await stall.promise;
   controller.abort();
   assert.equal((await pending).isError, true);
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.equal(aborted, true);
+  await disconnected.promise;
+  stall = Promise.withResolvers<void>();
+  disconnected = Promise.withResolvers<void>();
   const pendingOnClose = client.callTool("close", {});
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await stall.promise;
   await client.close();
+  await disconnected.promise;
   assert.equal((await pendingOnClose).isError, true);
   assert.equal(methods.filter((method) => "DELETE" === method).length, 1);
 });

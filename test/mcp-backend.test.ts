@@ -2,23 +2,27 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createConnection, createServer } from "node:net";
+import type { Socket } from "node:net";
+import { userInfo } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { SCHEMA_VERSION } from "../src/catalog.ts";
 import { CLI, copyLegacyStoreFixture, runCli, stdioTestEnv, tmp } from "./helpers.ts";
 
 const envFor = (home: string, extra: Record<string, string> = {}) =>
   stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, ...extra });
 
-async function endpoint(home: string): Promise<{ dir: string; socket: string; endpoint: string }> {
+async function endpoint(home: string, accountHome = userInfo().homedir): Promise<{ dir: string; socket: string; endpoint: string }> {
   const hash = createHash("sha256")
     .update(await realpath(home))
     .digest("hex");
-  const dir = path.join("/tmp", `margrave-${process.getuid!()}-${hash.slice(0, 24)}`);
+  const dir = path.join(accountHome, ".margrave-mcp", hash.slice(0, 24));
   return { dir, socket: path.join(dir, "mcp.sock"), endpoint: hash };
 }
 
@@ -59,14 +63,36 @@ function bridge(home: string, extra: Record<string, string> = {}, nodeArgs: stri
       return message.result;
     },
     async initialize() {
-      await this.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+      const result = await this.request("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      });
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+      return result as { serverInfo: { version: string } };
     },
     async close() {
       if (null === child.exitCode && null === child.signalCode) child.stdin.end();
       await exited;
     },
   };
+}
+
+async function mockedBackend(t: { after: (callback: () => Promise<void>) => void }, home: string, preload: string, socket = "") {
+  const child = spawn(process.execPath, ["--import", preload, CLI, "--internal-mcp-backend"], { env: envFor(home), stdio: "ignore" });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    if (null === child.exitCode && null === child.signalCode) child.kill();
+    await exited;
+  });
+  const address = socket || (await endpoint(home)).socket;
+  await until(() =>
+    lstat(address).then(
+      (s) => s.isSocket(),
+      () => false,
+    ),
+  );
+  return { exited };
 }
 
 const toolList = (client: ReturnType<typeof bridge>) => client.request("tools/list", {});
@@ -113,18 +139,40 @@ test("concurrent bridges wait for one legacy migration and receive its diagnosti
   const root = await tmp("mg-shared-upgrade-");
   const home = path.join(root, "store");
   await copyLegacyStoreFixture(home);
-  const a = bridge(home);
-  const b = bridge(home);
+  const lock = new DatabaseSync(path.join(home, "writer-lock.db"));
+  lock.exec("BEGIN IMMEDIATE");
+  const preload = path.join(root, "short-handshake.mjs");
+  await writeFile(
+    preload,
+    `const original = globalThis.setTimeout;
+globalThis.setTimeout = (callback, timeout, ...args) => {
+  if (timeout > 10_000) {
+    process.stderr.write('Waiting for migration\\n');
+    original(() => process.stderr.write('Handshake window elapsed\\n'), 1_000).unref();
+  }
+  return original(callback, timeout === 10_000 ? 1_000 : timeout, ...args);
+};`,
+  );
+  const a = bridge(home, {}, ["--import", preload]);
+  const b = bridge(home, {}, ["--import", preload]);
   t.after(async () => {
+    if (lock.isOpen) lock.close();
     await Promise.all([a.close(), b.close()]);
     await rm(root, { recursive: true, force: true });
   });
-  await Promise.all([a.initialize(), b.initialize()]);
+  const sessions = Promise.all([a.initialize(), b.initialize()]);
+  void sessions.catch(() => {});
+  await until(() => Promise.resolve([a, b].every((client) => client.stderr().includes("Handshake window elapsed"))));
+  assert.equal(a.child.exitCode, null);
+  assert.equal(b.child.exitCode, null);
+  lock.close();
+  await sessions;
   const result = await a.request("tools/call", { name: "find_skills", arguments: { category: "general", task: "release upgrade" } });
   assert.match(JSON.stringify(result), /release-upgrade/u);
   assert.ok(JSON.stringify(await toolList(b)).includes("find_skills"));
   assert.equal((await readdir(root)).filter((name) => name.startsWith(".margrave-upgrade-v2-")).length, 1);
-  assert.match(a.stderr() + b.stderr(), /margrave: store upgraded\. Backup:/u);
+  assert.match(a.stderr(), /margrave: store upgraded\. Backup:/u);
+  assert.match(b.stderr(), /margrave: store upgraded\. Backup:/u);
 });
 
 test("migration failures reach waiting bridges", { timeout: 60_000 }, async (t) => {
@@ -205,7 +253,7 @@ test("unsafe lock and socket entries are rejected", { timeout: 60_000 }, async (
   for (const entry of ["process.db", "mcp.sock"]) {
     const home = await tmp("mg-shared-unsafe-");
     const p = await endpoint(home);
-    await mkdir(p.dir, { mode: 0o700 });
+    await mkdir(p.dir, { mode: 0o700, recursive: true });
     await symlink(path.join(home, "target"), path.join(p.dir, entry));
     const client = bridge(home);
     await client.exited;
@@ -216,67 +264,289 @@ test("unsafe lock and socket entries are rejected", { timeout: 60_000 }, async (
   }
 });
 
-test("incompatible backend rejects a new bridge without sending settings", { timeout: 60_000 }, async (t) => {
+test("incompatible IPC and catalog versions reject a bridge without receiving settings", { timeout: 60_000 }, async (t) => {
   const home = await tmp("mg-shared-version-");
   const p = await endpoint(home);
-  await mkdir(p.dir, { mode: 0o700 });
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
   let received = "";
+  const compatible = `1:${SCHEMA_VERSION}`;
+  let protocol = compatible;
+  let established: Socket | undefined;
+  const { createServer: createMcpServer, version } = await import("../src/mcp.ts");
   const listener = createServer((socket) => {
-    socket.on("data", (chunk: Buffer) => {
-      received += chunk.toString();
-    });
-    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: "incompatible" })}\n`);
+    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: version(), protocol })}\n`);
+    if (compatible === protocol) {
+      established = socket;
+      socket.write("{}\n");
+      const lines = createInterface({ input: socket });
+      lines.once("line", () => {
+        lines.close();
+        socket.write('{"ok":true}\n');
+        serveStdio(() => createMcpServer(), { transport: new StdioServerTransport(socket, socket) });
+        socket.resume();
+      });
+    } else
+      socket.on("data", (chunk: Buffer) => {
+        received += chunk.toString();
+      });
   });
   await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
   await chmod(p.socket, 0o600);
+  const active = bridge(home);
   t.after(async () => {
+    established?.destroy();
+    await active.close();
     await new Promise<void>((resolve) => listener.close(() => resolve()));
     await rm(p.dir, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   });
-  const client = bridge(home, { MARGRAVE_ALLOWED_SOURCES: "private-source" });
-  await client.exited;
-  assert.notEqual(client.child.exitCode, 0);
-  assert.match(client.stderr(), /version differs.*Close the other Margrave MCP clients/u);
-  assert.equal(received, "");
+  await active.initialize();
+  for (const candidate of [`other:${SCHEMA_VERSION}`, `1:${SCHEMA_VERSION + 1}`]) {
+    protocol = candidate;
+    const client = bridge(home, { MARGRAVE_ALLOWED_SOURCES: "private-source" }, [], ["--hosted-url", "https://example.test/mcp"]);
+    await client.exited;
+    assert.notEqual(client.child.exitCode, 0);
+    assert.match(client.stderr(), /backend is incompatible.*Close the other Margrave MCP clients/u);
+    assert.equal(received, "");
+    assert.ok(JSON.stringify(await toolList(active)).includes("find_skills"));
+  }
 });
 
-test("an incompatible backend leaves its existing session active until idle exit", { timeout: 60_000 }, async (t) => {
+test("compatible release versions share the listener while both sessions stay active", { timeout: 60_000 }, async (t) => {
   const home = await tmp("mg-shared-old-version-");
   const preload = path.join(home, "version.mjs");
   await writeFile(
     preload,
-    `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; const read = fs.readFileSync; fs.readFileSync = function(file, ...args) { return file instanceof URL && file.pathname.endsWith('/margrave/package.json') ? '{"version":"old-test"}' : read.call(this, file, ...args); }; syncBuiltinESMExports();\n`,
+    `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { pathToFileURL } from 'node:url';
+const pkg = new URL('../package.json', pathToFileURL(process.argv[1])).href;
+const read = fs.readFileSync;
+fs.readFileSync = (file, ...args) => file instanceof URL && file.href === pkg ? '{"version":"0.6.4"}' : read(file, ...args);
+syncBuiltinESMExports();`,
   );
+  await mockedBackend(t, home, preload);
   const old = bridge(home, {}, ["--import", preload]);
   t.after(async () => {
     await old.close();
     await rm(home, { recursive: true, force: true });
   });
-  await old.initialize();
-  const rejected = bridge(home);
-  await rejected.exited;
-  assert.match(rejected.stderr(), /version differs/u);
-  assert.ok(JSON.stringify(await toolList(old)).includes("find_skills"));
-  await old.close();
+  assert.equal((await old.initialize()).serverInfo.version, "0.6.4");
   const p = await endpoint(home);
-  await until(
-    async () =>
-      !(await lstat(p.socket).then(
-        () => true,
-        () => false,
-      )),
-  );
+  const inode = (await lstat(p.socket)).ino;
+  const next = bridge(home);
+  t.after(() => next.close());
+  assert.equal((await next.initialize()).serverInfo.version, "0.6.4");
+  const results = await Promise.all([toolList(old), toolList(next)]);
+  assert.ok(results.every((result) => JSON.stringify(result).includes("find_skills")));
+  assert.equal((await lstat(p.socket)).ino, inode);
+});
+
+test("an untrusted public runtime cannot block the private listener", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-squat-");
+  const p = await endpoint(home);
+  const legacy = path.join("/tmp", `margrave-${process.getuid!()}-${p.endpoint.slice(0, 24)}`);
+  await symlink(home, legacy);
+  const first = bridge(home);
+  t.after(async () => {
+    await first.close();
+    await rm(home, { recursive: true, force: true });
+    await rm(legacy, { force: true });
+  });
+  await first.initialize();
+  const inode = (await lstat(p.socket)).ino;
+  assert.ok((await lstat(legacy)).isSymbolicLink());
+  await rm(legacy);
   const next = bridge(home);
   t.after(() => next.close());
   await next.initialize();
+  assert.ok(JSON.stringify(await toolList(first)).includes("find_skills"));
   assert.ok(JSON.stringify(await toolList(next)).includes("find_skills"));
+  assert.equal((await lstat(p.socket)).ino, inode);
+});
+
+test("a long account home uses a short socket without changing either process's cwd", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-long-home-");
+  const accountHome = path.join(home, "long-account-".repeat(7));
+  await mkdir(accountHome);
+  const p = await endpoint(home, accountHome);
+  assert.ok(107 < Buffer.byteLength(p.socket));
+  const runtime = path.join("/tmp", `margrave-${process.getuid!()}-${p.endpoint.slice(0, 24)}`);
+  const socket = path.join(runtime, "mcp.sock");
+  const preload = path.join(home, "long-home.mjs");
+  await writeFile(
+    preload,
+    `import os from 'node:os';
+import path from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+const info = os.userInfo();
+os.userInfo = () => ({ ...info, homedir: path.join(import.meta.dirname, "long-account-".repeat(7)) });
+process.chdir = () => { throw new Error("The working directory must stay unchanged"); };
+syncBuiltinESMExports();`,
+  );
+  const daemon = await mockedBackend(t, home, preload, socket);
+  const client = bridge(home, {}, ["--import", preload]);
+  t.after(async () => {
+    await client.close();
+    await rm(home, { recursive: true, force: true });
+    await rm(runtime, { recursive: true, force: true });
+  });
+  await client.initialize();
+  assert.ok(JSON.stringify(await toolList(client)).includes("find_skills"));
+  await client.close();
+  assert.deepEqual(await daemon.exited, [0, null]);
+  await assert.rejects(lstat(socket), { code: "ENOENT" });
+});
+
+test("a read-only account home can start and reuse a short private runtime", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-readonly-home-");
+  const accountHome = await mkdtemp("/tmp/mg-rh-");
+  const env = { TEST_ACCOUNT_HOME: accountHome };
+  const p = await endpoint(home);
+  const legacyDir = path.join("/tmp", `margrave-${process.getuid!()}-${p.endpoint.slice(0, 24)}`);
+  const socket = path.join(legacyDir, "mcp.sock");
+  const preload = path.join(home, "readonly-home.mjs");
+  await writeFile(
+    preload,
+    `import fs from 'node:fs/promises';
+import os from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+const info = os.userInfo();
+const account = process.env.TEST_ACCOUNT_HOME;
+os.userInfo = () => ({ ...info, homedir: account });
+const mkdir = fs.mkdir;
+fs.mkdir = (dir, ...args) => {
+  if (dir.startsWith(account)) {
+    process.stderr.write('read-only account home\\n');
+    throw Object.assign(new Error('read-only account home'), { code: 'EROFS' });
+  }
+  return mkdir(dir, ...args);
+};
+syncBuiltinESMExports();`,
+  );
+  const clients = [bridge(home, env, ["--import", preload])];
+  t.after(async () => {
+    await Promise.all(clients.map((client) => client.close()));
+    await rm(home, { recursive: true, force: true });
+    await rm(accountHome, { recursive: true, force: true });
+  });
+  await clients[0]!.initialize();
+  assert.match(clients[0]!.stderr(), /read-only account home/u);
+  const inode = (await lstat(socket)).ino;
+  const next = bridge(home, env, ["--import", preload]);
+  clients.push(next);
+  await next.initialize();
+  assert.ok(JSON.stringify(await toolList(next)).includes("find_skills"));
+  assert.equal((await lstat(socket)).ino, inode);
+});
+
+test("a bridge closes when a legacy listener cannot close its oversized input", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-legacy-limit-");
+  const p = await endpoint(home);
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
+  const listener = createServer((socket) => {
+    socket.pause();
+    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: "0.6.5" })}\n`);
+    const lines = createInterface({ input: socket });
+    lines.once("line", () => {
+      socket.write('{"ok":true}\n');
+      lines.close();
+      socket.on("data", () => {});
+      socket.resume();
+    });
+    socket.resume();
+  });
+  await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
+  await chmod(p.socket, 0o600);
+  const hosted = bridge(home, {}, [], ["--hosted-url", "https://example.test/mcp"]);
+  const first = bridge(home);
+  t.after(async () => {
+    await Promise.all([hosted.close(), first.close()]);
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    await rm(p.dir, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  await hosted.exited;
+  assert.match(hosted.stderr(), /backend is incompatible/u);
+  first.child.stdin.once("error", (error: NodeJS.ErrnoException) => assert.equal(error.code, "EPIPE"));
+  first.child.stdin.write(Buffer.alloc(11 * 1024 * 1024, "x"));
+  await first.exited;
+  assert.equal(first.child.stdin.writableEnded, false);
+  assert.equal(first.child.exitCode, 0, first.stderr());
+});
+
+test("an oversized MCP input closes only that bridge even if stdin remains open", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-message-limit-");
+  const first = bridge(home);
+  const second = bridge(home);
+  t.after(async () => {
+    await Promise.all([first.close(), second.close()]);
+    await rm(home, { recursive: true, force: true });
+  });
+  await Promise.all([first.initialize(), second.initialize()]);
+  first.child.stdin.once("error", (error: NodeJS.ErrnoException) => assert.equal(error.code, "EPIPE"));
+  first.child.stdin.write(Buffer.alloc(11 * 1024 * 1024, "x"));
+  await first.exited;
+  assert.equal(first.child.stdin.writableEnded, false);
+  assert.ok(JSON.stringify(await toolList(second)).includes("find_skills"));
+});
+
+test("cancelling a hosted request lets stdin drain immediately", { timeout: 15_000 }, async (t) => {
+  const home = await tmp("mg-shared-cancel-eof-");
+  const waiting = Promise.withResolvers<void>();
+  const disconnected = Promise.withResolvers<void>();
+  const host = createHttpServer((req, res) => {
+    if ("GET" === req.method) {
+      res.writeHead(405).end();
+      return;
+    }
+    let body = "";
+    req.setEncoding("utf8").on("data", (chunk: string) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      const { id, method } = JSON.parse(body) as { id?: number; method: string };
+      if ("initialize" === method) {
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } },
+          }),
+        );
+      } else if ("notifications/initialized" === method) res.writeHead(202).end();
+      else if ("tools/call" === method) {
+        res.on("close", disconnected.resolve);
+        waiting.resolve();
+      } else res.writeHead(202).end();
+    });
+  });
+  host.listen(0, "127.0.0.1");
+  await once(host, "listening");
+  const address = host.address();
+  assert.ok(address && "object" === typeof address);
+  const client = bridge(home, {}, [], ["--hosted-url", `http://127.0.0.1:${address.port}/mcp`]);
+  t.after(async () => {
+    host.close();
+    host.closeAllConnections();
+    if (null === client.child.exitCode && null === client.child.signalCode) client.child.kill();
+    await client.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  await client.initialize();
+  const result = client.request("tools/call", { name: "hosted_load_skill", arguments: { id: "fixture" } });
+  const exited = assert.rejects(result, /bridge exited/u);
+  await waiting.promise;
+  client.child.stdin.end('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}\n');
+  await Promise.all([disconnected.promise, exited, client.exited]);
+  assert.equal(client.child.exitCode, 0);
 });
 
 test("a listener that closes before its greeting is retried", { timeout: 60_000 }, async (t) => {
   const home = await tmp("mg-shared-retry-");
   const p = await endpoint(home);
-  await mkdir(p.dir, { mode: 0o700 });
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
   const listener = createServer((socket) => {
     socket.destroy();
     listener.close();
@@ -292,10 +562,69 @@ test("a listener that closes before its greeting is retried", { timeout: 60_000 
   assert.ok(JSON.stringify(await toolList(client)).includes("find_skills"));
 });
 
+test("a bridge can recover from a backend crash past the initial startup window", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-readiness-retry-");
+  const p = await endpoint(home);
+  const { version } = await import("../src/mcp.ts");
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
+  const accepted = Promise.withResolvers<Socket>();
+  const listener = createServer((socket) => {
+    listener.close();
+    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: version(), protocol: `1:${SCHEMA_VERSION}` })}\n`);
+    accepted.resolve(socket);
+  });
+  await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
+  await chmod(p.socket, 0o600);
+  const preload = path.join(home, "clock.mjs");
+  await writeFile(
+    preload,
+    `const original = globalThis.setTimeout;
+const now = Date.now;
+globalThis.setTimeout = (callback, timeout, ...args) => {
+  if (timeout > 110_000) {
+    Date.now = () => now() + 45_000;
+    process.stderr.write('Waiting for migration\\n');
+  }
+  return original(callback, timeout, ...args);
+};`,
+  );
+  const client = bridge(home, {}, ["--import", preload]);
+  const old = await accepted.promise;
+  t.after(async () => {
+    old.destroy();
+    await client.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  await until(() => Promise.resolve(client.stderr().includes("Waiting for migration")));
+  old.destroy();
+  await client.initialize();
+  assert.ok(JSON.stringify(await toolList(client)).includes("find_skills"));
+});
+
+test("the backend rejects invalid session settings before serving MCP", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-invalid-settings-");
+  const client = bridge(home);
+  t.after(async () => {
+    await client.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  await client.initialize();
+  const p = await endpoint(home);
+  const socket = createConnection(p.socket);
+  t.after(() => socket.destroy());
+  const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+  assert.match((await lines.next()).value ?? "", /"protocol"/u);
+  assert.equal((await lines.next()).value, "{}");
+  socket.write('{"allowedSources":["bad/id"],"skillsSh":false}\n');
+  assert.match((await lines.next()).value ?? "", /"ok":false/u);
+  assert.equal((await lines.next()).done, true);
+  assert.ok(JSON.stringify(await toolList(client)).includes("find_skills"));
+});
+
 test("a stalled handshake fails without forwarding session settings", { timeout: 30_000 }, async (t) => {
   const home = await tmp("mg-shared-stall-");
   const p = await endpoint(home);
-  await mkdir(p.dir, { mode: 0o700 });
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
   let received = "";
   const listener = createServer((socket) => {
     socket.on("data", (chunk: Buffer) => {
@@ -337,7 +666,8 @@ test("Skills.sh opt-in is isolated per shared session", { timeout: 60_000 }, asy
   const home = await tmp("mg-shared-skills-sh-");
   const preload = path.join(home, "fetch.mjs");
   await writeFile(preload, 'globalThis.fetch = async () => Response.json({ skills: [{ source: "owner/repo", skillId: "remote" }] });\n');
-  const enabled = bridge(home, { MARGRAVE_SKILLS_SH: "1" }, ["--import", preload]);
+  await mockedBackend(t, home, preload);
+  const enabled = bridge(home, { MARGRAVE_SKILLS_SH: "1" });
   t.after(async () => {
     await enabled.close();
     await rm(home, { recursive: true, force: true });
@@ -358,7 +688,8 @@ test("stdin EOF drains a delayed accepted request", { timeout: 60_000 }, async (
     preload,
     'globalThis.fetch = async () => { await new Promise((resolve) => setTimeout(resolve, 500)); return Response.json({ skills: [{ source: "owner/repo", skillId: "delayed" }] }); };\n',
   );
-  const client = bridge(home, { MARGRAVE_SKILLS_SH: "1" }, ["--import", preload]);
+  await mockedBackend(t, home, preload);
+  const client = bridge(home, { MARGRAVE_SKILLS_SH: "1" });
   t.after(async () => {
     await client.close();
     await rm(home, { recursive: true, force: true });
@@ -368,6 +699,8 @@ test("stdin EOF drains a delayed accepted request", { timeout: 60_000 }, async (
     name: "find_skills",
     arguments: { category: "general", task: "no local matches", catalogQuery: "public query" },
   });
+  client.child.stdin.write('{"jsonrpc":"1.0","method":"notifications/cancelled","params":{"requestId":2}}\n');
+  client.child.stdin.write('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2,"reason":1}}\n');
   client.child.stdin.end();
   assert.match(JSON.stringify(await result), /owner\/repo\/delayed/u);
   await client.exited;
@@ -452,7 +785,7 @@ test("unsafe runtime directories and lock permissions are rejected", { timeout: 
     const home = await tmp("mg-shared-unsafe-runtime-");
     const p = await endpoint(home);
     try {
-      await mkdir(p.dir, { mode: "directory" === entry ? 0o755 : 0o700 });
+      await mkdir(p.dir, { mode: "directory" === entry ? 0o755 : 0o700, recursive: true });
       if ("directory" === entry) await chmod(p.dir, 0o755);
       if ("directory" !== entry) {
         await writeFile(path.join(p.dir, "process.db"), "", { mode: 0o600 });
@@ -478,7 +811,7 @@ test("bridge rejects wrong endpoints, oversized greetings, and invalid session r
   for (const scenario of ["endpoint", "large-line", "large-buffer", "invalid-ack", "negative-ack"]) {
     const home = await tmp("mg-shared-handshake-");
     const p = await endpoint(home);
-    await mkdir(p.dir, { mode: 0o700 });
+    await mkdir(p.dir, { mode: 0o700, recursive: true });
     let received = "";
     const listener = createServer((socket) => {
       socket.on("error", () => {});
@@ -489,7 +822,14 @@ test("bridge rejects wrong endpoints, oversized greetings, and invalid session r
       });
       if ("large-line" === scenario) socket.write(`${"x".repeat(16_385)}\n`);
       else if ("large-buffer" === scenario) socket.write("x".repeat(16_385));
-      else socket.write(`${JSON.stringify({ endpoint: "endpoint" === scenario ? "wrong" : p.endpoint, version: version() })}\n`);
+      else
+        socket.write(
+          `${JSON.stringify({
+            endpoint: "endpoint" === scenario ? "wrong" : p.endpoint,
+            version: version(),
+            protocol: `1:${SCHEMA_VERSION}`,
+          })}\n{}\n`,
+        );
     });
     await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
     await chmod(p.socket, 0o600);
@@ -521,13 +861,13 @@ test("bridge preserves buffered handshake tails and forwards malformed MCP input
   const { version } = await import("../src/mcp.ts");
   const home = await tmp("mg-shared-buffered-");
   const p = await endpoint(home);
-  await mkdir(p.dir, { mode: 0o700 });
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
   let received = "";
   let bytes = 0;
   const largeInput = Promise.withResolvers<void>();
   const listener = createServer((socket) => {
     socket.on("error", () => {});
-    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: version() })}\n{"ok":true}\n`);
+    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: version(), protocol: `1:${SCHEMA_VERSION}` })}\n{}\n{"ok":true}\n`);
     socket.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
       received = (received + chunk.toString()).slice(-1024);
@@ -548,7 +888,7 @@ test("bridge preserves buffered handshake tails and forwards malformed MCP input
   });
   client.child.stdin.write(Buffer.alloc(11 * 1024 * 1024, "x"));
   await largeInput.promise;
-  client.child.stdin.write("\nnot-json\n[]\n");
+  client.child.stdin.write('\nnot-json\n[]\n{"jsonrpc":"2.0","id":99,"result":{}}\n');
   const result = client.request("tools/list", {});
   client.child.stdin.end();
   assert.deepEqual(await result, { tools: [] });
@@ -596,15 +936,17 @@ if (mode === 'uid') process.getuid = undefined;
 if (mode === 'store inaccessible') fs.realpath = async () => fail('EACCES');
 if (mode === 'store root missing') fs.realpath = async () => fail('ENOENT');
 if (mode === 'runtime inspect failed') fs.lstat = async (file, ...args) =>
-  String(file).startsWith('/tmp/margrave-') ? fail('EIO') : lstat(file, ...args);
+  String(file).includes('/.margrave-mcp') ? fail('EIO') : lstat(file, ...args);
 if (mode === 'runtime removed') fs.lstat = async (file, ...args) =>
-  String(file).startsWith('/tmp/margrave-') ? fail('ENOENT') : lstat(file, ...args);
+  String(file).includes('/.margrave-mcp') ? fail('ENOENT') : lstat(file, ...args);
 if (mode === 'migration value') fs.lstat = (file, ...args) => {
   if (String(file).endsWith('/index.db')) throw 'migration value';
   return lstat(file, ...args);
 };
 if (mode === 'runtime create failed') fs.mkdir = async (file, ...args) =>
-  String(file).startsWith('/tmp/margrave-') ? fail('EACCES') : mkdir(file, ...args);
+  String(file).includes('/.margrave-mcp') ? fail('EIO') : mkdir(file, ...args);
+if (mode === 'legacy inspect failed') fs.lstat = async (file, ...args) =>
+  String(file).startsWith('/tmp/margrave-') ? fail('EIO') : lstat(file, ...args);
 if (mode === 'lock open failed') fs.open = async (file, ...args) =>
   String(file).endsWith('/process.db') ? fail('EACCES') : open(file, ...args);
 if (mode === 'lock transaction failed') {
@@ -636,6 +978,7 @@ syncBuiltinESMExports();
     ["runtime inspect failed", "mcp", /runtime inspect failed/u],
     ["runtime removed", "mcp", /missing local MCP directory/u],
     ["runtime create failed", "mcp", /runtime create failed/u],
+    ["legacy inspect failed", "mcp", /legacy inspect failed/u],
     ["migration value", "mcp", /^margrave: migration value\n$/u],
     ["lock open failed", "--internal-mcp-backend", /lock open failed/u],
     ["lock transaction failed", "--internal-mcp-backend", /lock transaction failed/u],
@@ -648,6 +991,7 @@ syncBuiltinESMExports();
     const runtime = await endpoint(home);
     try {
       if ("mcp" === command) {
+        if ("migration value" === mode) await mockedBackend(t, home, preload);
         const client = bridge(home, { TEST_MCP_FAILURE: mode }, ["--import", preload]);
         await client.close();
         assert.equal(client.child.exitCode, 1, mode);

@@ -316,7 +316,7 @@ Limit: the baseline compares the flagged line, not the lines around it. A known 
 
 The `margrave mcp` tools are read-only. `install`, `update`, and `remove` are not exposed. It opens `index.db` on every call, so a new install shows up without a restart.
 
-On macOS and Linux, each client starts a stdio bridge. Bridges for the same OS user and `MARGRAVE_HOME` share one backend. The backend exits after a brief idle period with no clients. After upgrading Margrave, close all MCP clients for that store and reconnect once the previous backend exits. The new backend upgrades the local store on startup.
+On macOS and Linux, each client starts a stdio bridge. Bridges for the same OS user and `MARGRAVE_HOME` share one backend, including across releases with compatible backend protocols and catalog formats. The backend exits after a brief idle period with no clients. If a new bridge reports an incompatible backend, close the clients for that store and reconnect after the backend exits. The replacement upgrades the local store on startup.
 
 | Tool              | Input                                                                | Result                                                                                                                              |
 | ----------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -346,9 +346,9 @@ Append `--hosted-url` and the hosted MCP endpoint to the arguments from `margrav
 claude mcp add margrave -- /home/you/margrave/bin/margrave mcp --hosted-url https://margrave.example.com/mcp
 ```
 
-For an endpoint that requires a bearer token, supply `MARGRAVE_HOSTED_TOKEN` in the MCP client's environment for this server. Use HTTPS with a token. Each client session uses its own endpoint and credentials.
+Use HTTPS for the hosted endpoint. Plain HTTP is accepted only for loopback endpoints without a bearer token. Set `MARGRAVE_HOSTED_TOKEN` in the MCP client's environment when the endpoint requires a token. Each session uses its own endpoint, token, and any extra CA certificates configured through `NODE_EXTRA_CA_CERTS`.
 
-The same connection serves the local tools and `hosted_find_skills`, `hosted_load_skill`, and `hosted_read_skill_file`. Use the hosted tools for the entire hosted lookup, including file reads. The endpoint receives the arguments of hosted tool calls. If the hosted endpoint enables skills.sh suggestions, it can send `catalogQuery` to skills.sh after a catalog miss. Use only a short public capability description in that field.
+The same connection serves the local tools and `hosted_find_skills`, `hosted_load_skill`, and `hosted_read_skill_file`. Use the hosted tools for the entire hosted lookup, including file reads. The endpoint receives the arguments of hosted tool calls. Omit personal and confidential details from hosted searches unless needed. If the hosted endpoint enables skills.sh suggestions, it can send `catalogQuery` to skills.sh after a catalog miss. Use only a short public capability description in that field.
 
 ### Hosted MCP
 
@@ -364,7 +364,7 @@ Pass `{ allowedSources: ["owner__repo"] }` as the second argument to `handleHost
 
 For HTTP MCP, pass a short capability description as `catalogQuery` to `find_skills` to request skills.sh suggestions after a local miss. Omit `catalogQuery` to search only the local catalog. A host can disable public lookups with `{ skillsSh: false }`.
 
-It has the same three tools and the same inputs as `margrave mcp`. It reads the store in `MARGRAVE_HOME` of the host process on every call. It needs read access to `MARGRAVE_HOME`; it does not need write access, so a read-only mount or a separate user works. The handler serves MCP requests over stateless Streamable HTTP. It is POST-only. Other methods get 405.
+It has the same three tools and inputs as local-only `margrave mcp`. It reads the store in `MARGRAVE_HOME` of the host process on every call. It needs read access to `MARGRAVE_HOME`, so a read-only mount or a separate user works. The handler serves MCP requests over stateless Streamable HTTP. It is POST-only. Other methods get 405.
 
 Follow [Upgrading](#upgrading) before restarting the host app or a running `margrave mcp` session. Use the same Margrave version for the host package and CLI.
 

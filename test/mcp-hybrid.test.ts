@@ -161,88 +161,93 @@ test("hybrid MCP keeps overlapping local and hosted skill IDs in their own catal
   assert.notEqual(recovered.isError, true);
 });
 
-test("hybrid sessions on one store use their own HTTPS endpoints and bearer credentials", { timeout: 60_000 }, async (t) => {
+test("hybrid sessions on one store use their own HTTPS trust and bearer credentials", { timeout: 60_000 }, async (t) => {
   const dir = await tmp("mg-hybrid-tls-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   useHome(t, path.join(dir, "hosted"));
-  const key = path.join(dir, "key.pem");
-  const cert = path.join(dir, "cert.pem");
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "ec",
-      "-pkeyopt",
-      "ec_paramgen_curve:prime256v1",
-      "-nodes",
-      "-days",
-      "1",
-      "-keyout",
-      key,
-      "-out",
-      cert,
-      "-subj",
-      "/CN=localhost",
-      "-addext",
-      "subjectAltName=IP:127.0.0.1",
-    ],
-    { stdio: "ignore" },
-  );
-  const seen = new Map<string, Set<string | undefined>>();
-  const server = createTlsServer({ key: await readFile(key), cert: await readFile(cert) }, (req, res) => {
-    const route = req.url!;
-    if (!seen.has(route)) seen.set(route, new Set());
-    seen.get(route)!.add(req.headers.authorization);
-    serveHosted(req, res);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && "object" === typeof address);
+  const home = path.join(dir, "local");
+  const extra = stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home });
 
-  const clients = ["a", "b"].map((suffix) => ({
-    route: `/catalog-${suffix}`,
-    token: `test-${suffix}`,
-    client: new Client({ name: "hybrid-test", version: "1" }),
-  }));
-  t.after(async () => {
-    await Promise.all(clients.map(({ client }) => client.close()));
-    const closed = once(server, "close");
-    server.close();
-    server.closeAllConnections();
-    await closed;
-  });
-  await Promise.all(
-    clients.map(({ route, token, client }) =>
-      client.connect(
-        new StdioClientTransport({
-          command: process.execPath,
-          args: [CLI, "mcp", "--hosted-url", `https://127.0.0.1:${address.port}${route}`],
-          env: stdioTestEnv({
-            PATH: process.env["PATH"] ?? "",
-            MARGRAVE_HOME: path.join(dir, "local"),
-            MARGRAVE_HOSTED_TOKEN: token,
-            NODE_EXTRA_CA_CERTS: cert,
-          }),
-        }),
-        { signal: t.signal },
-      ),
-    ),
-  );
-  assert.equal(seen.size, 0);
-  await Promise.all(
-    clients.map(async ({ client }) => {
-      const result = await client.callTool(
-        {
-          name: "hosted_find_skills",
-          arguments: { task: "test credential isolation", category: "general" },
-        },
-        { signal: t.signal },
-      );
-      assert.notEqual(result.isError, true, JSON.stringify(result.content));
+  const preload = path.join(dir, "first-bridge.mjs");
+  await writeFile(preload, 'if (process.argv.includes("--internal-mcp-backend")) process.exit(77);');
+  const local = new Client({ name: "local-test", version: "1" });
+  t.after(() => local.close());
+  await local.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["--import", preload, CLI, "mcp"],
+      env: extra,
     }),
+    { signal: t.signal },
   );
-  assert.deepEqual(seen, new Map(clients.map(({ route, token }) => [route, new Set([`Bearer ${token}`])])));
+
+  const origins = [];
+  for (const suffix of ["a", "b"]) {
+    const key = path.join(dir, `key-${suffix}.pem`);
+    const cert = path.join(dir, `cert-${suffix}.pem`);
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
+        "-nodes",
+        "-days",
+        "1",
+        "-keyout",
+        key,
+        "-out",
+        cert,
+        "-subj",
+        `/CN=fixture-${suffix}`,
+        "-addext",
+        "subjectAltName=IP:127.0.0.1",
+      ],
+      { stdio: "ignore" },
+    );
+    const seen = new Set<string | undefined>();
+    const server = createTlsServer({ key: await readFile(key), cert: await readFile(cert) }, (req, res) => {
+      seen.add(req.headers.authorization);
+      serveHosted(req, res);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(async () => {
+      const closed = once(server, "close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    });
+    const address = server.address();
+    assert.ok(address && "object" === typeof address);
+    origins.push({ cert, seen, token: `test-${suffix}`, endpoint: `https://127.0.0.1:${address.port}/mcp` });
+  }
+
+  const connect = async (endpoint: string, token: string, cert: string) => {
+    const client = new Client({ name: "hybrid-test", version: "1" });
+    t.after(() => client.close());
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [CLI, "mcp", "--hosted-url", endpoint],
+        env: { ...extra, MARGRAVE_HOSTED_TOKEN: token, NODE_EXTRA_CA_CERTS: cert },
+      }),
+      { signal: t.signal },
+    );
+    return client;
+  };
+  const clients = await Promise.all(origins.map(({ endpoint, token, cert }) => connect(endpoint, token, cert)));
+  assert.ok(origins.every(({ seen }) => 0 === seen.size));
+  const search = (client: Client) =>
+    client.callTool({ name: "hosted_find_skills", arguments: { task: "check catalog", category: "general" } }, { signal: t.signal });
+  for (const result of await Promise.all(clients.map(search))) assert.notEqual(result.isError, true, JSON.stringify(result.content));
+  const [a, b] = origins;
+  assert.ok(a && b);
+  const wrongTrust = await connect(a.endpoint, "test-rejected", b.cert);
+  assert.equal((await search(wrongTrust)).isError, true);
+  for (const { seen, token } of origins) assert.deepEqual(seen, new Set([`Bearer ${token}`]));
+  assert.equal((await local.listTools()).tools.length, 3);
 });

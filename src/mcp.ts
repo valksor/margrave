@@ -246,7 +246,9 @@ function registerHosted(server: McpServer, hosted: HostedClient): void {
       description:
         "Search the remote Margrave catalog. Use hosted_load_skill for a result. The hosted endpoint receives these arguments. " +
         "Use only a short public capability description for catalogQuery. The hosted endpoint can send it to skills.sh after a catalog miss.",
-      inputSchema: FIND_INPUT_SCHEMA,
+      inputSchema: FIND_INPUT_SCHEMA.extend({
+        task: z.string().describe("Action, target, and relevant constraints. Omit personal and confidential details unless needed."),
+      }),
       outputSchema: FIND_OUTPUT_SCHEMA,
     },
     (args, { mcpReq }) => forward("find_skills", args, mcpReq.signal, loadGuide),

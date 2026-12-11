@@ -1,9 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isIP } from "node:net";
+import { getCACertificates } from "node:tls";
 import { Client, SdkHttpError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/client";
+import { Agent, fetch } from "undici";
 
 const TIMEOUT_MS = 10_000;
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const FAILURE: CallToolResult = {
   content: [{ type: "text", text: "The hosted endpoint is unavailable. Check the endpoint settings." }],
   isError: true,
@@ -16,6 +19,7 @@ const AUTH_FAILURE: CallToolResult = {
 export interface HostedSettings {
   url: string;
   token?: string;
+  ca?: string[];
 }
 
 export function validateHostedSettings(settings: HostedSettings): void {
@@ -46,10 +50,28 @@ export interface HostedClient {
   close(): Promise<void>;
 }
 
+function limitBody(response: Response): Response {
+  if (null === response.body) return response;
+  let bytes = 0;
+  const body = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        if (bytes > MAX_RESPONSE_BYTES) throw new Error("Hosted response is too large.");
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+  return new Response(body, response);
+}
+
 export function createHostedClient(settings: HostedSettings, version: string): HostedClient {
   validateHostedSettings(settings);
   const url = new URL(settings.url);
   const headers = settings.token === undefined ? undefined : { authorization: `Bearer ${settings.token}` };
+  const dispatcher = new Agent({
+    connect: settings.ca?.length ? { ca: [...getCACertificates("default"), ...settings.ca] } : undefined,
+  });
   const closed = new AbortController();
   const requestContext = new AsyncLocalStorage<AbortSignal>();
   let transport: StreamableHTTPClientTransport | undefined;
@@ -65,13 +87,14 @@ export function createHostedClient(settings: HostedSettings, version: string): H
       fetch: (input, init) =>
         fetch(input, {
           ...init,
+          dispatcher,
           redirect: "error",
           signal: AbortSignal.any(
             [init?.signal, requestContext.getStore(), AbortSignal.timeout(TIMEOUT_MS)].filter((signal): signal is AbortSignal =>
               Boolean(signal),
             ),
           ),
-        }),
+        }).then(limitBody),
     });
     transport = current;
     const pending = requestContext
@@ -124,13 +147,13 @@ export function createHostedClient(settings: HostedSettings, version: string): H
       closed.abort();
       const current = transport;
       closing = (async () => {
-        if (!current) return;
         try {
-          if (current.sessionId) await current.terminateSession();
+          if (current?.sessionId) await current.terminateSession();
         } catch {
           /* Termination is best effort. */
         } finally {
-          await current.close();
+          await current?.close();
+          await dispatcher.destroy();
         }
       })();
       return closing;
