@@ -12,13 +12,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "0.7.0";
+const VERSION = "0.7.1";
 const REPO = "redhat-et/ripwire";
 // SHA-256 of ripwire-<VERSION>-<platform>.tar.gz. Update together with VERSION.
 const SHA256 = {
-  "linux-x64": "480494c9a0606088bec95f9fcceca82add9e5c9e3e98b60961fba012773117a3",
-  "linux-arm64": "127e79428f0f0b7eeffedeee7b462c041c7066e8c645702999be8903ea659f6d",
-  "macos-arm64": "32e0fcd96ece495b7ab23274e5f14d9d275767ab498299c3c2cd49379e1fcff7",
+  "linux-x64": "6fce11ba43842b6be5c5c4b01f2faaa4bd4ef9764e69f1c62ae01a0e8bcda733",
+  "linux-arm64": "f7da695841c5536ee72595121feca77c79211c34ca271cdd5c06d79451bb08b4",
+  "macos-arm64": "6ea6e2f76d9b973a8a28fbbba51383bf3a9140be4aab49678b058206ed91c51c",
 };
 const PLATFORMS = { "darwin-arm64": "macos-arm64", "linux-x64": "linux-x64", "linux-arm64": "linux-arm64" };
 
