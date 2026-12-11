@@ -7,29 +7,23 @@ import { userInfo } from "node:os";
 import path from "node:path";
 import { isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
-import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import { getCACertificates } from "node:tls";
-import { parseJSONRPCMessage } from "@modelcontextprotocol/server";
-import type { JSONRPCMessage } from "@modelcontextprotocol/server";
-import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { SCHEMA_VERSION } from "./catalog.ts";
 import { createServer, validateSessionOptions, version } from "./mcp.ts";
 import type { ServerOptions } from "./mcp.ts";
+import { HANDSHAKE_MS, MAX_HANDSHAKE, MAX_SESSION_SETTINGS, observeLines, readLine, sendLine, SocketTransport } from "./mcp-framing.ts";
 import { createHostedClient } from "./mcp-hosted-client.ts";
 import type { HostedClient, HostedSettings } from "./mcp-hosted-client.ts";
 import { migrateStore } from "./sources.ts";
 import { home } from "./store-files.ts";
 
-const HANDSHAKE_MS = 10_000;
 const STARTUP_MS = 30_000;
 const MIGRATION_MS = 120_000;
 const IDLE_MS = 2_000;
 const DRAIN_MS = 30_000;
-const MAX_HANDSHAKE = 16_384;
-const MAX_SESSION_SETTINGS = 1024 * 1024;
-const MAX_MCP_FRAME = 10 * 1024 * 1024;
 const IPC_PROTOCOL = `1:${SCHEMA_VERSION}`;
 
 const settingsSchema = z.strictObject({
@@ -141,62 +135,6 @@ async function createLock(p: Paths): Promise<DatabaseSync | null> {
     db.close();
     if (5 === (error as { errcode?: number }).errcode) return null;
     throw error;
-  }
-}
-
-function readLine(socket: Socket, timeout = HANDSHAKE_MS, maximum = MAX_HANDSHAKE, waitFor = "handshake"): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let buffer = Buffer.alloc(0);
-    const timer = setTimeout(() => finish(new Error(`local MCP ${waitFor} timed out`)), timeout);
-    const finish = (error?: Error, line?: string): void => {
-      clearTimeout(timer);
-      socket.pause();
-      socket.off("data", onData);
-      socket.off("error", finish);
-      socket.off("end", onEnd);
-      socket.off("close", onEnd);
-      if (error !== undefined) reject(error);
-      else resolve(line!);
-    };
-    const onEnd = (): void => finish(new Error("local MCP connection closed during handshake"));
-    const onData = (chunk: Buffer): void => {
-      buffer = Buffer.concat([buffer, chunk]);
-      const end = buffer.indexOf(10);
-      if (end > maximum || (0 > end && buffer.length > maximum)) {
-        finish(new Error("local MCP handshake is too large"));
-      } else if (0 <= end) {
-        const rest = buffer.subarray(end + 1);
-        socket.pause();
-        if (0 < rest.length) socket.unshift(rest);
-        finish(undefined, buffer.subarray(0, end).toString("utf8"));
-      }
-    };
-    socket.on("data", onData);
-    socket.once("error", finish);
-    socket.once("end", onEnd);
-    socket.once("close", onEnd);
-    socket.resume();
-  });
-}
-
-function sendLine(socket: Socket, value: unknown): void {
-  socket.write(`${JSON.stringify(value)}\n`);
-}
-
-class SocketTransport extends StdioServerTransport {
-  private readonly socket: Socket;
-
-  constructor(socket: Socket) {
-    super(socket, socket, { maxBufferSize: MAX_MCP_FRAME });
-    this.socket = socket;
-  }
-
-  override async close(): Promise<void> {
-    try {
-      await super.close();
-    } finally {
-      this.socket.destroySoon();
-    }
   }
 }
 
@@ -331,30 +269,6 @@ async function connect(p: Paths): Promise<Socket> {
       resolve(socket);
     });
   });
-}
-
-function observeLines(onMessage: (message: JSONRPCMessage) => void, onOversize?: () => void): (chunk: Buffer) => void {
-  let buffer = "";
-  const decoder = new StringDecoder("utf8");
-  return (chunk) => {
-    buffer += decoder.write(chunk);
-    for (;;) {
-      const end = buffer.indexOf("\n");
-      const line = 0 > end ? buffer : buffer.slice(0, end);
-      if (0 <= end) buffer = buffer.slice(end + 1);
-      if (Buffer.byteLength(line) > MAX_MCP_FRAME) {
-        if (0 > end) buffer = "";
-        onOversize?.();
-        return;
-      }
-      if (0 > end) return;
-      try {
-        onMessage(parseJSONRPCMessage(JSON.parse(line)));
-      } catch {
-        // The SDK handles malformed MCP messages.
-      }
-    }
-  };
 }
 
 async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Socket; legacy: boolean }> {

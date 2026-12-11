@@ -65,6 +65,28 @@ function limitBody(response: Response): Response {
   return new Response(body, response);
 }
 
+function createHttpTransport(
+  url: URL,
+  headers: { authorization: string } | undefined,
+  dispatcher: Agent,
+  requestContext: AsyncLocalStorage<AbortSignal>,
+): StreamableHTTPClientTransport {
+  return new StreamableHTTPClientTransport(url, {
+    requestInit: { headers, redirect: "error" },
+    fetch: (input, init) =>
+      fetch(input, {
+        ...init,
+        dispatcher,
+        redirect: "error",
+        signal: AbortSignal.any(
+          [init?.signal, requestContext.getStore(), AbortSignal.timeout(TIMEOUT_MS)].filter((signal): signal is AbortSignal =>
+            Boolean(signal),
+          ),
+        ),
+      }).then(limitBody),
+  });
+}
+
 export function createHostedClient(settings: HostedSettings, version: string): HostedClient {
   validateHostedSettings(settings);
   const url = new URL(settings.url);
@@ -82,20 +104,7 @@ export function createHostedClient(settings: HostedSettings, version: string): H
     if (connection) return connection;
     const client = new Client({ name: "margrave", version });
     const connectSignal = AbortSignal.any([closed.signal, AbortSignal.timeout(TIMEOUT_MS)]);
-    const current = new StreamableHTTPClientTransport(url, {
-      requestInit: { headers, redirect: "error" },
-      fetch: (input, init) =>
-        fetch(input, {
-          ...init,
-          dispatcher,
-          redirect: "error",
-          signal: AbortSignal.any(
-            [init?.signal, requestContext.getStore(), AbortSignal.timeout(TIMEOUT_MS)].filter((signal): signal is AbortSignal =>
-              Boolean(signal),
-            ),
-          ),
-        }).then(limitBody),
-    });
+    const current = createHttpTransport(url, headers, dispatcher, requestContext);
     transport = current;
     const pending = requestContext
       .run(connectSignal, () => client.connect(current, { signal: connectSignal, timeout: TIMEOUT_MS }))
