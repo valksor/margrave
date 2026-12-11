@@ -26,7 +26,7 @@ const usage = `usage: margrave <command>
   load <id> --file <path> [--revision <hash>] print one file inside a skill directory
   reindex                                     rescan all sources
   migrate                                     upgrade the skill catalog
-  mcp                                         run the stdio MCP server
+  mcp [--hosted-url URL]                      run the stdio MCP server with optional hosted tools
   serve [--host IP] [--port N]                run the HTTP MCP server
   wrap <claude|codex|bb|generic>              print setup text for an agent
   version                                     print the version
@@ -94,7 +94,7 @@ const invalidPositionals: [string[], string][] = [
   [["load"], "load <id>"],
   [["reindex", "extra"], "reindex"],
   [["migrate", "extra"], "migrate"],
-  [["mcp", "extra"], "mcp"],
+  [["mcp", "extra"], "mcp [--hosted-url URL]"],
   [["wrap"], "wrap <claude|codex|bb|generic>"],
   [["install", "--", "--reserved", "extra"], "install <spec>"],
 ];

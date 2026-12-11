@@ -190,6 +190,9 @@ importers:
 
   .:
     dependencies:
+      '@modelcontextprotocol/client':
+        specifier: 2.5.0
+        version: 2.5.0
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
@@ -203,9 +206,6 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@modelcontextprotocol/client':
-        specifier: 2.5.0
-        version: 2.5.0
       '@stryker-mutator/core':
         specifier: 10.1.1
         version: 10.1.1(@types/node@26.6.12)

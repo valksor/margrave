@@ -468,6 +468,7 @@ test("many failing tool calls leave no open index handle: reindex rebuilds the d
 });
 
 test("stdio source allowlists scope search and both reads", async (t) => {
+  const { SkillsClient } = await import("@modelcontextprotocol/client/ext/skills");
   const home = await tmp("mg-home-");
   const fakeBin = await fakeRipwire();
   const ids: string[] = [];
@@ -489,13 +490,25 @@ test("stdio source allowlists scope search and both reads", async (t) => {
   });
   assert.equal(cli.code, 0, cli.stderr);
   assert.ok(cli.stdout.includes(visible) && cli.stdout.includes(hidden));
-  for (const scope of [undefined, `${visible}, ${visible},missing`, "", "   "]) {
+  const scoped = `${visible}, ${visible},missing`;
+  let unscoped: Client | undefined;
+  for (const scope of [undefined, scoped, "", "   "]) {
     const emptyScope = "" === scope?.trim();
     const env: Record<string, string> = { PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home };
     if (scope !== undefined) env["MARGRAVE_ALLOWED_SOURCES"] = scope;
     const client = new Client({ name: "scope-test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], env: stdioTestEnv(env) }));
     t.after(() => client.close());
+    if (scope === undefined) unscoped = client;
+    if (scope === scoped) {
+      assert.ok(unscoped);
+      const skills = await new SkillsClient(unscoped).list();
+      const hiddenSkill = skills.skills.find(({ uri }) => uri.startsWith(`skill://margrave/${hidden}/`));
+      assert.ok(hiddenSkill);
+      await assert.rejects(client.readResource({ uri: hiddenSkill.uri }));
+      const resource = await unscoped.readResource({ uri: hiddenSkill.uri });
+      assert.match(JSON.stringify(resource), /Shared terraform modules terraform modules/u);
+    }
     const found = await call(client, "find_skills", { category: "general", task: "terraform modules", limit: 1, explain: true });
     if (emptyScope) assert.match(found.text, /no match/u);
     else if (scope !== undefined) {

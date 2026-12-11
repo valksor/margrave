@@ -314,7 +314,9 @@ Limit: the baseline compares the flagged line, not the lines around it. A known 
 
 `margrave mcp` (stdio) and `margrave/hosted` speak MCP protocol revision `2026-07-28` and also serve clients that open with an older revision the MCP SDK supports (for example `2025-06-18`); hosted serves those statelessly, one request at a time.
 
-The `margrave mcp` tools are read-only. `install`, `update`, and `remove` are not exposed. It opens `index.db` on every call, so a new install shows up without a restart. After upgrading Margrave, restart running `margrave mcp` sessions.
+The `margrave mcp` tools are read-only. `install`, `update`, and `remove` are not exposed. It opens `index.db` on every call, so a new install shows up without a restart.
+
+On macOS and Linux, each client starts a stdio bridge. Bridges for the same OS user and `MARGRAVE_HOME` share one backend. The backend exits after a brief idle period with no clients. After upgrading Margrave, close all MCP clients for that store and reconnect once the previous backend exits. The new backend upgrades the local store on startup.
 
 | Tool              | Input                                                                | Result                                                                                                                              |
 | ----------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -335,6 +337,18 @@ The count question returns an empty result list and a `clarification` field with
 Set `MARGRAVE_ALLOWED_SOURCES` for a stdio server to a comma-separated list of source IDs from `margrave list`. Leave the variable unset to serve all sources. Set it to an empty string to serve none.
 
 Scoped servers apply this list to search, skill loads, and supporting-file reads. Scores still use the shared index. Use separate stores where ranking statistics must also be isolated.
+
+### Use local and hosted MCP together
+
+Append `--hosted-url` and the hosted MCP endpoint to the arguments from `margrave wrap`. For example, extend the command printed by `margrave wrap claude` for a release binary.
+
+```sh
+claude mcp add margrave -- /home/you/margrave/bin/margrave mcp --hosted-url https://margrave.example.com/mcp
+```
+
+For an endpoint that requires a bearer token, supply `MARGRAVE_HOSTED_TOKEN` in the MCP client's environment for this server. Use HTTPS with a token. Each client session uses its own endpoint and credentials.
+
+The same connection serves the local tools and `hosted_find_skills`, `hosted_load_skill`, and `hosted_read_skill_file`. Use the hosted tools for the entire hosted lookup, including file reads. The endpoint receives the arguments of hosted tool calls. If the hosted endpoint enables skills.sh suggestions, it can send `catalogQuery` to skills.sh after a catalog miss. Use only a short public capability description in that field.
 
 ### Hosted MCP
 

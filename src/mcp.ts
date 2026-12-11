@@ -1,7 +1,7 @@
 // The stdio MCP server reads index.db for each tool call after startup.
 import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   NO_SOURCES_MESSAGE,
@@ -14,9 +14,9 @@ import {
   validateRevision,
 } from "./skills.ts";
 import type { Context, FindText } from "./skills.ts";
-import { RequestError } from "./store.ts";
+import { RequestError, UsageError } from "./store.ts";
 import type { IndexEntry } from "./store.ts";
-import { checkId, migrateStore } from "./sources.ts";
+import { checkId } from "./sources.ts";
 import {
   FIND_CATEGORY_ERROR,
   HOSTED_SUGGESTION_GUIDANCE,
@@ -27,6 +27,8 @@ import {
   searchSkills,
 } from "./search.ts";
 import { attachMargraveSkills } from "./mcp-skills.ts";
+import { validateHostedSettings } from "./mcp-hosted-client.ts";
+import type { HostedClient, HostedSettings } from "./mcp-hosted-client.ts";
 
 export const SERVER_INSTRUCTIONS =
   "Use find_skills to discover installed skills for the current task. Describe the action, target, and relevant constraints. Use general if skills can apply across technologies. Use a technology such as react to filter the results. Compare the recommended descriptions before you call load_skill. Use read_skill_file for a file that the skill names.";
@@ -135,13 +137,20 @@ function validateAllowedSources(value: unknown, invalidMessage: string): Readonl
   }
 }
 
-export function createServer(variant: Variant = LOCAL, options: ServerOptions = {}): McpServer {
-  return buildServer(
-    variant,
-    validateAllowedSources(options.allowedSources, "allowedSources must contain valid source IDs"),
-    true === options.skillsSh,
-  );
+export function validateSessionOptions(options: ServerOptions): void {
+  validateAllowedSources(options.allowedSources, "allowedSources must contain valid source IDs");
 }
+
+const FIND_INPUT_SCHEMA = z.object({
+  task: z.string().describe("Action, target, and relevant constraints in plain words."),
+  category: z.string().describe("Use a technology to filter the results. Use general to search across technologies."),
+  limit: z.number().int().optional(),
+  explain: z.boolean().optional(),
+  browse: z.boolean().optional(),
+  catalogQuery: z.string().optional(),
+});
+const LOAD_INPUT_SCHEMA = z.object({ id: z.string(), revision: z.string().optional() });
+const READ_INPUT_SCHEMA = z.object({ id: z.string(), path: z.string(), revision: z.string().optional() });
 
 const FIND_OUTPUT_SCHEMA = z.object({
   results: z.array(
@@ -173,7 +182,13 @@ const FIND_OUTPUT_SCHEMA = z.object({
   clarification: z.object({ kind: z.literal("refine"), question: z.string(), matchCount: z.number() }).optional(),
 });
 
-function registerFind(server: McpServer, variant: Variant, allowedSources: ReadonlySet<string> | undefined, skillsSh: boolean): void {
+function registerFind(
+  server: McpServer,
+  variant: Variant,
+  allowedSources: ReadonlySet<string> | undefined,
+  skillsSh: boolean,
+  hybrid: boolean,
+): void {
   server.registerTool(
     "find_skills",
     {
@@ -184,15 +199,9 @@ function registerFind(server: McpServer, variant: Variant, allowedSources: Reado
             (variant.showHostPaths
               ? "Offer catalog suggestions to the user. Wait for an explicit request before installation."
               : HOSTED_SUGGESTION_GUIDANCE)
-          : ""),
-      inputSchema: z.object({
-        task: z.string().describe("Action, target, and relevant constraints in plain words."),
-        category: z.string().describe("Use a technology to filter the results. Use general to search across technologies."),
-        limit: z.number().int().optional(),
-        explain: z.boolean().optional(),
-        browse: z.boolean().optional(),
-        catalogQuery: z.string().optional(),
-      }),
+          : "") +
+        (hybrid ? " Search the local catalog. Use load_skill for a local result." : ""),
+      inputSchema: FIND_INPUT_SCHEMA,
       outputSchema: FIND_OUTPUT_SCHEMA,
     },
     async ({ task, category, limit, explain, catalogQuery, browse }) => {
@@ -223,8 +232,50 @@ function registerFind(server: McpServer, variant: Variant, allowedSources: Reado
   );
 }
 
-function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | undefined, skillsSh: boolean): McpServer {
-  const server = new McpServer({ name: "margrave", version: version() }, { instructions: SERVER_INSTRUCTIONS });
+function registerHosted(server: McpServer, hosted: HostedClient): void {
+  const loadGuide = "Use hosted_load_skill for this hosted result. An unprefixed load_skill hint refers to hosted_load_skill here.";
+  const fileGuide = "Use hosted_read_skill_file for this hosted skill's supporting files.";
+  const forward = async (name: string, args: Record<string, unknown>, signal: AbortSignal, guidance?: string): Promise<CallToolResult> => {
+    const result = await hosted.callTool(name, args, signal);
+    if (result.isError || guidance === undefined) return result;
+    return { ...result, content: [{ type: "text", text: guidance }, ...result.content] };
+  };
+  server.registerTool(
+    "hosted_find_skills",
+    {
+      description:
+        "Search the remote Margrave catalog. Use hosted_load_skill for a result. The hosted endpoint receives these arguments. " +
+        "Use only a short public capability description for catalogQuery. The hosted endpoint can send it to skills.sh after a catalog miss.",
+      inputSchema: FIND_INPUT_SCHEMA,
+      outputSchema: FIND_OUTPUT_SCHEMA,
+    },
+    (args, { mcpReq }) => forward("find_skills", args, mcpReq.signal, loadGuide),
+  );
+  server.registerTool(
+    "hosted_load_skill",
+    {
+      description: "Load a skill ID and revision from remote Margrave. Use hosted_read_skill_file for its supporting files.",
+      inputSchema: LOAD_INPUT_SCHEMA,
+    },
+    (args, { mcpReq }) => forward("load_skill", args, mcpReq.signal, fileGuide),
+  );
+  server.registerTool(
+    "hosted_read_skill_file",
+    {
+      description: "Read a supporting file from remote Margrave. Use the ID, revision, and file path from hosted_load_skill.",
+      inputSchema: READ_INPUT_SCHEMA,
+    },
+    (args, { mcpReq }) => forward("read_skill_file", args, mcpReq.signal),
+  );
+}
+
+export function createServer(variant: Variant = LOCAL, options: ServerOptions & { hostedClient?: HostedClient } = {}): McpServer {
+  const allowedSources = validateAllowedSources(options.allowedSources, "allowedSources must contain valid source IDs");
+  const hosted = options.hostedClient;
+  const hybrid = hosted !== undefined;
+  const instructions =
+    SERVER_INSTRUCTIONS + (hybrid ? " For the hosted catalog, use hosted_find_skills, hosted_load_skill, and hosted_read_skill_file." : "");
+  const server = new McpServer({ name: "margrave", version: version() }, { instructions });
   attachMargraveSkills(
     server,
     allowedSources,
@@ -232,11 +283,14 @@ function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | und
     variant.showHostPaths ? undefined : (err) => variant.fail(err).content[0]!.text,
   );
 
-  registerFind(server, variant, allowedSources, skillsSh);
+  registerFind(server, variant, allowedSources, true === options.skillsSh, hybrid);
 
   server.registerTool(
     "load_skill",
-    { description: variant.loadDescription, inputSchema: z.object({ id: z.string(), revision: z.string().optional() }) },
+    {
+      description: variant.loadDescription + (hybrid ? " Load a local skill. Use read_skill_file for a local supporting file." : ""),
+      inputSchema: LOAD_INPUT_SCHEMA,
+    },
     async ({ id, revision }) => {
       try {
         validateRevision(revision);
@@ -254,7 +308,7 @@ function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | und
 
   server.registerTool(
     "read_skill_file",
-    { description: variant.readDescription, inputSchema: z.object({ id: z.string(), path: z.string(), revision: z.string().optional() }) },
+    { description: variant.readDescription, inputSchema: READ_INPUT_SCHEMA },
     async ({ id, path, revision }) => {
       try {
         validateRevision(revision);
@@ -269,14 +323,26 @@ function buildServer(variant: Variant, allowedSources: ReadonlySet<string> | und
     },
   );
 
+  if (hosted !== undefined) registerHosted(server, hosted);
   return server;
 }
 
-export async function runMcp(): Promise<void> {
+export function localMcpOptions(hostedUrl?: string): ServerOptions & { skillsSh: boolean; hosted?: HostedSettings } {
+  const token = process.env["MARGRAVE_HOSTED_TOKEN"];
+  const hosted = hostedUrl === undefined ? undefined : { url: hostedUrl, ...(token === undefined ? {} : { token }) };
+  if (hosted !== undefined) {
+    try {
+      validateHostedSettings(hosted);
+    } catch (error) {
+      throw new UsageError((error as Error).message);
+    }
+  }
   const value = process.env["MARGRAVE_ALLOWED_SOURCES"];
   const ids = value === undefined ? undefined : "" === value.trim() ? [] : value.split(",").map((id) => id.trim());
-  const allowedSources = validateAllowedSources(ids, "MARGRAVE_ALLOWED_SOURCES must contain comma-separated source IDs");
-  await migrateStore();
-  // Keep the SDK default for older MCP clients.
-  serveStdio(() => buildServer(LOCAL, allowedSources, "1" === process.env["MARGRAVE_SKILLS_SH"]));
+  validateAllowedSources(ids, "MARGRAVE_ALLOWED_SOURCES must contain comma-separated source IDs");
+  return {
+    ...(ids === undefined ? {} : { allowedSources: ids }),
+    ...(hosted === undefined ? {} : { hosted }),
+    skillsSh: "1" === process.env["MARGRAVE_SKILLS_SH"],
+  };
 }

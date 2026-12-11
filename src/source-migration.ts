@@ -153,7 +153,7 @@ async function verifyMigrationContents(
   return { version, sources, paths, entries };
 }
 
-export async function migrateStore(): Promise<boolean> {
+export async function migrateStore(report: (message: string) => void = (message) => process.stderr.write(message)): Promise<boolean> {
   const first = await probeMigrationCatalog();
   if ("current" === first) return false;
   if ("missing" === first && null === (await lstatIfExists(sourcesFile()))) {
@@ -206,7 +206,7 @@ export async function migrateStore(): Promise<boolean> {
     temp.db.close();
     if (3 === version) await publishCatalog(temp.file);
     await repairAliases(sources, sources);
-    process.stderr.write(`margrave: store upgraded. Backup: ${backup}\n`);
+    report(`margrave: store upgraded. Backup: ${backup}\n`);
     return true;
   } finally {
     try {

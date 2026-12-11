@@ -7,7 +7,8 @@ import { serveHttp } from "./serve.ts";
 import { listSkillCatalog } from "./source-maintenance.ts";
 import { verifyBackupChild } from "./migration-backup.ts";
 import { exportLock, readLock, restoreLock } from "./lock.ts";
-import { runMcp, version } from "./mcp.ts";
+import { localMcpOptions, version } from "./mcp.ts";
+import { runBackend, runBridge } from "./mcp-backend.ts";
 import { preparePack } from "./prepare.ts";
 import {
   NO_SOURCES_MESSAGE,
@@ -54,7 +55,7 @@ const USAGE = `usage: margrave <command>
   load <id> --file <path> [--revision <hash>] print one file inside a skill directory
   reindex                                     rescan all sources
   migrate                                     upgrade the skill catalog
-  mcp                                         run the stdio MCP server
+  mcp [--hosted-url URL]                      run the stdio MCP server with optional hosted tools
   serve [--host IP] [--port N]                run the HTTP MCP server
   wrap <claude|codex|bb|generic>              print setup text for an agent
   version                                     print the version
@@ -345,8 +346,9 @@ async function run(argv: string[]): Promise<void> {
       return;
     }
     case "mcp": {
-      positionals(parse(rest, {}), 0, 0, "mcp");
-      await runMcp();
+      const p = parse(rest, { "hosted-url": { type: "string" } });
+      positionals(p, 0, 0, "mcp [--hosted-url URL]");
+      await runBridge(localMcpOptions(p.values["hosted-url"] as string | undefined));
       return;
     }
     case "serve":
@@ -369,15 +371,18 @@ process.stdout.on("error", (e: NodeJS.ErrnoException) => {
   if ("EPIPE" !== e.code) throw e;
 });
 
-(isSea() && "--internal-verify-backup" === process.argv[2] ? verifyBackupChild(process.argv.slice(3)) : run(process.argv.slice(2))).catch(
-  (e: unknown) => {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (e instanceof UsageError) {
-      err(`margrave: ${msg}\nrun: margrave --help`);
-      process.exitCode = 2;
-    } else {
-      err(`margrave: ${msg}`);
-      process.exitCode = 1;
-    }
-  },
-);
+("--internal-mcp-backend" === process.argv[2]
+  ? runBackend()
+  : isSea() && "--internal-verify-backup" === process.argv[2]
+    ? verifyBackupChild(process.argv.slice(3))
+    : run(process.argv.slice(2))
+).catch((e: unknown) => {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (e instanceof UsageError) {
+    err(`margrave: ${msg}\nrun: margrave --help`);
+    process.exitCode = 2;
+  } else {
+    err(`margrave: ${msg}`);
+    process.exitCode = 1;
+  }
+});
