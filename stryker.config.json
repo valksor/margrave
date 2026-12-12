@@ -15,6 +15,7 @@
     "/scripts/*",
     "!/scripts/ensure-ripwire.mjs",
     "!/scripts/run-mutation-tests.mjs",
+    "!/scripts/run-backend-mutation.mjs",
     "!/test",
     "/test/fixtures/*",
     "!/test/fixtures/store-v0.2.1",

@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { isUsableReport, mutationCacheDecision, prepareMutationRun, readStamp, testInputsFingerprint } from "../scripts/mutation-cache.mjs";
+import {
+  isUsableReport,
+  mutationCacheDecision,
+  mutationRunPassed,
+  prepareMutationRun,
+  readStamp,
+  testInputsFingerprint,
+} from "../scripts/mutation-cache.mjs";
 
 // Spec pin: every file the fingerprint must cover, including the repo's config file. Keep it in step
 // with the production INPUT_FILES list; the per-file test below fails if either list drifts.
@@ -13,6 +20,7 @@ const INPUT_FILES = [
   "package.json",
   "pnpm-lock.yaml",
   "scripts/ensure-ripwire.mjs",
+  "scripts/run-backend-mutation.mjs",
   "scripts/run-mutation-tests.mjs",
   "stryker.config.json",
 ];
@@ -58,6 +66,17 @@ function fixture(t: TestContext) {
 test("the test-input fingerprint is deterministic for the same inputs", (t) => {
   const root = fixture(t);
   assert.equal(testInputsFingerprint("cmd", {}, root), testInputsFingerprint("cmd", {}, root));
+});
+
+test("the mutation gate rejects recorded test failures even when every mutant is killed", () => {
+  const killed = [{ status: "Killed" }];
+  assert.equal(mutationRunPassed(killed, ""), true);
+  assert.equal(mutationRunPassed(killed, "timeout\n"), false);
+  assert.equal(mutationRunPassed(killed, "infrastructure\n"), false);
+  assert.equal(mutationRunPassed([{ status: "Survived" }], ""), false);
+  assert.equal(mutationRunPassed([], ""), false);
+  assert.equal(mutationRunPassed([], "", true), true);
+  assert.equal(mutationRunPassed([], "timeout\n", true), false);
 });
 
 test("the fingerprint changes when a test file changes by one byte", (t) => {
@@ -123,6 +142,7 @@ test("the fingerprint covers the command and the target overrides", (t) => {
   const before = testInputsFingerprint("cmd", {}, root);
   assert.notEqual(testInputsFingerprint("cmd --test-timeout=1", {}, root), before);
   assert.notEqual(testInputsFingerprint("cmd", { timeoutMS: 1 }, root), before);
+  assert.notEqual(testInputsFingerprint("cmd", { imageId: "first" }, root), testInputsFingerprint("cmd", { imageId: "second" }, root));
 });
 
 test("readStamp returns undefined for a missing file and the trimmed value otherwise", (t) => {

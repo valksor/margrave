@@ -7,6 +7,7 @@ const INPUT_FILES = [
   "package.json",
   "pnpm-lock.yaml",
   "scripts/ensure-ripwire.mjs",
+  "scripts/run-backend-mutation.mjs",
   "scripts/run-mutation-tests.mjs",
 ];
 
@@ -40,6 +41,10 @@ export function prepareMutationRun({ command, overrides, stampFile, incrementalF
   rmSync(stampFile, { force: true });
   if (force) rmSync(incrementalFile, { force: true });
   return { fingerprint, force };
+}
+
+export function mutationRunPassed(mutants, failures, allowEmpty = false) {
+  return "" === failures && (allowEmpty || 0 < mutants.length) && mutants.every((mutant) => "Killed" === mutant.status);
 }
 
 export function readStamp(file) {

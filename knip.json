@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["test/**/*.test.ts", "scripts/run-mutation-tests.mjs"],
+  "entry": ["test/**/*.test.ts", "scripts/run-mutation-tests.mjs", "scripts/run-backend-mutation.mjs"],
   "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.mjs"],
   "ignoreBinaries": ["codeql", "openssl", "strip"],
   "ignoreExportsUsedInFile": true

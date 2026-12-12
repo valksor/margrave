@@ -1,8 +1,13 @@
-import "../test/isolate-store.ts";
-import { globSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, sep } from "node:path";
-import { Stryker, StrykerCli } from "@stryker-mutator/core";
-import { prepareMutationRun } from "./mutation-cache.mjs";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, resolve, sep } from "node:path";
+import { mutationRunPassed, prepareMutationRun } from "./mutation-cache.mjs";
+
+const dockerConfig = process.env.DOCKER_CONFIG ?? resolve(homedir(), ".docker");
+await import("../test/isolate-store.ts");
+const { Stryker, StrykerCli } = await import("@stryker-mutator/core");
 
 const targets = {
   bm25: ["test/bm25.test.ts"],
@@ -117,6 +122,7 @@ const targets = {
     "test/skills-sh.test.ts",
   ],
   "mcp-skills": ["--test-timeout=2000", "--test-name-pattern='^MCP Skills direct '", "test/mcp.test.ts", "test/hosted.test.ts"],
+  "mcp-backend": ["test/mcp-backend.test.ts"],
   "mcp-framing": ["test/mcp-framing.test.ts"],
   "mcp-hosted-client": [
     "--test-name-pattern='^(validates endpoint|hosted HTTPS requires|hosted call cancellation|shares initialization|controlled deadline|closing a hosted client|rejects redirects)'",
@@ -157,14 +163,16 @@ const targetOverrides = new Map([
   ["lock", { timeoutMS: 20_000 }],
   ["skills", { timeoutMS: 20_000 }],
   ["mcp-skills", { timeoutMS: 20_000 }],
+  ["mcp-backend", { concurrency: 1, timeoutMS: 180_000 }],
 ]);
 
-const aggregateOptions = new Set(["concurrency", "maxConcurrentTestRunners", "logLevel", "fileLogLevel", "allowConsoleColors"]);
+const aggregateOptions = new Set(["concurrency", "maxConcurrentTestRunners", "logLevel", "fileLogLevel", "allowConsoleColors", "force"]);
 if (3 === process.argv.length && ("--help" === process.argv[2] || "-h" === process.argv[2])) {
   console.log(
     `pnpm run test:mutation runs the whole-source gate. Allowed options: ${[...aggregateOptions].map((option) => `--${option}`).join(", ")}.`,
   );
   console.log("Use --mutate, --dryRunOnly, or a config file for a Stryker diagnostic.\n");
+  console.log("Set MARGRAVE_MUTATION_BACKEND_IMAGE to a local Docker image with the pinned Node version, bash, git and timeout.");
 }
 
 new StrykerCli([...process.argv.slice(0, 2), "run", ...process.argv.slice(2)], undefined, async (options) => {
@@ -197,35 +205,119 @@ async function runAll(options, failedTargets) {
   if (0 < stale.length) console.error(`Stale mutation targets: ${stale.join(", ")}`);
   if (0 < missing.length || 0 < stale.length) process.exit(1);
 
-  for (const [target, testArgs] of Object.entries(targets)) {
-    const sourceFile = `src/${target}.ts`;
-    failedTargets.add(sourceFile);
-    const overrides = targetOverrides.get(target) ?? {};
-    const command = `node scripts/run-mutation-tests.mjs ${testArgs.join(" ")}`;
-    const incrementalFile = `coverage/mutation/${target}.incremental`;
-    const stampFile = `coverage/mutation/${target}.stamp`;
-    const { fingerprint, force } = prepareMutationRun({ command, overrides, stampFile, incrementalFile });
-    const stryker = new Stryker({
-      ...options,
-      mutate: [sourceFile],
-      ...overrides,
-      commandRunner: { command },
-      reporters: ["clear-text", "progress", "html", "json"],
-      htmlReporter: { fileName: `coverage/mutation/${target}.html` },
-      jsonReporter: { fileName: `coverage/mutation/${target}.json` },
-      incremental: true,
-      incrementalFile,
-      force,
+  const image = process.env.MARGRAVE_MUTATION_BACKEND_IMAGE;
+  const imageInfo =
+    image &&
+    spawnSync("docker", ["image", "inspect", "--format", "{{.Id}}", image], {
+      encoding: "utf8",
+      env: { ...process.env, DOCKER_CONFIG: dockerConfig },
     });
-    const mutants = await stryker.runMutationTest();
-    const clean = ("store" === target || 0 < mutants.length) && mutants.every((mutant) => "Killed" === mutant.status);
-    if (!clean) {
-      console.error(`${target}: each generated mutant must be killed by a test`);
-      process.exitCode = 1;
-    } else {
-      mkdirSync(dirname(stampFile), { recursive: true });
-      writeFileSync(stampFile, fingerprint);
-      failedTargets.delete(sourceFile);
-    }
+  if (!imageInfo || 0 !== imageInfo.status || "" === imageInfo.stdout.trim()) {
+    console.error("Set MARGRAVE_MUTATION_BACKEND_IMAGE to an existing local image with the pinned Node version, bash, git and timeout.");
+    process.exitCode = 1;
+    return;
   }
+  const mutationRoot = process.cwd();
+  const nvmCopy = resolve("coverage/mutation/nvm.sh");
+  mkdirSync(dirname(nvmCopy), { recursive: true });
+  copyFileSync(resolve(process.env.NVM_DIR ?? "", "nvm.sh"), nvmCopy);
+
+  for (const [target, testArgs] of Object.entries(targets)) {
+    failedTargets.add(`src/${target}.ts`);
+    if (await runTarget(target, testArgs, options, { image, imageId: imageInfo.stdout.trim(), mutationRoot, nvmCopy }))
+      failedTargets.delete(`src/${target}.ts`);
+  }
+}
+
+async function runTarget(target, testArgs, options, backend) {
+  const sourceFile = `src/${target}.ts`;
+  const overrides = targetOverrides.get(target) ?? {};
+  const command =
+    "mcp-backend" === target ? "node scripts/run-backend-mutation.mjs" : `node scripts/run-mutation-tests.mjs ${testArgs.join(" ")}`;
+  const incrementalFile = `coverage/mutation/${target}.incremental`;
+  const stampFile = `coverage/mutation/${target}.stamp`;
+  const timeoutFile = resolve(`coverage/mutation/${target}.timeouts`);
+  const cacheOverrides = "mcp-backend" === target ? { ...overrides, imageId: backend.imageId } : overrides;
+  const { fingerprint, force } = prepareMutationRun({ command, overrides: cacheOverrides, stampFile, incrementalFile });
+  mkdirSync(dirname(timeoutFile), { recursive: true });
+  writeFileSync(timeoutFile, "");
+  const stryker = new Stryker({
+    ...options,
+    mutate: [sourceFile],
+    ...overrides,
+    commandRunner: { command },
+    reporters: ["clear-text", "progress", "html", "json"],
+    htmlReporter: { fileName: `coverage/mutation/${target}.html` },
+    jsonReporter: { fileName: `coverage/mutation/${target}.json` },
+    incremental: true,
+    incrementalFile,
+    force: true === options.force || force,
+  });
+  const mutants = await runTargetTests(stryker, target, timeoutFile, backend);
+  const failures = readFileSync(timeoutFile, "utf8");
+  if ("" !== failures) console.error(`${target}: mutation test failures were recorded in ${timeoutFile}`);
+  if (!mutationRunPassed(mutants, failures, "store" === target)) {
+    console.error(`${target}: each generated mutant must be killed by a test`);
+    process.exitCode = 1;
+    return false;
+  }
+  mkdirSync(dirname(stampFile), { recursive: true });
+  writeFileSync(stampFile, fingerprint);
+  return true;
+}
+
+async function runTargetTests(stryker, target, timeoutFile, backend) {
+  const previousTimeoutFile = process.env.MARGRAVE_MUTATION_TIMEOUT_FILE;
+  const previousDockerConfig = process.env.DOCKER_CONFIG;
+  process.env.MARGRAVE_MUTATION_TIMEOUT_FILE = timeoutFile;
+  const container = `margrave-mutation-${randomBytes(12).toString("hex")}`;
+  if ("mcp-backend" === target) {
+    process.env.DOCKER_CONFIG = dockerConfig;
+    process.env.MARGRAVE_MUTATION_CONTAINER = container;
+    process.env.MARGRAVE_MUTATION_ROOT = backend.mutationRoot;
+    process.env.MARGRAVE_MUTATION_NVM = backend.nvmCopy;
+    process.env.MARGRAVE_MUTATION_BACKEND_IMAGE = backend.imageId;
+  }
+  const interrupted = () => {
+    if (!cleanupBackendContainer(container)) console.error(`Could not clean up backend mutation container ${container}`);
+    process.exit(130);
+  };
+  const terminated = () => {
+    if (!cleanupBackendContainer(container)) console.error(`Could not clean up backend mutation container ${container}`);
+    process.exit(143);
+  };
+  if ("mcp-backend" === target) {
+    process.once("SIGINT", interrupted);
+    process.once("SIGTERM", terminated);
+  }
+  let mutants;
+  let cleanupFailed = false;
+  try {
+    mutants = await stryker.runMutationTest();
+  } finally {
+    if ("mcp-backend" === target) {
+      process.removeListener("SIGINT", interrupted);
+      process.removeListener("SIGTERM", terminated);
+      cleanupFailed = !cleanupBackendContainer(container);
+      if (cleanupFailed) console.error(`Could not clean up backend mutation container ${container}`);
+      delete process.env.MARGRAVE_MUTATION_CONTAINER;
+      delete process.env.MARGRAVE_MUTATION_ROOT;
+      delete process.env.MARGRAVE_MUTATION_NVM;
+      process.env.MARGRAVE_MUTATION_BACKEND_IMAGE = backend.image;
+      if (previousDockerConfig === undefined) delete process.env.DOCKER_CONFIG;
+      else process.env.DOCKER_CONFIG = previousDockerConfig;
+    }
+    if (previousTimeoutFile === undefined) delete process.env.MARGRAVE_MUTATION_TIMEOUT_FILE;
+    else process.env.MARGRAVE_MUTATION_TIMEOUT_FILE = previousTimeoutFile;
+  }
+  if (cleanupFailed) throw new Error(`Could not clean up backend mutation container ${container}`);
+  return mutants;
+}
+
+function cleanupBackendContainer(name) {
+  const existing = spawnSync("docker", ["ps", "--all", "--quiet", "--filter", `name=^/${name}$`], { encoding: "utf8" });
+  return (
+    0 === existing.status &&
+    ("" === existing.stdout.trim() || 0 === spawnSync("docker", ["rm", "--force", name], { stdio: "ignore" }).status)
+  );
 }
