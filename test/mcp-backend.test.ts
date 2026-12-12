@@ -319,8 +319,7 @@ test("compatible release versions share the listener while both sessions stay ac
     preload,
     `import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { pathToFileURL } from 'node:url';
-const pkg = new URL('../package.json', pathToFileURL(process.argv[1])).href;
+const pkg = ${JSON.stringify(new URL("../package.json", import.meta.url).href)};
 const read = fs.readFileSync;
 fs.readFileSync = (file, ...args) => file instanceof URL && file.href === pkg ? '{"version":"0.6.4"}' : read(file, ...args);
 syncBuiltinESMExports();`,
