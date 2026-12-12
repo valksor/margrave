@@ -52,6 +52,159 @@ async function env(): Promise<{ bin: string; run: <T>(fn: () => Promise<T>, extr
 
 // ---- scanWithRipwire (install mode: no baseline) ----
 
+test("reviewed scans require the exact fingerprint and do not grant an update baseline", async () => {
+  const e = await env();
+  const dir = await scanDir({ "a/SKILL.md": "x FAKE-CRIT EXFILTRATE:net-exfil\n" });
+  const tree = await scanInventory(dir);
+  const logs: string[] = [];
+  const options = { ...opts(logs), tree, review: { commit: "a".repeat(40), fingerprint: undefined as string | undefined } };
+  let fingerprint: string | undefined;
+  await assert.rejects(
+    e.run(() => scan(dir, options)),
+    (error: Error) => {
+      fingerprint = /^reviewed scan fingerprint: ([a-f0-9]{64})$/mu.exec(error.message)?.[1];
+      return fingerprint !== undefined;
+    },
+  );
+  assert.ok(fingerprint);
+  const reportPath = await e.run(() =>
+    Promise.resolve(path.join(process.env["MARGRAVE_HOME"]!, "reports", "reviewed", `${fingerprint}.xml`)),
+  );
+  const saved = await readFile(reportPath, "utf8");
+  assert.match(saved, /EXFILTRATE:net-exfil/u);
+  await writeFile(reportPath, "existing reviewed report\n");
+  await assert.rejects(
+    e.run(() => scan(dir, options)),
+    /reviewed scan fingerprint:/u,
+  );
+  assert.equal(await readFile(reportPath, "utf8"), "existing reviewed report\n");
+  await assert.rejects(
+    e.run(() => scan(dir, { ...options, review: { ...options.review, fingerprint: "b".repeat(64) } })),
+    /reviewed scan fingerprint does not match/u,
+  );
+  const approved = await e.run(() => scan(dir, { ...options, review: { ...options.review, fingerprint } }));
+  assert.equal(approved.overridden, true);
+  assert.deepEqual(approved.keys, []);
+  assert.deepEqual(approved.files, []);
+  assert.ok(logs.some((message) => message.includes(`accepted reviewed scan: ${fingerprint}`)));
+  await assert.rejects(
+    e.run(() => scan(dir, { ...options, review: { commit: "c".repeat(40), fingerprint } })),
+    /reviewed scan fingerprint does not match/u,
+  );
+  await assert.rejects(
+    e.run(() => scan(dir, { ...options, sourceId: "different", review: { ...options.review, fingerprint } })),
+    /reviewed scan fingerprint does not match/u,
+  );
+  const clean = await scanDir({ "a/SKILL.md": "clean\n" });
+  const cleanTree = await scanInventory(clean);
+  await assert.rejects(
+    e.run(() => scan(clean, { ...options, tree: cleanTree, review: { ...options.review, fingerprint } })),
+    /reviewed scan fingerprint does not match/u,
+  );
+  await assert.rejects(
+    e.run(() => scan(dir, { ...options, allowUnsafe: true, review: { ...options.review, fingerprint } }), { FAKE_RIPWIRE_EXIT: "3" }),
+    /ripwire could not read the files/u,
+  );
+});
+
+test("review fingerprints depend on findings but not their order", async () => {
+  const e = await env();
+  const dir = await scanDir({ "a/SKILL.md": "first line\nsecond line\n" });
+  const tree = await scanInventory(dir);
+  const file = path.join(dir, "a/SKILL.md");
+  const one = `<f p="${file}:1" rule="fixture:first" sev="critical"/>`;
+  const two = `<f p="${file}:2" rule="fixture:second" sev="critical"/>`;
+  const fingerprints: string[] = [];
+  for (const rows of [[one, two], [two, one], [one], [two]]) {
+    const report = xml(`files="1" findings="${rows.length}" verdict="critical"`, rows.join(""));
+    const bin = await scriptedRipwire({ code: 2, stdout: report });
+    await assert.rejects(
+      e.run(() =>
+        scan(dir, {
+          ...opts([], { vendored: path.join(bin, "ripwire") }),
+          tree,
+          review: { commit: "a".repeat(40), fingerprint: undefined },
+        }),
+      ),
+      (error: Error) => {
+        const fingerprint = /^reviewed scan fingerprint: ([a-f0-9]{64})$/mu.exec(error.message)?.[1];
+        assert.ok(fingerprint);
+        fingerprints.push(fingerprint);
+        return true;
+      },
+    );
+  }
+  assert.equal(fingerprints[0], fingerprints[1]);
+  assert.notEqual(fingerprints[0], fingerprints[2]);
+  assert.notEqual(fingerprints[2], fingerprints[3]);
+});
+
+test("scans without review context or a complete tree cannot offer approval", async () => {
+  const e = await env();
+  const critical = await scanDir({ "a/SKILL.md": "x FAKE-CRIT EXFILTRATE:net-exfil\n" });
+  const tree = await scanInventory(critical);
+  const review = { commit: "a".repeat(40), fingerprint: undefined };
+  for (const options of [
+    { ...opts([]), tree },
+    { ...opts([]), review },
+  ]) {
+    await assert.rejects(
+      e.run(() => scan(critical, options)),
+      (error: Error) => {
+        assert.match(error.message, /CRITICAL/u);
+        assert.doesNotMatch(error.message, /reviewed scan fingerprint:/u);
+        return true;
+      },
+    );
+  }
+  const warning = await scanDir({ "a/SKILL.md": "x FAKE-WARN INJECTION:eval\n" });
+  const result = await e.run(async () => scan(warning, { ...opts([]), review, tree: await scanInventory(warning) }));
+  assert.equal(result.verdict, "warn");
+  assert.equal(result.overridden, false);
+  await assert.rejects(
+    e.run(async () =>
+      scan(warning, { ...opts([]), review: { ...review, fingerprint: "b".repeat(64) }, tree: await scanInventory(warning) }),
+    ),
+    /reviewed scan fingerprint does not match/u,
+  );
+  await e.run(async () => {
+    await assert.rejects(fsp.access(path.join(process.env["MARGRAVE_HOME"]!, "reports", "reviewed", "undefined.xml")), { code: "ENOENT" });
+  });
+  for (const [file, rule] of [
+    [path.join(critical, "missing.md"), "EXFILTRATE:missing"],
+    [path.join(critical, "a/SKILL.md"), "SCAN-INCOMPLETE:fixture"],
+  ]) {
+    const report = xml('files="1" findings="1" verdict="critical"', `<f p="${file}:1" rule="${rule}" sev="critical"/>`);
+    const bin = await scriptedRipwire({ code: 2, stdout: report });
+    await assert.rejects(
+      e.run(() => scan(critical, { ...opts([], { vendored: path.join(bin, "ripwire") }), tree, review })),
+      (error: Error) => {
+        assert.match(error.message, /CRITICAL/u);
+        assert.doesNotMatch(error.message, /reviewed scan fingerprint:/u);
+        return true;
+      },
+    );
+  }
+  const mixed = xml(
+    'files="1" findings="2" verdict="critical"',
+    `<f p="${critical}/a/SKILL.md:1" rule="EXFILTRATE:fixture" sev="critical"/>` +
+      `<f p="${critical}/missing.md:1" rule="EXFILTRATE:missing" sev="critical"/>`,
+  );
+  const bin = await scriptedRipwire({ code: 2, stdout: mixed });
+  await assert.rejects(
+    e.run(() => scan(critical, { ...opts([], { vendored: path.join(bin, "ripwire") }), tree, review })),
+    (error: Error) => {
+      assert.match(error.message, /CRITICAL/u);
+      assert.doesNotMatch(error.message, /reviewed scan fingerprint:/u);
+      return true;
+    },
+  );
+  const inconsistent = xml('files="1" findings="1" verdict="critical"', `<f p="${critical}/a/SKILL.md:1" rule="fixture" sev="critical"/>`);
+  const warningBin = await scriptedRipwire({ code: 1, stdout: inconsistent });
+  const warningResult = await e.run(() => scan(critical, { ...opts([], { vendored: path.join(warningBin, "ripwire") }), tree, review }));
+  assert.equal(warningResult.verdict, "warn");
+});
+
 test("accepted scan records retain verdicts and native relative fingerprints", async () => {
   const e = await env();
   const clean = await scanDir({ "a/SKILL.md": "clean\n" });
