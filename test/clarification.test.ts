@@ -2,11 +2,38 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import test from "node:test";
 import { fakeRipwire, runCli, tmp, writeSkill, disposableHome, newEntry, seedIndex, connectHosted, CLI, stdioTestEnv } from "./helpers.ts";
-import { FIND_GUIDANCE, searchSkills } from "../src/search.ts";
+import { FIND_GUIDANCE, findGuidance, parseFindCategory, searchSkills } from "../src/search.ts";
 import { buildFieldTokens } from "../src/bm25.ts";
 import type { Clarification } from "../src/search.ts";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+test("search guidance describes clarification and result limits for each frontend", async (t) => {
+  await disposableHome(t);
+  await seedIndex(Array.from({ length: 26 }, (_, i) => newEntry("count", `database-task-${i}`, "Database task guidance")));
+  const clarified = await searchSkills("database task", 1, false, false);
+  assert.deepEqual(clarified.hits, []);
+  assert.equal(clarified.showLoadHint, false);
+  assert.match(findGuidance("cli", clarified), /with --browse/u);
+  assert.match(findGuidance("mcp", clarified), /with browse: true/u);
+  const limited = await searchSkills("database task", 1, false, false, undefined, undefined, true);
+  assert.match(findGuidance("cli", limited), /Increase --limit up to 25/u);
+  assert.match(findGuidance("mcp", limited), /Increase limit up to 25/u);
+  const maximum = await searchSkills("database task", 25, false, false, undefined, undefined, true);
+  assert.match(findGuidance("cli", maximum), /^Refine the task to see other recommendations\./u);
+  assert.equal(findGuidance("cli", { ...maximum, matchCount: maximum.hits.length }), FIND_GUIDANCE);
+});
+
+test("load hints require one result and general category or an exact match", async (t) => {
+  await disposableHome(t);
+  await seedIndex([newEntry("one", "react-guide", "React frontend work"), newEntry("two", "vue-guide", "Vue frontend work")]);
+  const category = parseFindCategory("react");
+  assert.ok(category);
+  assert.equal((await searchSkills("frontend work", 5, false, false)).showLoadHint, false);
+  assert.equal((await searchSkills("react", 5, false, false)).showLoadHint, true);
+  assert.equal((await searchSkills("frontend work", 5, false, false, undefined, undefined, false, category)).showLoadHint, false);
+  assert.equal((await searchSkills("one/react-guide", 5, false, false, undefined, undefined, false, category)).showLoadHint, true);
+});
 
 test("frontend and migration searches use ordinary ranking", async (t) => {
   await disposableHome(t);

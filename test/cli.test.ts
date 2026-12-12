@@ -108,6 +108,16 @@ for (const [args, expected] of invalidPositionals) {
   });
 }
 
+test("CLI direct rejects an invalid scan approval fingerprint", async (t) => {
+  const home = await tmp("mg-cli-");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  assert.deepEqual(
+    await runCli(["lock", "restore", "missing.json", "--accept-scan", "invalid"], { home }),
+    usageError("--accept-scan requires a SHA-256 fingerprint"),
+  );
+  assert.deepEqual(await readdir(home), []);
+});
+
 for (const [args, message] of [
   [["install", "source", "--skill", "name", "--skill", "name"], 'skill "name" was selected more than once'],
   [["install", "source", "--skill", ""], "invalid skill name"],

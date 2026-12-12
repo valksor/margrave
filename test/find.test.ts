@@ -9,7 +9,7 @@ import { BODY_TOKEN_LIMIT, FIELD_WEIGHTS, NAME_BONUS, buildFieldTokens, queryTer
 import { findSkillsWithCount } from "../src/skills.ts";
 import { insertSkills, temporaryCatalog } from "../src/catalog.ts";
 
-import { CLI, fakeRipwire, newEntry, runCli, stdioTestEnv, tmp, writeSkill } from "./helpers.ts";
+import { CLI, fakeRipwire, newEntry, runCli, stdioTestEnv, tmp, useHome, writeSkill } from "./helpers.ts";
 
 test("ranking favors metadata coverage and source diversity", async (t) => {
   const home = await tmp("mg-ranking-");
@@ -117,6 +117,36 @@ test("ranking favors metadata coverage and source diversity", async (t) => {
   assert.deepEqual(
     withCopy.hits.map((hit) => hit.id),
     [original.id, keyboard.id, copy.id],
+  );
+});
+
+test("ranking limits exact matches and diversifies after an exact result", async (t) => {
+  const home = await tmp("mg-ranking-exact-");
+  useHome(t, home);
+  const { db } = await temporaryCatalog();
+  t.after(async () => {
+    db.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const exact = { ...newEntry("a", "lumen layout", "Lumen layout exact"), revision: "exact" };
+  const sameSource = { ...newEntry("a", "related", "Lumen layout guidance"), revision: "same-source" };
+  const otherSource = { ...newEntry("z", "related", "Lumen layout guidance"), revision: "other-source" };
+  insertSkills(db, [exact, sameSource, otherSource]);
+  assert.deepEqual(
+    findSkillsWithCount(db, "lumen layout", 3, true).hits.map((hit) => hit.id),
+    [exact.id, otherSource.id, sameSource.id],
+  );
+  const anotherExact = { ...newEntry("b", "lumen layout", "Lumen layout exact"), revision: "another-exact" };
+  insertSkills(db, [anotherExact]);
+  assert.equal(findSkillsWithCount(db, "lumen layout", 1, true).hits.length, 1);
+
+  const revisionExact = { ...newEntry("b", "quantum panel", "Quantum panel exact"), revision: "shared-revision" };
+  const sameRevision = { ...newEntry("a", "related-quantum", "Quantum panel guidance"), revision: "shared-revision" };
+  const otherRevision = { ...newEntry("z", "related-quantum", "Quantum panel guidance"), revision: "other-revision" };
+  insertSkills(db, [revisionExact, sameRevision, otherRevision]);
+  assert.deepEqual(
+    findSkillsWithCount(db, "quantum panel", 3, true).hits.map((hit) => hit.id),
+    [revisionExact.id, otherRevision.id, sameRevision.id],
   );
 });
 
