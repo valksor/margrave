@@ -13,7 +13,16 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { McpServer, SUPPORTED_PROTOCOL_VERSIONS, createMcpHandler } from "@modelcontextprotocol/server";
 import { attachMargraveSkills } from "../src/mcp-skills.ts";
-import { FIND_DESCRIPTION, LOAD_DESCRIPTION, READ_DESCRIPTION, SERVER_INSTRUCTIONS, createServer } from "../src/mcp.ts";
+import {
+  FIND_DESCRIPTION,
+  LOAD_DESCRIPTION,
+  READ_DESCRIPTION,
+  SERVER_INSTRUCTIONS,
+  createServer,
+  localMcpOptions,
+  validateSessionOptions,
+} from "../src/mcp.ts";
+import type { HostedClient } from "../src/mcp-hosted-client.ts";
 import { CLI, NO_VENDORED_PRELOAD, fakeRipwire, newEntry, runCli, seedIndex, stdioTestEnv, tmp, useHome, writeSkill } from "./helpers.ts";
 
 interface ToolText {
@@ -144,6 +153,97 @@ async function connectInMemory(t: { after: (fn: () => Promise<void>) => void }, 
   t.after(() => client.close());
   return client;
 }
+
+test("MCP server direct forwards hosted tools and preserves remote errors", async (t) => {
+  const calls: { name: string; args: Record<string, unknown>; signal: AbortSignal | undefined }[] = [];
+  const hosted: HostedClient = {
+    callTool(name, args, signal) {
+      calls.push({ name, args, signal });
+      return Promise.resolve(
+        "failure" === args["id"] || "failure" === args["task"]
+          ? { isError: true, content: [{ type: "text", text: "remote failure" }] }
+          : {
+              content: [{ type: "text", text: "remote result" }],
+              structuredContent: { results: [], suggestions: [], guidance: "remote guidance" },
+            },
+      );
+    },
+    close: () => Promise.resolve(),
+  };
+  const client = await connectInMemory(t, () => createServer(undefined, { hostedClient: hosted }));
+  assert.match(client.getInstructions() ?? "", /For the hosted catalog, use hosted_find_skills/u);
+  const tools = (await client.listTools()).tools;
+  const names = tools.map((tool) => tool.name);
+  assert.ok(names.includes("hosted_find_skills"));
+  assert.ok(names.includes("hosted_load_skill"));
+  assert.ok(names.includes("hosted_read_skill_file"));
+  assert.match(tools.find((tool) => "find_skills" === tool.name)?.description ?? "", /Search the local catalog/u);
+  assert.match(tools.find((tool) => "load_skill" === tool.name)?.description ?? "", /Load a local skill/u);
+  const remoteFind = tools.find((tool) => "hosted_find_skills" === tool.name);
+  assert.ok(remoteFind);
+  assert.match(remoteFind?.description ?? "", /Search the remote Margrave catalog.*Use hosted_load_skill/u);
+  assert.match(remoteFind?.description ?? "", /short public capability description.*skills\.sh/u);
+  assert.match(
+    (remoteFind.inputSchema.properties?.["task"] as { description?: string } | undefined)?.description ?? "",
+    /Omit personal and confidential details/u,
+  );
+  assert.match(tools.find((tool) => "hosted_load_skill" === tool.name)?.description ?? "", /hosted_read_skill_file/u);
+  assert.match(tools.find((tool) => "hosted_read_skill_file" === tool.name)?.description ?? "", /revision.*file path/u);
+  const found = await call(client, "hosted_find_skills", { task: "database", category: "general" });
+  assert.match(found.text, /Use hosted_load_skill/u);
+  assert.match(found.text, /remote result/u);
+  const loaded = await call(client, "hosted_load_skill", { id: "source/skill" });
+  assert.match(loaded.text, /Use hosted_read_skill_file/u);
+  assert.match(loaded.text, /remote result/u);
+  assert.deepEqual(await call(client, "hosted_read_skill_file", { id: "source/skill", path: "reference.md" }), {
+    isError: false,
+    text: "remote result",
+  });
+  assert.deepEqual(await call(client, "hosted_find_skills", { task: "failure", category: "general" }), {
+    isError: true,
+    text: "remote failure",
+  });
+  assert.deepEqual(await call(client, "hosted_load_skill", { id: "failure" }), { isError: true, text: "remote failure" });
+  assert.deepEqual(
+    calls.map(({ name }) => name),
+    ["find_skills", "load_skill", "read_skill_file", "find_skills", "load_skill"],
+  );
+  assert.equal(calls[0]?.args["task"], "database");
+  assert.equal(calls[1]?.args["id"], "source/skill");
+  assert.equal(calls[2]?.args["path"], "reference.md");
+  assert.ok(calls.every(({ signal }) => signal instanceof AbortSignal));
+  const local = await connectInMemory(t);
+  assert.equal(local.getInstructions(), SERVER_INSTRUCTIONS);
+  const localTools = (await local.listTools()).tools;
+  assert.deepEqual(localTools.map((tool) => tool.name).sort(), ["find_skills", "load_skill", "read_skill_file"]);
+  assert.equal(localTools.find((tool) => "find_skills" === tool.name)?.description, FIND_DESCRIPTION);
+  assert.equal(localTools.find((tool) => "load_skill" === tool.name)?.description, LOAD_DESCRIPTION);
+});
+
+test("MCP server direct reads hosted and source options from the environment", (t) => {
+  assert.doesNotThrow(() => validateSessionOptions({ allowedSources: ["valid-source"] }));
+  assert.throws(() => validateSessionOptions({ allowedSources: ["../invalid"] }), /allowedSources must contain valid source IDs/u);
+  t.mock.property(process, "env", { ...process.env });
+  delete process.env["MARGRAVE_HOSTED_TOKEN"];
+  delete process.env["MARGRAVE_ALLOWED_SOURCES"];
+  delete process.env["MARGRAVE_SKILLS_SH"];
+  assert.deepEqual(localMcpOptions(), { skillsSh: false });
+  assert.deepEqual(localMcpOptions("https://example.com/mcp"), { hosted: { url: "https://example.com/mcp" }, skillsSh: false });
+  process.env["MARGRAVE_HOSTED_TOKEN"] = "test-token";
+  process.env["MARGRAVE_ALLOWED_SOURCES"] = "one, two";
+  process.env["MARGRAVE_SKILLS_SH"] = "1";
+  assert.deepEqual(localMcpOptions("https://example.com/mcp"), {
+    allowedSources: ["one", "two"],
+    hosted: { url: "https://example.com/mcp", token: "test-token" },
+    skillsSh: true,
+  });
+  assert.throws(() => localMcpOptions("http://example.com/mcp"), /Invalid hosted endpoint/u);
+  process.env["MARGRAVE_ALLOWED_SOURCES"] = "  ";
+  process.env["MARGRAVE_SKILLS_SH"] = "true";
+  assert.deepEqual(localMcpOptions(), { allowedSources: [], skillsSh: false });
+  process.env["MARGRAVE_ALLOWED_SOURCES"] = "one,,two";
+  assert.throws(() => localMcpOptions(), /MARGRAVE_ALLOWED_SOURCES/u);
+});
 
 test("MCP server direct advertises metadata and validates revisions without a catalog", async (t) => {
   const home = await tmp("mg-direct-empty-");
