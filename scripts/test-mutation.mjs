@@ -19,8 +19,18 @@ const targets = {
     "test/catalog.test.ts",
     "test/catalog-legacy.test.ts",
   ],
-  search: ["test/skills-sh.test.ts"],
-  skills: ["test/index.test.ts", "test/guard.test.ts", "test/text.test.ts"],
+  search: [
+    "--test-name-pattern='^(a category-induced|catalog fallback|CLI, stdio and hosted support catalog opt-in|clarification text|find categories|the category error|broad installed|search guidance describes|load hints require|frontend and migration searches|scoped recommendation counts|count clarification skips public lookup)'",
+    "test/skills-sh.test.ts",
+    "test/clarification.test.ts",
+  ],
+  skills: [
+    "--test-name-pattern='^(?!frozen search benchmark|search relevance and CLI/MCP parity)'",
+    "test/index.test.ts",
+    "test/guard.test.ts",
+    "test/text.test.ts",
+    "test/find.test.ts",
+  ],
   serve: ["--test-timeout=60000", "test/serve.test.ts"],
   "lock-format": [
     "--test-name-pattern='^lock (validation|identity|parsing|inventory|export API|verification)'",
@@ -28,9 +38,10 @@ const targets = {
     "test/lock.test.ts",
   ],
   lock: [
-    "--test-name-pattern='^(lock pending direct |lock restore direct |an empty store exports and restores|version 2 restores selected skills|restore syncs an interrupted snapshot|restore resumes a pending snapshot|restore keeps a competing source record|recovery refuses a competing source update|lock restore refuses staged edits|restore refuses a source installed after preflight|restore retains competing index changes|restore recreates the pending marker|restore keeps a competing marker|restore rejects a staged commit|lock round trips a SHA-256 Git repository|lock restore reports publication when marker cleanup fails)'",
+    "--test-name-pattern='^(lock pending direct |lock restore direct |lock restore preserves approval|lock restore publishes only the exact reviewed scan|restore rejects a mixed lock|restore does not add a second ID|restore respects installed members|an empty store exports and restores|version 2 restores selected skills|restore syncs an interrupted snapshot|restore resumes a pending snapshot|restore keeps a competing source record|recovery refuses a competing source update|lock restore refuses staged edits|restore refuses a source installed after preflight|restore retains competing index changes|restore recreates the pending marker|restore keeps a competing marker|restore rejects a staged commit|lock round trips a SHA-256 Git repository|lock restore reports publication when marker cleanup fails)'",
     "test/lock.test.ts",
     "test/integration.test.ts",
+    "test/repository-sources.test.ts",
   ],
   "store-files": [
     "--test-name-pattern='^(store files |a missing sources|home|a sources.json that cannot be read|every field of a source record|atomic writes)'",
@@ -42,8 +53,9 @@ const targets = {
     "test/store-files.test.ts",
   ],
   "source-git": [
-    "--test-name-pattern='^(source Git direct |spec parsing|owner/repo|a spec or --ref|a subpath segment|malformed specs|source ids|a git URL)'",
+    "--test-name-pattern='^(source Git direct |source maintenance direct catalog groups |spec parsing|owner/repo|a spec or --ref|a subpath segment|malformed specs|source ids|a git URL)'",
     "test/source-git.test.ts",
+    "test/source-maintenance.test.ts",
   ],
   "source-files": [
     "--test-timeout=2000",
@@ -57,11 +69,12 @@ const targets = {
     "test/source-maintenance.test.ts",
   ],
   sources: [
-    "--test-name-pattern='^(sources (install|update) direct |Git install and update refuse staged changes|Git update preserves a source record|local selections expand and reject competing source changes|selection expansion rejects a source replaced between reads|Git update preserves another writer|update of all sources: a rejection|Git install preserves a competing record or alias|update proceeds when every finding is known|update applies install rules when the accepted scan is unknown)'",
+    "--test-name-pattern='^(sources (install|update) direct |overlapping first installs|repository (install|update) |Git install and update refuse staged changes|Git update preserves a source record|local selections expand and reject competing source changes|selection expansion rejects a source replaced between reads|Git update preserves another writer|update of all sources: a rejection|Git install preserves a competing record or alias|update proceeds when every finding is known|update applies install rules when the accepted scan is unknown)'",
     "test/sources-install.test.ts",
     "test/sources-update.test.ts",
     "test/sources.test.ts",
     "test/source-files.test.ts",
+    "test/repository-sources.test.ts",
     "test/integration.test.ts",
   ],
   "migration-backup": [
@@ -104,10 +117,24 @@ const targets = {
     "test/skills-sh.test.ts",
   ],
   "mcp-skills": ["--test-timeout=2000", "--test-name-pattern='^MCP Skills direct '", "test/mcp.test.ts", "test/hosted.test.ts"],
+  "mcp-framing": ["test/mcp-framing.test.ts"],
+  "mcp-hosted-client": [
+    "--test-name-pattern='^(validates endpoint|hosted HTTPS requires|hosted call cancellation|shares initialization|controlled deadline|closing a hosted client|rejects redirects)'",
+    "test/mcp-hosted-client.test.ts",
+  ],
+  prepare: [
+    "--test-name-pattern='^prepare (direct |checks macOS ACLs|removes its reservation|requires the vendored scanner|refuses a file|refuses changed JSON bytes|refuses a changed output parent|checks the source again)'",
+    "test/prepare.test.ts",
+  ],
+  "prepare-tree": [
+    "--test-name-pattern='^(preparation (ACL checks|tree (copies|accepts|rejects))|prepare (direct |checks macOS ACLs|removes its reservation|requires the vendored scanner|refuses a file|refuses changed JSON bytes|refuses a changed output parent|checks the source again))'",
+    "test/prepare-tree.test.ts",
+    "test/prepare.test.ts",
+  ],
   hosted: ["test/hosted.test.ts"],
   cli: [
     "--test-timeout=30000",
-    "--test-name-pattern='^(CLI (direct |output direct |Git direct )|CLI, stdio and hosted support catalog opt-in|serve argument errors|empty stores reject explicit source checks|with no sources: update|wrap adds a build note on stderr|lock export and restore pins|stdio serves a client|reference-only updates change revision|a Git skill at the snapshot root reports drift|usage and setup commands do not upgrade a legacy store|released v0.2.1 store remains)'",
+    "--test-name-pattern='^(CLI (direct |output direct |Git direct )|CLI, stdio and hosted support catalog opt-in|prepare wraps explicitly selected JSON|prepare requires a destination|lock restore publishes only the exact reviewed scan|the MCP command rejects a bearer token over HTTP|serve argument errors|empty stores reject explicit source checks|with no sources: update|wrap adds a build note on stderr|lock export and restore pins|stdio serves a client|reference-only updates change revision|a Git skill at the snapshot root reports drift|usage and setup commands do not upgrade a legacy store|released v0.2.1 store remains)'",
     "test/cli.test.ts",
     "test/cli-output.test.ts",
     "test/cli-git.test.ts",
@@ -115,6 +142,8 @@ const targets = {
     "test/skills-sh.test.ts",
     "test/source-migration.test.ts",
     "test/mcp.test.ts",
+    "test/mcp-hybrid.test.ts",
+    "test/prepare.test.ts",
   ],
 };
 
