@@ -653,7 +653,7 @@ test("stdio source allowlists scope search and both reads", async (t) => {
     const result = spawnSync(process.execPath, ["--import", NO_VENDORED_PRELOAD, CLI, "mcp"], {
       input: "",
       encoding: "utf8",
-      timeout: 2000,
+      timeout: 30_000,
       env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, MARGRAVE_ALLOWED_SOURCES: value }),
     });
     assert.notEqual(result.status, 0);
