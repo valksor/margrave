@@ -146,7 +146,8 @@ export function completeCriticalReport(xml: string, count: number): boolean {
   for (const row of rows) {
     if ("f" !== row[1] || !row[0].endsWith("/>") || "" !== report.slice(end, row.index).trim()) return false;
     const finding = completeAttributes(row[2]!);
-    if (!finding?.get("rule") || !["warn", "critical"].includes(finding.get("sev") ?? "")) return false;
+    const sev = finding?.get("sev");
+    if (!finding?.get("rule") || ("warn" !== sev && "critical" !== sev)) return false;
     end = row.index + row[0].length;
   }
   return "</skillscan>" === report.slice(end).trim();

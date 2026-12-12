@@ -100,9 +100,17 @@ test("reviewed exceptions require a complete critical report", () => {
   const row = '<f p="/r/a.md:1" rule="R" sev="critical"/>';
   const valid = xml('findings="1" verdict="critical"', row);
   assert.equal(completeCriticalReport(`<!--scanner schema-->\n${valid}`, 1), true);
+  assert.equal(completeCriticalReport(` \n<!-- first -->\n<!-- second --> \n${valid.replace("><f", "> \n <f")} \n`, 1), true);
+  assert.equal(completeCriticalReport(valid.replace("</skillscan>", " \n</skillscan>"), 1), true);
+  assert.equal(completeCriticalReport(valid.replace('sev="critical"', 'sev="warn"'), 1), true);
   for (const bad of [
     "",
+    `<!--\u0001-->${valid}`,
     `prefix${valid}`,
+    valid.replace("<skillscan ", "<other "),
+    valid.replace("><f", "/><f"),
+    valid.replace("<f ", "<other "),
+    valid.replace("</skillscan>", "<!-- hidden --></skillscan>"),
     '<skillscan findings="1" verdict="critical"/>',
     xml('findings="1" verdict="warn"', row),
     xml('findings="1" verdict="critical"', "<other/>"),
@@ -129,6 +137,13 @@ test("preparation reports require the complete stock XML, file counts and matchi
   const row = '<f p="/r/data.json:1" rule="SCAN-INCOMPLETE:line-oversize" sev="critical"/>';
   const critical = clean.replace('findings="0" verdict="clean">', `findings="1" verdict="critical">${row}`);
   assert.deepEqual(parsePreparationReport(`<!-- before -->\n${clean}\n<!-- after -->`, 0), { files: 2, rows: [] });
+  assert.deepEqual(parsePreparationReport(` \n<!-- first -->\n<!-- second -->\n${clean}\n<!-- after --> \n`, 0), { files: 2, rows: [] });
+  assert.deepEqual(parsePreparationReport(` \t<!-- pre-fix -->${clean}  <!-- post-fix --> \n`, 0), { files: 2, rows: [] });
+  assert.deepEqual(parsePreparationReport(`  ${clean}`, 0), { files: 2, rows: [] });
+  assert.deepEqual(parsePreparationReport(clean.replace('files="2"', 'files="0"'), 0), { files: 0, rows: [] });
+  assert.deepEqual(parsePreparationReport(clean.replace('files="2"', 'files = "12"'), 0), { files: 12, rows: [] });
+  assert.deepEqual(parsePreparationReport(clean.replace('verdict="clean">', 'verdict="clean" >'), 0), { files: 2, rows: [] });
+  assert.deepEqual(parsePreparationReport(clean.replace('files="2"', 'files="2" note="&amp;"'), 0), { files: 2, rows: [] });
   assert.deepEqual(parsePreparationReport(critical, 2), {
     files: 2,
     rows: [{ p: "/r/data.json:1", rule: "SCAN-INCOMPLETE:line-oversize", sev: "critical" }],
@@ -136,6 +151,8 @@ test("preparation reports require the complete stock XML, file counts and matchi
   assert.deepEqual(parsePreparationReport(clean.replace('files="2"', 'files="2" skipped="0"'), 0), { files: 2, rows: [] });
   const invalid: [string, number][] = [
     ["", 0],
+    ["</skillscan>", 0],
+    [`<!--\u0001-->${clean}`, 0],
     [clean.replace("</skillscan>", ""), 0],
     [clean.replace("<skillscan ", "<other "), 0],
     [`text${clean}`, 0],
