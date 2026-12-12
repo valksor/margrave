@@ -99,11 +99,23 @@ test("Finder metadata under test is not a test input", (t) => {
   assert.equal(testInputsFingerprint("cmd", {}, root), before);
 });
 
-test("the fingerprint ignores source files, which Stryker diffs per target", (t) => {
+test("the fingerprint changes when a source dependency changes", (t) => {
   const root = fixture(t);
+  const stampFile = join(root, "target.stamp");
+  const incrementalFile = join(root, "target.incremental");
+  const input = { command: "cmd", overrides: {}, stampFile, incrementalFile, root };
   const before = testInputsFingerprint("cmd", {}, root);
+  writeFileSync(stampFile, before);
+  writeFileSync(incrementalFile, '{"files":{},"testFiles":{}}');
+  assert.equal(mutationCacheDecision(input).force, false);
   writeFileSync(join(root, "src", "a.ts"), "export const a = 2;\n");
-  assert.equal(testInputsFingerprint("cmd", {}, root), before);
+  assert.notEqual(testInputsFingerprint("cmd", {}, root), before);
+  assert.equal(mutationCacheDecision(input).force, true);
+  writeFileSync(join(root, "src", "a.ts"), "export const a = 1;\n");
+  assert.equal(mutationCacheDecision(input).force, false);
+  mkdirSync(join(root, "src", "nested"));
+  writeFileSync(join(root, "src", "nested", "b.ts"), "export const b = 1;\n");
+  assert.equal(mutationCacheDecision(input).force, true);
 });
 
 test("the fingerprint covers the command and the target overrides", (t) => {

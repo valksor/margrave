@@ -84,7 +84,8 @@ export function isUsableReport(file) {
 
 function inputFiles(root) {
   const configs = CONFIG_FILES.filter((file) => existsSync(join(root, file)));
-  const tests = readdirSync(join(root, "test"), { recursive: true, withFileTypes: true })
+  const inputs = ["src", "test"]
+    .flatMap((dir) => readdirSync(join(root, dir), { recursive: true, withFileTypes: true }))
     .filter((entry) => ".DS_Store" !== entry.name)
     .filter(
       (entry) =>
@@ -92,5 +93,5 @@ function inputFiles(root) {
         (entry.isSymbolicLink() && true === statSync(join(entry.parentPath, entry.name), { throwIfNoEntry: false })?.isFile()),
     )
     .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"));
-  return [...INPUT_FILES, ...configs, ...tests].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return [...INPUT_FILES, ...configs, ...inputs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
