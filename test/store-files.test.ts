@@ -275,7 +275,29 @@ test("store files atomic writes and reads preserve UTF-8 content", async () => {
   await atomicWrite(file, content);
   assert.equal(await readFile(file, "utf8"), content);
   assert.equal(await readIfExists(file), content);
+  await atomicWrite(file, "updated");
+  assert.equal(await readFile(file, "utf8"), "updated");
   assert.equal(await readIfExists(path.join(dir, "missing")), null);
+});
+
+test("store files keep writes preserve existing content and clean up failed links", async (t) => {
+  const dir = await tmp("mg-atomic-keep-");
+  t.after(() => fsPromises.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "report");
+  await atomicWrite(file, "first", "keep");
+  await atomicWrite(file, "second", "keep");
+  assert.equal(await readFile(file, "utf8"), "first");
+  assert.deepEqual(await readdir(dir), ["report"]);
+  const denied = Object.assign(new Error("link denied"), { code: "EACCES" });
+  const mock = t.mock.method(fsPromises, "link", () => Promise.reject(denied));
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(atomicWrite(path.join(dir, "other"), "data", "keep"), (error) => error === denied);
+    assert.deepEqual(await readdir(dir), ["report"]);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("store files atomic write cleans up rename and open failures", async (t) => {
@@ -356,6 +378,7 @@ test("store files sources validate location selection refs and scans", () => {
     { ...git, ref: "refs/tags/v1" },
     { ...git, commit: sha256Commit, snapshot: `${sha256Commit}-${"c".repeat(16)}` },
     { ...git, scan },
+    { ...git, reviewedScan: "d".repeat(64) },
     { ...local, ref: "x", commit: "x" },
   ])
     assert.equal(validSource(value), true, JSON.stringify(value));
@@ -384,6 +407,9 @@ test("store files sources validate location selection refs and scans", () => {
     { ...git, ref: "xrefs/tags/v1" },
     { ...git, ref: "refs/heads/" },
     { ...local, scan },
+    { ...local, reviewedScan: "d".repeat(64) },
+    { ...git, reviewedScan: "bad" },
+    { ...git, reviewedScan: null },
     { ...git, scan: { ...scan, code: 1 } },
   ];
   for (const value of bad) assert.equal(validSource(value), false, JSON.stringify(value));

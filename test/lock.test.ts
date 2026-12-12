@@ -33,6 +33,7 @@ import {
   useHome,
   writeCatalogRecords,
   writeIndexRows,
+  withPath,
 } from "./helpers.ts";
 
 test("keeping an immutable report cleans up after an unexpected link failure", async (t) => {
@@ -699,11 +700,103 @@ test("lock restore preserves approval recorded directly in an older pending jour
   const reviewedScan = "a".repeat(64);
   const record = { ...fixture.record, scan: { ...scan, code: 2, verdict: "critical", overridden: true }, reviewedScan };
   await writeFile(marker, JSON.stringify({ source: fixture.lock.sources[0], record }));
+  const key = createHash("sha256")
+    .update(JSON.stringify([record.id, record.snapshot, record.scan.tree]))
+    .digest("hex");
+  const receipt = path.join(home, "reports", "restore-approvals", `${key}.txt`);
+  await mkdir(path.dirname(receipt), { recursive: true });
+  await writeFile(receipt, "invalid\n");
 
   await restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {});
 
   assert.deepEqual(catalogRecords(home), [record]);
   assert.equal(existsSync(marker), false);
+});
+
+test("lock restore direct rejects malformed approval receipts and resumes with a valid one", async (t) => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const fixture = await directRestoreFixture(home, false);
+  const { marker, scan } = await directPending(home, fixture);
+  const record = { ...fixture.record, scan: { ...scan, code: 2, verdict: "critical", overridden: true } };
+  await writeFile(marker, JSON.stringify({ source: fixture.lock.sources[0], record }));
+  const key = createHash("sha256")
+    .update(JSON.stringify([record.id, record.snapshot, record.scan.tree]))
+    .digest("hex");
+  const receipt = path.join(home, "reports", "restore-approvals", `${key}.txt`);
+  await mkdir(path.dirname(receipt), { recursive: true });
+  await writeFile(receipt, "invalid\n");
+  await assert.rejects(
+    restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}),
+    /pending restore approval is malformed/u,
+  );
+  assert.equal(existsSync(marker), true);
+  assert.equal(existsSync(path.join(home, "index.db")), false);
+  const fingerprint = "a".repeat(64);
+  await writeFile(receipt, `${fingerprint}\n`);
+  await restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {});
+  assert.deepEqual(catalogRecords(home), [{ ...record, reviewedScan: fingerprint }]);
+  assert.equal(existsSync(marker), false);
+});
+
+test("lock restore direct recovers a pending record without scan metadata", async (t) => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  const bin = await fakeRipwire();
+  t.after(async () => Promise.all([home, bin].map((dir) => rm(dir, { recursive: true, force: true }))));
+  const fixture = await directRestoreFixture(home, false);
+  const { marker } = await directPending(home, fixture);
+  await writeFile(marker, JSON.stringify({ source: fixture.lock.sources[0], record: fixture.record }));
+  await withPath(bin, () => restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}));
+  assert.deepEqual(catalogRecords(home), [fixture.record]);
+  assert.equal(existsSync(marker), false);
+});
+
+test("lock restore direct limits scan approval to new sources and critical pending scans", async (t) => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  const bin = await fakeRipwire();
+  t.after(async () => Promise.all([home, bin].map((dir) => rm(dir, { recursive: true, force: true }))));
+  const fixture = await directRestoreFixture(home, false);
+  const { marker, scan } = await directPending(home, fixture);
+  const fingerprint = "a".repeat(64);
+  for (const pendingScan of [
+    undefined,
+    scan,
+    { ...scan, code: 2, verdict: "critical", overridden: false },
+    { ...scan, code: 1, verdict: "warn", overridden: true },
+  ]) {
+    const record = { ...fixture.record, ...(pendingScan === undefined ? {} : { scan: pendingScan }) };
+    await writeFile(marker, JSON.stringify({ source: fixture.lock.sources[0], record }));
+    await assert.rejects(
+      restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}, fingerprint),
+      /--accept-scan is only for a new source or its matching pending restore/u,
+    );
+    assert.equal(existsSync(marker), true);
+  }
+  const critical = { ...scan, code: 2, verdict: "critical", overridden: true };
+  await writeFile(marker, JSON.stringify({ source: fixture.lock.sources[0], record: { ...fixture.record, scan: critical } }));
+  await assert.rejects(
+    withPath(bin, () => restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}, fingerprint)),
+    /reviewed scan fingerprint does not match/u,
+  );
+  await restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {});
+  await assert.rejects(
+    restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}, fingerprint),
+    /--accept-scan is only for a new source or its matching pending restore/u,
+  );
+});
+
+test("lock restore direct permits an approval attempt for a new source", async (t) => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const fixture = await directRestoreFixture(home, false);
+  await assert.rejects(
+    restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}, "a".repeat(64)),
+    /locked commit is unavailable/u,
+  );
 });
 
 test("lock restore direct compares the recorded tree before its own scan", async (t) => {
