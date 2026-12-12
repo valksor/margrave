@@ -9,6 +9,7 @@ import { scanSource } from "../src/scan.ts";
 import { toEntries } from "../src/source-files.ts";
 import { openIndexRead } from "../src/catalog.ts";
 import type { SourceRecord } from "../src/store-files.ts";
+import { sha256 } from "../src/store-files.ts";
 import { installSource } from "../src/sources.ts";
 import { localId } from "../src/source-git.ts";
 
@@ -45,6 +46,7 @@ import {
   cliSnapshot as snapshot,
   sourceId,
   installLocalDir,
+  gitSourceRecord,
 } from "./helpers.ts";
 import { insertSkills } from "../src/catalog.ts";
 
@@ -507,6 +509,34 @@ test("source maintenance direct check and list boundaries close catalog connecti
   assert.equal(receivers.length, 6);
   assert.equal(new Set(receivers).size, 6);
   for (const receiver of receivers) assert.equal(close.mock.calls.filter((call) => call.this === receiver).length, 1);
+});
+
+test("source maintenance direct catalog groups Git siblings without grouping unrelated sources", async (t) => {
+  const home = await tmp("mg-direct-home-");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  useHome(t, home);
+  const first = { ...gitSourceRecord("first"), url: "https://github.com/Owner/Repo.git", ref: "refs/heads/main", subpath: "one" };
+  const second = { ...gitSourceRecord("second"), url: "git@github.com:owner/repo.git", ref: "refs/heads/main", subpath: "two" };
+  const third = { ...gitSourceRecord("third"), url: "https://example.com/other.git", ref: "refs/heads/main", subpath: "one" };
+  const fourth = { ...gitSourceRecord("fourth"), url: "https://example.com/other.git", ref: "refs/heads/main", subpath: "two" };
+  const single = { ...gitSourceRecord("single"), url: "https://github.com/other/single.git", ref: "refs/heads/main" };
+  const local = {
+    id: "local",
+    kind: "local" as const,
+    spec: "/tmp/repo",
+    path: "/tmp/repo",
+    subpath: "",
+    ref: null,
+    commit: null,
+    installedAt: "now",
+  };
+  const otherLocal = { ...local, id: "local-two" };
+  await seedIndex([], [first, second, third, fourth, single, local, otherLocal]);
+
+  assert.deepEqual((await listSkillCatalog()).bundles, [
+    { id: sha256("owner/repo"), label: "owner/repo", sources: ["first", "second"] },
+    { id: sha256("third"), label: "third", sources: ["third", "fourth"] },
+  ]);
 });
 
 test("source maintenance direct check selects the second local source and retains rows on scan failure", async (t) => {

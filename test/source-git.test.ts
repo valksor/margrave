@@ -11,9 +11,13 @@ import {
   checkId,
   git as sourceGit,
   gitClone,
+  gitCloneCommit,
+  gitRepositoryKey,
+  githubRepository,
   installedRef,
   localId,
   qualifiedRef,
+  repositorySources,
   remoteRefs,
   trackingRef,
   validateGitRef,
@@ -24,6 +28,7 @@ import type { SourceRecord } from "../src/store-files.ts";
 import { MargraveError, UsageError } from "../src/store.ts";
 import {
   git,
+  gitSourceRecord,
   makeRepo,
   tmp,
   writeSkill,
@@ -38,7 +43,73 @@ import {
   names,
   sourceId,
 } from "./helpers.ts";
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+
+test("source Git direct repository identity recognizes GitHub URLs and keeps other remotes distinct", () => {
+  for (const url of [
+    "https://github.com/Owner/Repo",
+    "https://long-user@github.com/Owner/Repo.git",
+    "https://github.com:443/Owner/Repo/",
+    "git@github.com:Owner/Repo.git",
+  ]) {
+    assert.equal(githubRepository(url), "owner/repo");
+    assert.equal(gitRepositoryKey(url), "github:owner/repo");
+  }
+  for (const url of [
+    "https://example.com/Owner/Repo",
+    "prefixhttps://github.com/Owner/Repo",
+    "https://bad user@github.com/Owner/Repo",
+    "https://bad/path@github.com/Owner/Repo",
+  ]) {
+    assert.equal(githubRepository(url), undefined);
+    assert.equal(gitRepositoryKey(url), `remote:${url}`);
+  }
+});
+
+test("source Git direct selects only records from the same repository", () => {
+  const first = { ...gitSourceRecord("first"), url: "https://github.com/Owner/Repo.git" };
+  const sibling = { ...gitSourceRecord("sibling"), url: "git@github.com:owner/repo" };
+  const other = { ...gitSourceRecord("other"), url: "https://github.com/owner/other" };
+  const local: SourceRecord = {
+    id: "local",
+    kind: "local",
+    spec: "/local",
+    path: "/local",
+    url: "https://github.com/owner/repo",
+    subpath: "",
+    ref: null,
+    commit: null,
+    installedAt: "now",
+  };
+  assert.deepEqual(repositorySources([first, other, local, sibling], "https://github.com/OWNER/REPO"), [first, sibling]);
+  assert.deepEqual(repositorySources([first, other, local, sibling], "https://example.com/absent"), []);
+});
+
+test("source Git direct clones the requested historical commit in both object formats", async (t) => {
+  const root = await tmp("mg-clone-commit-");
+  t.after(() => rm(root, { force: true, recursive: true }));
+  for (const format of ["sha1", "sha256"]) {
+    const source = path.join(root, `source-${format}`);
+    const dest = path.join(root, `clone-${format}`);
+    await mkdir(source);
+    await git(source, "init", "-q", `--object-format=${format}`);
+    await writeFile(path.join(source, "content.txt"), "first\n");
+    await git(source, "add", "content.txt");
+    await git(source, "commit", "-q", "-m", "first");
+    const commit = (await git(source, "rev-parse", "HEAD")).trim();
+    await writeFile(path.join(source, "content.txt"), "second\n");
+    await git(source, "commit", "-qam", "second");
+    await gitCloneCommit(`file://${source}`, commit, dest);
+    assert.equal((await git(dest, "rev-parse", "HEAD")).trim(), commit);
+    assert.equal(await readFile(path.join(dest, "content.txt"), "utf8"), "first\n");
+  }
+});
+
+test("source Git direct rejects a checkout when Git reports a different commit", async (t) => {
+  await withSyntheticGit(t, [{}, {}, {}, {}, { stdout: `${"b".repeat(40)}\n` }], async () => {
+    await assert.rejects(gitCloneCommit("file:///fixture/repo", "a".repeat(40), "/fixture/clone"), /Git returned a different commit/u);
+  });
+});
 
 test("spec parsing is checked in order: local, git URL, GitHub", () => {
   assert.deepEqual(parseSpec("./skills"), { kind: "local", path: path.resolve("./skills") });

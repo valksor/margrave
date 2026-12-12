@@ -15,6 +15,7 @@ import { localId, parseSpec } from "../src/source-git.ts";
 
 import {
   catalogRecords,
+  changeAtLock,
   fakeRipwire,
   git,
   head,
@@ -25,6 +26,7 @@ import {
   tmp,
   useHome,
   withPath,
+  writeCatalogRecords,
   writeSkill,
 } from "./helpers.ts";
 
@@ -151,6 +153,26 @@ test("sources install direct preserves unrelated local records and selection thr
     assert.deepEqual(catalogRecords(home), records);
     assert.deepEqual(indexRows(home), rows);
     assert.equal(await readFile(path.join(target, "chosen", "SKILL.md"), "utf8"), bytes);
+  });
+});
+
+test("sources install direct rejects a source published by another writer", async (t) => {
+  const { root, home, bin } = await fixture(t);
+  const first = path.join(root, "first");
+  const source = path.join(root, "source");
+  await writeSkill(first, "first", "First skill");
+  await writeSkill(source, "second", "Second skill");
+  await withPath(`${bin}:${process.env["PATH"] ?? ""}`, async () => {
+    await installSource(first, null, quiet);
+    const records = catalogRecords(home);
+    const rows = indexRows(home);
+    const id = localId(await realpath(source));
+    const competing = { id, kind: "local" as const, spec: source, path: source, subpath: "", ref: null, commit: null, installedAt: "now" };
+    const race = changeAtLock(t, 1, () => writeCatalogRecords(home, [...records, competing]));
+    await assert.rejects(installSource(source, null, quiet), { message: duplicate(id) });
+    assert.equal(race.fired(), true);
+    assert.deepEqual(catalogRecords(home), [...records, competing]);
+    assert.deepEqual(indexRows(home), rows);
   });
 });
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { rm, stat, writeFile } from "node:fs/promises";
+import childProcess, { execFileSync } from "node:child_process";
+import { readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { exportLock, restoreLock } from "../src/lock.ts";
@@ -88,6 +89,136 @@ test("overlapping first installs cannot set independent revisions", async (t) =>
   );
 });
 
+test("repository install refuses siblings with different refs or commits", async (t) => {
+  const { home } = await fixture(t);
+  await installSource("example/skills/left", null, quiet);
+  await installSource("example/skills/right", null, quiet);
+  const records = catalogRecords(home);
+  const [first, second] = records;
+  assert.ok(first && second);
+  const originalRows = indexRows(home);
+  const alternate = "a".repeat(40) === second.commit ? "b".repeat(40) : "a".repeat(40);
+  for (const changed of [
+    { ...second, ref: "refs/tags/other" },
+    { ...second, commit: alternate, snapshot: `${alternate}-${"c".repeat(16)}` },
+  ]) {
+    const mixed: typeof records = [first, changed];
+    writeCatalogRecords(home, mixed);
+    await assert.rejects(installSource("example/skills", null, quiet), /repository has mixed revisions; run: margrave update/u);
+    assert.deepEqual(catalogRecords(home), mixed);
+    assert.deepEqual(indexRows(home), originalRows);
+  }
+});
+
+test("repository install rejects an alias for an existing Git scope", async (t) => {
+  const { home } = await fixture(t);
+  const installed = await installSource("example/skills", null, quiet);
+  const records = catalogRecords(home);
+  const rows = indexRows(home);
+  await assert.rejects(
+    installSource("https://github.com/example/skills.git", null, quiet),
+    new RegExp(`source ${installed.id} is already installed`, "u"),
+  );
+  assert.deepEqual(catalogRecords(home), records);
+  assert.deepEqual(indexRows(home), rows);
+});
+
+test("repository install rejects an ID already owned by another source", async (t) => {
+  const { home, repo } = await fixture(t);
+  await installSource("example/skills/left", null, quiet);
+  const records = catalogRecords(home);
+  const collision = {
+    id: "example__skills__right",
+    kind: "local" as const,
+    spec: repo.dir,
+    path: repo.dir,
+    subpath: "",
+    ref: null,
+    commit: null,
+    installedAt: "now",
+  };
+  writeCatalogRecords(home, [...records, collision]);
+  const rows = indexRows(home);
+  await assert.rejects(installSource("example/skills/right", null, quiet), /source ID collision: example__skills__right/u);
+  assert.deepEqual(catalogRecords(home), [...records, collision]);
+  assert.deepEqual(indexRows(home), rows);
+});
+
+test("repository install accepts its tracked ref and rejects a different pin", async (t) => {
+  const { home, repo, initial } = await fixture(t);
+  await git(repo.dir, "tag", "release");
+  await installSource("example/skills/left", null, quiet);
+  for (const ref of ["release", "refs/tags/release"]) {
+    await assert.rejects(installSource("example/skills/right", ref, quiet), /repository tracks refs\/heads\/main/u);
+    assert.deepEqual(
+      catalogRecords(home).map(({ id }) => id),
+      ["example__skills__left"],
+    );
+  }
+  await installSource("example/skills/right", "main", quiet);
+  assert.deepEqual(
+    catalogRecords(home).map(({ ref, commit }) => [ref, commit]),
+    [
+      ["refs/heads/main", initial],
+      ["refs/heads/main", initial],
+    ],
+  );
+});
+
+test("repository install resolves a tracked tag and rejects a deleted tag name", async (t) => {
+  const { home, repo, initial } = await fixture(t);
+  await git(repo.dir, "tag", "release");
+  await installSource("example/skills/left", "release", quiet);
+  await git(repo.dir, "tag", "-d", "release");
+  await assert.rejects(installSource("example/skills/right", "release", quiet), /repository tracks refs\/tags\/release/u);
+  assert.deepEqual(
+    catalogRecords(home).map(({ id }) => id),
+    ["example__skills__left"],
+  );
+  await git(repo.dir, "tag", "release", initial);
+  await installSource("example/skills/right", "release", quiet);
+  assert.deepEqual(
+    catalogRecords(home).map(({ ref, commit }) => [ref, commit]),
+    [
+      ["refs/tags/release", initial],
+      ["refs/tags/release", initial],
+    ],
+  );
+});
+
+test("repository install does not look up an already qualified pin", async (t) => {
+  const { home, repo, initial } = await fixture(t);
+  await git(repo.dir, "tag", "release");
+  await installSource("example/skills/left", "release", quiet);
+  const realExecFile = childProcess.execFile;
+  const stub = t.mock.method(childProcess, "execFile", ((
+    file: string,
+    args: string[],
+    options: object,
+    callback: (...args: unknown[]) => void,
+  ) => {
+    if ("git" === file && args.includes("ls-remote")) {
+      queueMicrotask(() => callback(new Error("ref lookup unavailable"), "", ""));
+      return new childProcess.ChildProcess();
+    }
+    return (realExecFile as (...args: unknown[]) => childProcess.ChildProcess)(file, args, options, callback);
+  }) as typeof childProcess.execFile);
+  syncBuiltinESMExports();
+  try {
+    await installSource("example/skills/right", "refs/tags/release", quiet);
+  } finally {
+    stub.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(
+    catalogRecords(home).map(({ ref, commit }) => [ref, commit]),
+    [
+      ["refs/tags/release", initial],
+      ["refs/tags/release", initial],
+    ],
+  );
+});
+
 for (const action of ["install", "restore"] as const) {
   test(`repository update refuses publication if another process uses ${action} to add a sibling`, async (t) => {
     const { home, repo, initial } = await fixture(t);
@@ -136,6 +267,83 @@ test("repository update rejects a changed sibling record even when membership is
   assert.deepEqual(catalogRecords(home), records);
   assert.deepEqual(indexRows(home), rows);
   assert.ok(catalogRecords(home).every(({ commit }) => commit === initial));
+});
+
+test("repository update refuses mixed refs in bulk and repairs them when explicitly selected", async (t) => {
+  const { home, initial } = await fixture(t);
+  const left = await installSource("example/skills/left", null, quiet);
+  await installSource("example/skills/right", null, quiet);
+  const records = catalogRecords(home).map((record) => (left.id === record.id ? record : { ...record, ref: "refs/tags/other" }));
+  writeCatalogRecords(home, records);
+  const bulk = await updateSources(null, quiet);
+  assert.deepEqual(bulk.results, []);
+  assert.equal(bulk.errors.length, 1);
+  assert.equal(
+    bulk.errors[0]!.message,
+    `repository has mixed revisions; run: margrave update ${left.id}\n  ${left.id}: refs/heads/main ${initial}\n  example__skills__right: refs/tags/other ${initial}`,
+  );
+  assert.deepEqual(catalogRecords(home), records);
+  const repaired = await updateSources(left.id, quiet);
+  assert.equal(repaired.errors.length, 0);
+  assert.equal(repaired.results.length, 2);
+  assert.deepEqual(
+    catalogRecords(home).map(({ ref, commit }) => [ref, commit]),
+    [
+      ["refs/heads/main", initial],
+      ["refs/heads/main", initial],
+    ],
+  );
+  const clean = await updateSources(null, quiet);
+  assert.deepEqual(clean.errors, []);
+  assert.equal(clean.results.length, 2);
+});
+
+test("repository update limits a named unsafe override to that source", async (t) => {
+  const { home, repo } = await fixture(t);
+  const left = await installSource("example/skills/left", null, quiet);
+  await installSource("example/skills/right", null, quiet);
+  const before = catalogRecords(home);
+  const rows = indexRows(home);
+  await writeSkill(path.join(repo.dir, "right"), "beta", "Beta", "# Beta\n\nFAKE-CRIT EXFILTRATE:fixture\n");
+  await git(repo.dir, "commit", "-qam", "add finding to sibling");
+  const updated = await head(repo.dir);
+  await assert.rejects(updateSources(left.id, { ...quiet, allowUnsafe: true }), /CRITICAL/u);
+  assert.deepEqual(catalogRecords(home), before);
+  assert.deepEqual(indexRows(home), rows);
+  const bulk = await updateSources(null, { ...quiet, allowUnsafe: true });
+  assert.deepEqual(bulk.errors, []);
+  assert.equal(bulk.results.length, 2);
+  assert.ok(catalogRecords(home).every((record) => record.commit === updated));
+});
+
+test("repository update accepts a named unsafe override for that source", async (t) => {
+  const { home, repo } = await fixture(t);
+  const left = await installSource("example/skills/left", null, quiet);
+  await installSource("example/skills/right", null, quiet);
+  await writeSkill(path.join(repo.dir, "left"), "alpha", "Alpha", "# Alpha\n\nFAKE-CRIT EXFILTRATE:fixture\n");
+  await git(repo.dir, "commit", "-qam", "add finding to named source");
+  const updated = await head(repo.dir);
+  const result = await updateSources(left.id, { ...quiet, allowUnsafe: true });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.results.length, 2);
+  const records = catalogRecords(home);
+  assert.ok(records.every((record) => record.commit === updated));
+  assert.equal(records.find((record) => left.id === record.id)?.scan?.overridden, true);
+  assert.equal(records.find((record) => left.id !== record.id)?.scan?.overridden, false);
+});
+
+test("repository update preserves relative links across sibling snapshots", async (t) => {
+  const { home, repo } = await fixture(t);
+  const left = await installSource("example/skills/left", null, quiet);
+  await installSource("example/skills/right", null, quiet);
+  await symlink("SKILL.md", path.join(repo.dir, "left", "alpha", "reference.md"));
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "add relative reference");
+  const result = await updateSources(null, quiet);
+  assert.deepEqual(result.errors, []);
+  const record = catalogRecords(home).find((item) => left.id === item.id);
+  assert.ok(record?.snapshot);
+  assert.equal(await readlink(path.join(home, "snapshots", left.id, record.snapshot, "left", "alpha", "reference.md")), "SKILL.md");
 });
 
 test("restore rejects a mixed lock and checks all incoming repos before its first publication", async (t) => {
@@ -207,4 +415,31 @@ test("restore does not add a second ID for the same Git scope", async (t) => {
     /restore would add a second ID/u,
   );
   await assert.rejects(stat(path.join(empty, "index.db")), { code: "ENOENT" });
+});
+
+test("restore respects installed members and rejects a sibling with a different ref", async (t) => {
+  const { home } = await fixture(t);
+  const left = await installSource("example/skills/left", null, quiet);
+  await installSource("example/skills/right", null, quiet);
+  const lock = await exportLock([]);
+  const messages: string[] = [];
+  await restoreLock(lock, quiet, (message) => messages.push(message));
+  assert.equal(messages.length, 2);
+  assert.ok(messages.every((message) => message.startsWith("already restored ")));
+  for (const change of [{ commit: "a".repeat(40) }, { ref: "refs/tags/other" }]) {
+    const changed = { ...lock, sources: lock.sources.map((source) => ({ ...source, ...change })) };
+    await assert.rejects(
+      restoreLock(changed, quiet, () => {}),
+      /installed source differs from the lock/u,
+    );
+  }
+  const records = catalogRecords(home);
+  writeCatalogRecords(
+    home,
+    records.map((record) => (left.id === record.id ? record : { ...record, ref: "refs/tags/other" })),
+  );
+  await assert.rejects(
+    restoreLock({ ...lock, sources: lock.sources.filter((source) => left.id === source.id) }, quiet, () => {}),
+    /restore would mix repository revisions/u,
+  );
 });
