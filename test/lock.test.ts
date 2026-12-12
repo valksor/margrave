@@ -104,6 +104,7 @@ test("lock pending direct validates markers before touching sources", async (t) 
     [{ source, record: { ...record, scan }, original: "c".repeat(64) }, lock],
     [{ source: selectedSource, record: { ...record, selection: ["skill"] } }, selectedLock],
     [{ source: selectedSource, record: { ...record, scan, selection: ["skill"] } }, selectedLock],
+    [{ source: selectedSource, record: { ...record, scan, selection: ["skill"], reviewedScan: "a".repeat(64) } }, selectedLock],
   ] as const) {
     await check(JSON.stringify(pending), { code: "EEXIST" }, expectedLock);
   }
@@ -713,6 +714,21 @@ test("lock restore preserves approval recorded directly in an older pending jour
   assert.equal(existsSync(marker), false);
 });
 
+test("lock restore direct preserves an installed approval when recovering a pending record", async (t) => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const fixture = await directRestoreFixture(home, false);
+  const { marker, scan } = await directPending(home, fixture);
+  const record = { ...fixture.record, scan, reviewedScan: "a".repeat(64) };
+  await seedIndex([], [record]);
+
+  await restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {});
+
+  assert.deepEqual(catalogRecords(home), [record]);
+  assert.equal(existsSync(marker), false);
+});
+
 test("lock restore direct rejects malformed approval receipts and resumes with a valid one", async (t) => {
   const home = await tmp("mg-home-");
   useHome(t, home);
@@ -740,6 +756,39 @@ test("lock restore direct rejects malformed approval receipts and resumes with a
   assert.equal(existsSync(marker), false);
 });
 
+test("lock restore direct retains an approval receipt when refetching a pending snapshot", async (t) => {
+  const home = await tmp("mg-home-");
+  const destination = await tmp("mg-home-");
+  const repo = await makeRepo();
+  const bin = await fakeRipwire();
+  useHome(t, home);
+  t.after(async () => Promise.all([home, destination, repo.dir, bin].map((dir) => rm(dir, { recursive: true, force: true }))));
+  const ctx = { log: (): void => {}, allowUnsafe: false };
+  const testPath = `${bin}:${process.env["PATH"] ?? ""}`;
+  const { id } = await withPath(testPath, () => installSource(repo.url, null, ctx));
+  const lock = await exportLock([]);
+  const installed = catalogRecords(home).find((record) => record.id === id)!;
+  assert.ok(installed.scan?.tree);
+  const scan = { ...installed.scan, code: 2, verdict: "critical" as const, overridden: true };
+  const record = { ...installed, scan };
+  const fingerprint = "a".repeat(64);
+  process.env["MARGRAVE_HOME"] = destination;
+  const marker = path.join(destination, "restore-pending", `${id}.json`);
+  const key = createHash("sha256")
+    .update(JSON.stringify([id, record.snapshot, scan.tree]))
+    .digest("hex");
+  const receipt = path.join(destination, "reports", "restore-approvals", `${key}.txt`);
+  await mkdir(path.dirname(marker), { recursive: true });
+  await mkdir(path.dirname(receipt), { recursive: true });
+  await writeFile(marker, JSON.stringify({ source: lock.sources[0], record }));
+  await writeFile(receipt, `${fingerprint}\n`);
+
+  await withPath(testPath, () => restoreLock(lock, ctx, () => {}));
+
+  assert.deepEqual(catalogRecords(destination), [{ ...record, reviewedScan: fingerprint }]);
+  assert.equal(existsSync(marker), false);
+});
+
 test("lock restore direct recovers a pending record without scan metadata", async (t) => {
   const home = await tmp("mg-home-");
   useHome(t, home);
@@ -751,6 +800,37 @@ test("lock restore direct recovers a pending record without scan metadata", asyn
   await withPath(bin, () => restoreLock(fixture.lock, { log: () => {}, allowUnsafe: false }, () => {}));
   assert.deepEqual(catalogRecords(home), [fixture.record]);
   assert.equal(existsSync(marker), false);
+});
+
+test("lock restore direct does not offer a new approval for an unapproved pending scan", async (t) => {
+  const home = await tmp("mg-home-");
+  useHome(t, home);
+  const bin = await fakeRipwire();
+  t.after(async () => Promise.all([home, bin].map((dir) => rm(dir, { recursive: true, force: true }))));
+  const fixture = await directRestoreFixture(home, false);
+  await writeFile(
+    path.join(fixture.dir, "first", "SKILL.md"),
+    "---\nname: first\ndescription: A skill\n---\n\nFAKE-CRIT EXFILTRATE:net-exfil\n",
+  );
+  const scan = await scanSource(fixture.dir, false, fixture.dir);
+  const entries = toEntries(fixture.record.id, scan.skills, (dir) => path.relative(fixture.dir, dir));
+  const lock = parseLock({
+    version: 2,
+    sources: [{ ...fixture.lock.sources[0], skills: entries.map(({ id, revision }) => ({ id, revision })) }],
+  });
+  const { marker } = await directPending(home, fixture);
+  await writeFile(marker, JSON.stringify({ source: lock.sources[0], record: fixture.record }));
+
+  await assert.rejects(
+    withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => restoreLock(lock, { log: () => {}, allowUnsafe: false }, () => {})),
+    (error: Error) => {
+      assert.match(error.message, /ripwire found CRITICAL findings/u);
+      assert.doesNotMatch(error.message, /reviewed scan fingerprint:/u);
+      return true;
+    },
+  );
+  assert.equal(existsSync(marker), true);
+  assert.equal(existsSync(path.join(home, "index.db")), false);
 });
 
 test("lock restore direct limits scan approval to new sources and critical pending scans", async (t) => {
