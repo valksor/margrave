@@ -79,6 +79,101 @@ const prepArgs = (source: string, output: string, ...paths: string[]): string[] 
   ...(paths.length ? paths : [selected]).flatMap((file) => ["--wrap-json", file]),
 ];
 
+test("prepare direct wraps selected JSON and preserves source bytes and file modes", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const bin = await scanner(root, [{ xml: finding(), code: 2 }, { xml: clean }]);
+  const result = await withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => preparePack(source, output, [selected]));
+  assert.equal(result.source, source);
+  assert.equal(result.prepared, path.join(output, "source"));
+  assert.notEqual(result.originalHash, result.preparedHash);
+  const wrapped = await readFile(path.join(result.prepared, selected), "utf8");
+  assert.equal(wrapped.replaceAll("\n", ""), catalog);
+  assert.deepEqual(JSON.parse(wrapped), JSON.parse(catalog));
+  assert.equal(await readFile(path.join(source, selected), "utf8"), catalog);
+  assert.equal(result.files[0]?.before.digest, sha256(catalog));
+  assert.equal(result.files[0]?.after.digest, sha256(wrapped));
+  assert.ok(result.files[0].after.longestLine < result.files[0].before.longestLine);
+  assert.equal((await stat(path.join(result.prepared, "notes.txt"))).mode & 0o777, 0o755);
+});
+
+test("prepare direct rejects invalid selections and unsafe destinations", async (t) => {
+  const { source, output } = await fixture(t);
+  for (const files of [["/absolute.json"], ["../escape.json"], ["data/file.txt"], ["data/catalog.json", "data/./catalog.json"]]) {
+    await assert.rejects(preparePack(source, output, files), /relative JSON file path|selected more than once/u);
+  }
+  await assert.rejects(preparePack(source, output, ["missing.json"]), /selected JSON file is missing/u);
+  await assert.rejects(preparePack(source, path.join(source, "output"), [selected]), /output directory outside the source/u);
+  await mkdir(output);
+  await assert.rejects(preparePack(source, output, [selected]), /output already exists/u);
+});
+
+test("prepare direct rejects invalid JSON and invalid UTF-8 before publication", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const bin = await scanner(root, [{ xml: clean }]);
+  for (const bytes of [
+    Buffer.from("{broken"),
+    Buffer.from([0xff, 0x7b, 0x7d]),
+    Buffer.concat([Buffer.from('{"value":"'), Buffer.from([0xff]), Buffer.from('"}')]),
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"value":1}')]),
+  ]) {
+    await writeFile(path.join(source, selected), bytes);
+    await assert.rejects(
+      withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => preparePack(source, output, [selected])),
+      /requires valid UTF-8 JSON/u,
+    );
+    assert.equal(existsSync(output), false);
+  }
+});
+
+test("prepare direct retains existing JSON line breaks and string contents", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const formatted = '{\n  "text": "spaces, {and} \\"quotes\\"",\n  "list": [1, 2]\n}\n';
+  await writeFile(path.join(source, selected), formatted);
+  const bin = await scanner(root, [{ xml: clean }, { xml: clean }]);
+  const result = await withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => preparePack(source, output, [selected]));
+  const wrapped = await readFile(path.join(result.prepared, selected), "utf8");
+  assert.deepEqual(JSON.parse(wrapped), JSON.parse(formatted));
+  assert.ok(wrapped.startsWith("{\n  "));
+  assert.doesNotMatch(wrapped, /\n\n/u);
+});
+
+test("prepare direct refuses incomplete scans, wrong counts, and unrelated findings", async (t) => {
+  for (const [xml, code, message] of [
+    ["not a report", 2, /requires a complete Ripwire report/u],
+    [clean.replace('files="4"', 'files="3"'), 0, /reported 3 scanned files.*Expected 4/u],
+    [finding("data/other.json"), 2, /refused a Ripwire finding/u],
+    [finding(selected, "0"), 2, /refused a Ripwire finding/u],
+    [finding(selected, "01"), 2, /refused a Ripwire finding/u],
+    [finding(selected, "1 "), 2, /refused a Ripwire finding/u],
+    [finding(selected, "9007199254740992"), 2, /refused a Ripwire finding/u],
+    [finding(selected, "1", "EXFILTRATE:fixture"), 2, /refused a Ripwire finding/u],
+  ] as const) {
+    const { root, source, output } = await fixture(t);
+    const bin = await scanner(root, [{ xml, code }]);
+    await assert.rejects(
+      withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => preparePack(source, output, [selected])),
+      message,
+    );
+    assert.equal(existsSync(output), false);
+  }
+});
+
+test("prepare direct refuses a missing or wrongly stamped scanner", async (t) => {
+  const { root, source, output } = await fixture(t);
+  const empty = path.join(root, "empty-bin");
+  await mkdir(empty);
+  await assert.rejects(
+    withPath(empty, () => preparePack(source, output, [selected])),
+    /requires the vendored Ripwire scanner/u,
+  );
+  const bin = await scanner(root, [{ xml: clean }], "wrong-version");
+  await assert.rejects(
+    withPath(bin, () => preparePack(source, output, [selected])),
+    /not the pinned/u,
+  );
+  assert.equal(existsSync(output), false);
+});
+
 test("prepare wraps explicitly selected JSON and the ordinary install serves the verified bytes", async (t) => {
   const { root, source, output, home } = await fixture(t);
   const fakeBin = await scanner(root, [{ xml: finding(), code: 2 }, { xml: clean }, { xml: clean }, { xml: clean }, { xml: clean }]);
