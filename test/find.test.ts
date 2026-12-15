@@ -401,7 +401,11 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
     db?.close();
     await Promise.all([dir, home, fakeBin].map((p) => rm(p, { recursive: true, force: true })));
   });
+  const longPrefix = `${"x".repeat(1022)}😀`;
   const skills = [
+    ["a-long-note", `${longPrefix} quasars spectrometer`, ""],
+    ["z-long-note", `${longPrefix} quasar spectrometer`, ""],
+    ["limit-note", `${longPrefix}y`, ""],
     [
       "react-perf",
       "Profile React rendering performance and optimize components",
@@ -557,6 +561,16 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
     assert.ok(ids.includes(`${source}/markdown-samples`));
     assert.equal(ids[0], `${source}/config-reuse`);
   });
+  await t.test("description excerpts preserve ranking and the exact boundary", () => {
+    const { hits } = findSkillsWithCount(index, "quasar spectrometer", 2, true);
+    assert.deepEqual(
+      hits.map((hit) => hit.id),
+      [`${source}/z-long-note`, `${source}/a-long-note`],
+    );
+    assert.ok(hits.every((hit) => hit.description === `${longPrefix}…`));
+    const exact = findSkillsWithCount(index, `${source}/limit-note`, 1).hits[0];
+    assert.equal(exact?.description, `${longPrefix}y`);
+  });
   await t.test("CLI and stdio MCP agree on limited ordered results and hint", async () => {
     const query = "profile rendering performance";
     const cli = await runCli(["find", "--category", "general", query, "--limit", "2", "--json"], { home, fakeBin });
@@ -611,6 +625,22 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
       assert.equal(weakText, cliWeak.stdout.trimEnd());
       assert.match(weakText, /weak match/u);
       assert.doesNotMatch(weakText, /load:/u);
+
+      const task = "quasar spectrometer";
+      const longArgs = ["find", "--category", "general", task, "--limit", "2"];
+      const longCli = await runCli(longArgs, { home, fakeBin });
+      assert.equal(longCli.code, 0, longCli.stderr);
+      assert.ok(longCli.stdout.includes(`\n   ${longPrefix}…\n`));
+      const longJson = await runCli([...longArgs, "--json"], { home, fakeBin });
+      assert.equal(longJson.code, 0, longJson.stderr);
+      const longMcp = await client.callTool({ name: "find_skills", arguments: { category: "general", task, limit: 2 } });
+      assert.notEqual(longMcp.isError, true);
+      const longText = (longMcp.content as { text: string }[]).map((item) => item.text).join("\n");
+      assert.equal(longText, longCli.stdout.trimEnd());
+      assert.deepEqual(longMcp.structuredContent?.["results"], JSON.parse(longJson.stdout).results);
+      const loaded = await runCli(["load", `${source}/z-long-note`, "--json"], { home, fakeBin });
+      assert.equal(loaded.code, 0, loaded.stderr);
+      assert.ok((JSON.parse(loaded.stdout) as { frontmatter: string }).frontmatter.includes(`${longPrefix} quasar`));
     } finally {
       await client.close();
     }

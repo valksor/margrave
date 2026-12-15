@@ -188,11 +188,18 @@ function rankRecommendations(recommendations: FindCandidate[], max: number, quer
   return selected;
 }
 
+function displayDescription(description: string): string {
+  // Keep the first 1,023 code points plus an ellipsis only when the text exceeds 1,024.
+  const excerpt = /^(.{1023}).{2}/su.exec(description)?.[1];
+  return excerpt === undefined ? description : `${excerpt}…`;
+}
+
 function selectCandidates(ranked: FindCandidate[], limit: unknown, explain: boolean, query: QueryTerms): FindHit[] {
   const max = clampLimit(limit);
   const recommendations = ranked.filter((hit) => hit.recommended);
   const selected = rankRecommendations(recommendations, max, query);
   if (explain) selected.push(...ranked.filter((hit) => !hit.recommended).slice(0, max - selected.length));
+  for (const hit of selected) hit.description = displayDescription(hit.description);
   if (explain) return selected.map(({ source: _source, ...hit }) => hit);
   return selected.map(({ id, name, description, revision, score }) => ({ id, name, description, revision, score }));
 }
