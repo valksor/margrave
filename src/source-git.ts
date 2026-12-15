@@ -105,15 +105,21 @@ export function parseSpec(spec: string): ParsedSpec {
 const INVALID_HTTPS_URL = "[invalid HTTPS URL]";
 
 export function sanitizeSourceUrl(value: string): string {
-  const prefix = /^\s*https:/iu.exec(value);
-  if (null === prefix) return value;
+  // Classify URL spellings that the URL parser would accept after ignoring tabs or line breaks.
+  const withoutLineBreaks = value.replace(/[\t\n\r]/gu, "");
+  let start = 0;
+  while (32 >= withoutLineBreaks.charCodeAt(start)) start++;
+  const inspected = withoutLineBreaks.slice(start).trimStart();
+  if (/^https[\\/]{2}/iu.test(inspected)) return INVALID_HTTPS_URL;
+  if (!/^https:/iu.test(inspected)) return value;
   try {
     const url = new URL(value);
-    const authority = value
-      .slice(prefix[0].length)
+    const authority = inspected
+      .slice(6)
       .replace(/^[\\/]+/u, "")
       .split(/[/?#\\]/u, 1)[0]!;
-    if (!url.username && !url.password && !authority.includes("@")) return /^https:\/\//iu.test(value) ? value : INVALID_HTTPS_URL;
+    if (!url.username && !url.password && !authority.includes("@"))
+      return inspected === value && /^https:\/\//iu.test(value) ? value : INVALID_HTTPS_URL;
     url.username = "";
     url.password = "";
     return url.toString();

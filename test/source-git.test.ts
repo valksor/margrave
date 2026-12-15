@@ -183,6 +183,11 @@ test("HTTPS userinfo and malformed URLs are rejected without echoing their value
     "https://fixture-user:fixture-password@[",
     " https:/fixture-user:fixture-password@example.test/repo",
     "https:/example.test/repo",
+    "ht\ttps://fixture-user:fixture-password@example.test/repo",
+    "http\ns://@example.test/repo",
+    "https:\r//example.test/repo",
+    "\u001bhttps://fixture-user:fixture-password@example.test/repo",
+    "https//fixture-user:fixture-password@example.test/repo",
   ]) {
     await assert.rejects(installSource(spec, "refs/heads/main", quiet), (error: unknown) => {
       assert.ok(error instanceof UsageError);

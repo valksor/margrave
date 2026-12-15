@@ -83,7 +83,11 @@ async function verifyMigrationContents(
     try {
       sources = await readLegacySources(preparedSources);
     } catch (err) {
-      throw new MargraveError(`cannot upgrade the v0.2.1 catalog: ${err instanceof Error ? err.message : String(err)}`);
+      if (!(err instanceof MargraveError))
+        throw new MargraveError(`cannot upgrade the v0.2.1 catalog: ${err instanceof Error ? err.message : String(err)}`);
+      throw new MargraveError(
+        "cannot upgrade the v0.2.1 catalog: invalid source metadata in sources.json. Restore a known-good backup or restore a verified lock into a new MARGRAVE_HOME. See Upgrading in the README.",
+      );
     }
   }
   const ids = new Set<string>();

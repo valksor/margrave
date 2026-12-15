@@ -13,6 +13,7 @@ import {
   tmp,
   useHome,
   fakeRipwire,
+  git,
   link,
   makeRepo,
   runCli,
@@ -100,18 +101,41 @@ test("credential-bearing schema 2 and 3 sources migrate, remain readable, and re
   }
 });
 
-test("a disposable selective install verifies the recorded ref and commit", async () => {
+test("a verified recovery lock preserves the original commit and selection when the ref moves", async (t) => {
   const repo = await makeRepo();
   const original = await setup();
+  t.after(() => Promise.all([repo.dir, original.home, original.fakeBin].map((dir) => rm(dir, { recursive: true, force: true }))));
   const installed = await mg(original, ["install", repo.url, "--ref", "refs/heads/main", "--skill", "react-perf"]);
   assert.equal(installed.code, 0, installed.stderr);
   const recorded = catalogRecords(original.home)[0]!;
   const disposable = await setup();
+  t.after(() => Promise.all([disposable.home, disposable.fakeBin].map((dir) => rm(dir, { recursive: true, force: true }))));
   const verified = await mg(disposable, ["install", repo.url, "--ref", recorded.ref!, "--skill", "react-perf"]);
   assert.equal(verified.code, 0, verified.stderr);
   const copy = catalogRecords(disposable.home)[0]!;
   assert.equal(copy.commit, recorded.commit);
   assert.deepEqual(copy.selection, recorded.selection);
+  const exported = await mg(disposable, ["lock", "export", "--source", copy.id]);
+  assert.equal(exported.code, 0, exported.stderr);
+  const lock = path.join(disposable.home, "recovery.lock.json");
+  await writeFile(lock, exported.stdout);
+  await writeFile(path.join(repo.dir, "skills", "react-perf", "changed.txt"), "later revision");
+  await git(repo.dir, "add", "skills/react-perf/changed.txt");
+  await git(repo.dir, "commit", "-m", "Advance the tracking branch");
+  assert.notEqual((await git(repo.dir, "rev-parse", "HEAD")).trim(), recorded.commit);
+  const proof = await setup();
+  t.after(() => Promise.all([proof.home, proof.fakeBin].map((dir) => rm(dir, { recursive: true, force: true }))));
+  const trial = await mg(proof, ["lock", "restore", lock]);
+  assert.equal(trial.code, 0, trial.stderr);
+  const tested = catalogRecords(proof.home)[0]!;
+  assert.equal(tested.commit, recorded.commit);
+  assert.deepEqual(tested.selection, recorded.selection);
+  assert.equal((await mg(original, ["remove", recorded.id])).code, 0);
+  const restored = await mg(original, ["lock", "restore", lock]);
+  assert.equal(restored.code, 0, restored.stderr);
+  const live = catalogRecords(original.home)[0]!;
+  assert.equal(live.commit, recorded.commit);
+  assert.deepEqual(live.selection, recorded.selection);
 });
 
 test("bulk update reports a legacy credential source and continues with another source", async () => {
@@ -358,7 +382,7 @@ test("migration refuses incomplete and conflicting legacy catalogs", async () =>
         records[0]!["scan"] = { code: 0, files: [], keys: [], overridden: false, tree: null, verdict: "clean", version: null };
         await writeFile(file, JSON.stringify(records));
       },
-      expected: new RegExp(`cannot upgrade source "${source}"`, "u"),
+      expected: /invalid source metadata in sources\.json/u,
     },
     {
       name: "malformed source file",
@@ -482,6 +506,26 @@ test("migration refuses incomplete and conflicting legacy catalogs", async () =>
   const unsupported = await runCli(["migrate"], { home: empty });
   assert.equal(unsupported.code, 1);
   assert.match(unsupported.stderr, /not a supported margrave catalog/u);
+});
+
+test("invalid schema 2 metadata stays out of migration and MCP diagnostics", async (t) => {
+  const fixture = "https://fixture-user:fixture-password@example.test/repo";
+  for (const raw of [`${fixture}\u001b[0m`, JSON.stringify([{ id: `${fixture}\u001b[0m`, scan: null }])]) {
+    const root = await tmp();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const home = path.join(root, "store");
+    await copyLegacyStoreFixture(home);
+    const sourceFile = path.join(home, "sources.json");
+    await writeFile(sourceFile, raw);
+    for (const args of [["migrate"], ["mcp"]]) {
+      const result = await runCli(args, { home, extra: mcpTestEnv({}) });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /invalid source metadata in sources\.json/u);
+      assert.doesNotMatch(result.stdout + result.stderr, /fixture-user|fixture-password/u);
+      assert.ok(!(result.stdout + result.stderr).includes("\u001b"));
+      assert.equal(await readFile(sourceFile, "utf8"), raw);
+    }
+  }
 });
 
 test("migration rolls back a failed temporary catalog transaction", async () => {

@@ -90,7 +90,7 @@ test("source migration preflight direct propagates the legacy journal lookup err
   assertWriterAvailable(home);
 });
 
-for (const operation of ["missing", "denied", "read"] as const) {
+for (const operation of ["missing", "denied", "read", "read-error"] as const) {
   test(`source migration preflight direct preserves v2 bytes after late source ${operation}`, async (t) => {
     const { home, index, source } = await fixture(t);
     const before = await nativeReadFile(index);
@@ -112,7 +112,10 @@ for (const operation of ["missing", "denied", "read"] as const) {
     }) as typeof fs.lstat);
     mock.method(fs, "readFile", (async (...args: Parameters<typeof fs.readFile>) => {
       const [file] = args;
-      if (file === source && 2 === ++reads && "read" === operation) return Promise.reject("late source read failed");
+      if (file === source && 2 === ++reads) {
+        if ("read" === operation) return Promise.reject("late source read failed");
+        if ("read-error" === operation) throw denied;
+      }
       return nativeReadFile(...args);
     }) as typeof fs.readFile);
     syncBuiltinESMExports();
@@ -123,10 +126,10 @@ for (const operation of ["missing", "denied", "read"] as const) {
           message:
             "missing" === operation
               ? `cannot upgrade the store because ${source} is missing. Restore the complete v0.2.1 backup`
-              : "cannot upgrade the v0.2.1 catalog: late source read failed",
+              : `cannot upgrade the v0.2.1 catalog: ${"read-error" === operation ? denied.message : "late source read failed"}`,
         });
       assert.equal(stats, 2);
-      if ("read" === operation) assert.equal(reads, 2);
+      if (operation.startsWith("read")) assert.equal(reads, 2);
     } finally {
       try {
         restore();
