@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { handleHostedMcp } from "./hosted.ts";
 import { listSkillCatalog } from "./source-maintenance.ts";
 import { UsageError } from "./store.ts";
+import { clean } from "./text.ts";
 
 function list(value: string | undefined): string[] {
   return (value ?? "")
@@ -58,9 +59,9 @@ async function respondMcp(req: IncomingMessage, res: ServerResponse): Promise<vo
 }
 
 async function respond(req: IncomingMessage, res: ServerResponse, hosts: Set<string>, origins: Set<string>): Promise<void> {
+  // Node supplies the URL for server requests.
+  const route = req.url!.split("?", 1)[0];
   try {
-    // Node supplies the URL for server requests.
-    const route = req.url!.split("?", 1)[0];
     if ("/api/health" === route) {
       if ("GET" !== req.method && "HEAD" !== req.method) return early(req, res, 405, { Allow: "GET, HEAD" });
       return early(req, res, 200, { "Content-Type": "application/json", "Content-Length": "15" }, '{"status":"ok"}');
@@ -83,9 +84,10 @@ async function respond(req: IncomingMessage, res: ServerResponse, hosts: Set<str
       );
     }
     await respondMcp(req, res);
-  } catch {
+  } catch (error) {
     if (res.destroyed) return;
-    console.error("margrave: HTTP server error");
+    const detail = "/skills.json" === route && error instanceof Error ? `: ${clean(error.message)}` : "";
+    console.error(`margrave: HTTP server error${detail}`);
     early(req, res, 500);
   }
 }

@@ -6,6 +6,7 @@ import { connect, createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { serveHttp } from "../src/serve.ts";
@@ -340,6 +341,47 @@ DatabaseSync.prototype.prepare = function (sql) {
   const second = await fetch(`${base}/skills.json`);
   assert.equal(second.status, 200);
   assert.deepEqual(await second.json(), { sources: [{ ...source, skillCount: 2 }], skills: [alpha, beta] });
+});
+
+test("HTTP skill catalog logs a safe cause and returns a generic failure", async (t) => {
+  const { home, fakeBin, dir, id } = await catalogSetup();
+  t.after(async () => {
+    await Promise.all([home, fakeBin, dir].map((item) => rm(item, { recursive: true, force: true })));
+  });
+  let stderr = "";
+  const { base } = await startServer(
+    t,
+    { MARGRAVE_HOME: home, MARGRAVE_ALLOWED_HOSTS: "", MARGRAVE_ALLOWED_ORIGINS: "" },
+    false,
+    (text) => {
+      stderr = text;
+    },
+  );
+  const fixtureCredential = "fixture-secret";
+  const fixtureControl = "\u001b[31m";
+  const db = new DatabaseSync(path.join(home, "index.db"));
+  try {
+    db.prepare("UPDATE sources SET id = ?, record = ? WHERE id = ?").run(
+      `${fixtureControl}${fixtureCredential}`,
+      `{"secret": "${fixtureCredential}${fixtureControl}`,
+      id,
+    );
+  } finally {
+    db.close();
+  }
+  const response = await fetch(`${base}/skills.json`);
+  assert.equal(response.status, 500);
+  assert.equal(await response.text(), "");
+  const diagnostic = "margrave: HTTP server error: invalid current catalog: source row 1: invalid JSON.";
+  await until(() => stderr.includes(diagnostic));
+  assert.equal(stderr.split("\n").filter((line) => line.startsWith("margrave: HTTP server error")).length, 1);
+  const migration = await runCli(["migrate"], { home });
+  assert.equal(migration.code, 1);
+  assert.match(migration.stderr, /invalid current catalog: source row 1: invalid JSON/u);
+  for (const output of [stderr, migration.stderr]) {
+    assert.ok(!output.includes(fixtureCredential));
+    assert.ok(!output.includes(fixtureControl));
+  }
 });
 
 test("HTTP CLI serves the catalog and enforces its boundary", async (t) => {
