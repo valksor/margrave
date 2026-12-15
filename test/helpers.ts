@@ -32,6 +32,9 @@ export const hasDirectoryAcl = (dir: string): boolean =>
 /** Preload that puts the test's stand-in in place of the vendored ripwire, so no test runs the real one. `runCli` puts it in front of every spawned CLI. */
 export const NO_VENDORED_PRELOAD = path.join(ROOT, "test", "no-vendored-ripwire.ts");
 
+// Node startup can stretch past ten seconds on a busy machine. Stay below the per-test mutation deadline.
+export const STARTUP_LIMIT_MS = 30_000;
+
 export function stdioTestEnv(env: Record<string, string>): Record<string, string> {
   const mutant = process.env["__STRYKER_ACTIVE_MUTANT__"];
   return { ...env, HOME: privateHome, USERPROFILE: privateHome, ...(mutant === undefined ? {} : { __STRYKER_ACTIVE_MUTANT__: mutant }) };

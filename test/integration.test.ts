@@ -1277,6 +1277,7 @@ test("lock export and restore pins an annotated tag and verifies installed bytes
   assert.equal(await readFile(path.join(to.home, "sources", id, "skills", "react-perf", "guide.txt"), "utf8"), "original");
   await rm(path.join(to.home, "sources", id, "skills", "react-perf", "guide.txt"));
   assert.equal((await mg(to, ["lock", "restore", file])).code, 0);
+  assert.equal(await readFile(path.join(to.home, "sources", id, "skills", "react-perf", "guide.txt"), "utf8"), "original");
 });
 
 for (const aliasState of ["missing", "incorrect"] as const) {

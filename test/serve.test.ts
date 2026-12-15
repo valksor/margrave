@@ -22,6 +22,7 @@ import {
   newEntry,
   NO_VENDORED_PRELOAD,
   ROOT,
+  STARTUP_LIMIT_MS,
   runCli,
   seedIndex,
   sourceId,
@@ -69,11 +70,6 @@ async function until<T>(probe: () => Promise<T | undefined> | T | undefined, tim
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
-
-// A correct CLI child still pays all of Node's startup, which a loaded machine can stretch past ten seconds. The limit only
-// bounds a child that never finishes starting up, so it is generous. It stays below the 60000 ms per-test budget of the mutation
-// run (scripts/test-mutation.mjs), which would otherwise cancel the test first.
-const STARTUP_LIMIT_MS = 30000;
 
 async function waitForExit(child: ReturnType<typeof spawn>): Promise<[number | null, NodeJS.Signals | null] | null> {
   return Promise.race([

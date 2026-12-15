@@ -46,6 +46,7 @@ import {
   runCli,
   seedIndex,
   sleep,
+  STARTUP_LIMIT_MS,
   tmp,
   writeSkill,
   useHome,
@@ -66,10 +67,42 @@ import { DatabaseSync } from "node:sqlite";
 import { loadContext } from "../src/skills.ts";
 import type { Run } from "./helpers.ts";
 
-/** How long a child process needs to finish its work before the lock, and reach the wait for it. */
-const CHILD_HEAD_START_MS = 2500;
-
 const installedId = (r: Run): string => /^installed (\S+)/mu.exec(r.stdout)?.[1] ?? "";
+
+async function observeWriterContention(scratch: string): Promise<string[]> {
+  const preload = path.join(scratch, "observe-lock.mjs");
+  await writeFile(
+    preload,
+    `import { DatabaseSync } from "node:sqlite";
+import { writeFileSync } from "node:fs";
+const exec = DatabaseSync.prototype.exec;
+DatabaseSync.prototype.exec = function(sql) {
+  try { return exec.call(this, sql); }
+  catch (err) {
+    if (sql === "BEGIN IMMEDIATE" && err.errcode === 5) writeFileSync(process.env.TEST_CATALOG_LOCK_SIGNAL, "busy");
+    throw err;
+  }
+};\n`,
+  );
+  return ["--import", preload];
+}
+
+async function waitForBusyWriters(signals: string[]): Promise<void> {
+  const deadline = Date.now() + STARTUP_LIMIT_MS;
+  for (;;) {
+    const observed = await Promise.all(
+      signals.map((signal) =>
+        stat(signal).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    );
+    if (observed.every(Boolean)) return;
+    assert.ok(Date.now() < deadline, "a writer did not encounter the held lock");
+    await sleep(25);
+  }
+}
 
 /** Read a file's bytes and inode through one handle, so the pair cannot straddle a replace (js/file-system-race). */
 async function catalogSnapshot(file: string): Promise<{ data: Buffer; ino: number }> {
@@ -1637,24 +1670,21 @@ test("a read-only MARGRAVE_HOME (mode 555) still serves find and load, and creat
 
 test("two installs of different sources that wait for the same lock both survive", { timeout: 60_000 }, async () => {
   const s = await catalogSetup();
-  const [one, two] = [await localSource("beta"), await localSource("gamma")];
+  const writers = [await localSource("beta"), await localSource("gamma")];
+  const scratch = await tmp();
+  const nodeArgs = await observeWriterContention(scratch);
+  const signals = writers.map((_, index) => path.join(scratch, `busy-${index}`));
   const lockDb = new DatabaseSync(path.join(s.home, "writer-lock.db"));
   lockDb.exec("BEGIN IMMEDIATE");
-  const lock = {
-    release: () => {
-      if (lockDb.isTransaction) lockDb.exec("COMMIT");
-    },
-  };
-  let runs: Run[];
+  const pending = writers.map((writer, index) =>
+    runCli(["install", writer.dir], { home: s.home, fakeBin: s.fakeBin, nodeArgs, extra: { TEST_CATALOG_LOCK_SIGNAL: signals[index]! } }),
+  );
   try {
-    const pending = [s.mg(["install", one.dir]), s.mg(["install", two.dir])];
-    await sleep(CHILD_HEAD_START_MS);
-    lock.release();
-    runs = await Promise.all(pending);
+    await waitForBusyWriters(signals);
   } finally {
-    lock.release();
     lockDb.close();
   }
+  const runs = await Promise.all(pending);
   for (const r of runs) assert.equal(r.code, 0, r.stderr);
   const sources = catalogRecords(s.home);
   assert.equal(sources.length, 3, "all three source records are in the catalog");
@@ -1895,11 +1925,34 @@ test("cleanup preserves a pending marker while a catalog exists", async () => {
   await writeSkill(dir, "alpha", "alpha skill");
   assert.equal((await mg(env, ["install", dir])).code, 0);
   const name = `.catalog-123-${"a".repeat(24)}.tmp`;
-  await writeFile(path.join(env.home, name), "owned temporary catalog");
-  await writeFile(path.join(env.home, `${name}.owner`), "margrave-catalog-v1\n");
-  await writeFile(path.join(env.home, "catalog-published"), `pending ${name}\n`);
-  const result = await mg(env, ["reindex"]);
+  const expected = {
+    [path.join(env.home, name)]: "owned temporary catalog",
+    [path.join(env.home, `${name}.owner`)]: "margrave-catalog-v1\n",
+    [path.join(env.home, "catalog-published")]: `pending ${name}\n`,
+  };
+  await Promise.all(Object.entries(expected).map(([file, contents]) => writeFile(file, contents)));
+  const preload = path.join(dir, "observe-publication.mjs");
+  const signal = path.join(dir, "observed");
+  await writeFile(
+    preload,
+    `import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+const rename = fs.rename;
+fs.rename = async function(from, to) {
+  if (to === ${JSON.stringify(path.join(env.home, "catalog-published"))}) {
+    for (const [file, contents] of Object.entries(${JSON.stringify(expected)})) {
+      assert.equal(await fs.readFile(file, "utf8"), contents);
+    }
+    await fs.writeFile(${JSON.stringify(signal)}, "observed");
+  }
+  return rename.call(this, from, to);
+};
+syncBuiltinESMExports();\n`,
+  );
+  const result = await runCli(["reindex"], { home: env.home, fakeBin: env.fakeBin, nodeArgs: ["--import", preload] });
   assert.equal(result.code, 0, result.stderr);
+  assert.equal(await readFile(signal, "utf8"), "observed");
   assert.equal((await mg(env, ["load", "alpha"])).code, 0);
 });
 
@@ -1951,33 +2004,22 @@ test("a reader held across publication keeps the old catalog", async () => {
   }
 });
 
-test("a writer retries while the separate store lock is held", async () => {
+test("a writer retries while the separate store lock is held", { timeout: 60_000 }, async () => {
   const env = await cliSetup();
   const repo = await makeRepo();
-  const lock = new DatabaseSync(path.join(env.home, "writer-lock.db"));
-  lock.exec("BEGIN IMMEDIATE");
   const scratch = await tmp();
   const signal = path.join(scratch, "busy");
-  const preload = path.join(scratch, "observe-lock.mjs");
-  await writeFile(
-    preload,
-    `import { DatabaseSync } from "node:sqlite";
-import { writeFileSync } from "node:fs";
-const exec = DatabaseSync.prototype.exec;
-DatabaseSync.prototype.exec = function(sql) { try { return exec.call(this, sql); } catch (err) { if (sql === "BEGIN IMMEDIATE" && err.errcode === 5) writeFileSync(${JSON.stringify(signal)}, "busy"); throw err; } };\n`,
-  );
+  const nodeArgs = await observeWriterContention(scratch);
+  const lock = new DatabaseSync(path.join(env.home, "writer-lock.db"));
+  lock.exec("BEGIN IMMEDIATE");
   try {
-    const installing = runCli(["install", repo.url], { home: env.home, fakeBin: env.fakeBin, nodeArgs: ["--import", preload] });
-    const deadline = Date.now() + 10_000;
-    while (
-      !(await stat(signal).then(
-        () => true,
-        () => false,
-      ))
-    ) {
-      assert.ok(Date.now() < deadline, "writer did not encounter the held lock");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    const installing = runCli(["install", repo.url], {
+      home: env.home,
+      fakeBin: env.fakeBin,
+      nodeArgs,
+      extra: { TEST_CATALOG_LOCK_SIGNAL: signal },
+    });
+    await waitForBusyWriters([signal]);
     lock.exec("COMMIT");
     const result = await installing;
     assert.equal(result.code, 0, result.stderr);
