@@ -15,7 +15,7 @@ Skills are not loaded into the agent by default, so 1000+ installed skills cost 
 
 ## 1. Install margrave itself
 
-The release bundles and the Homebrew formula need no Node. The npm package and a build from source need Node 26 or newer. `26.13.1` is pinned in `.nvmrc`: `nvm use` selects it, and the release binary embeds that version.
+The release bundles and the Homebrew formula need no Node. The npm package and a build from source need Node 26 or newer. Run `nvm use` to select the version pinned in `.nvmrc`. The release binary embeds that version.
 
 ### From source
 

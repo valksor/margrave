@@ -6,7 +6,7 @@ Contributions to margrave are welcome.
 
 ### Prerequisites
 
-- Node 26 or newer. The repo pins `26.13.1` in `.nvmrc`: run `nvm use`. The release binary embeds that Node version.
+- Node 26 or newer. Run `nvm use` to select the version pinned in `.nvmrc`. The release binary embeds that version.
 - pnpm 12. Install the version listed in the `packageManager` field of `package.json`. See the [pnpm installation instructions](https://pnpm.io/installation).
 
 ### Setup
