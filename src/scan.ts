@@ -81,9 +81,7 @@ export function extractHeadings(body: string): string[] {
 
 type Parsed = { ok: true; skill: Omit<ScannedSkill, "dir" | "manifest" | "frontmatter" | "revision"> } | { ok: false; reason: string };
 
-export function parseFrontmatter(raw: string): unknown {
-  return parse(raw);
-}
+export const parseFrontmatter: (raw: string) => unknown = parse;
 
 /** Parse the text of a SKILL.md. The parser's tests use this entry; the scan itself parses parts it has already split. */
 export function parseSkillMd(text: string): Parsed {

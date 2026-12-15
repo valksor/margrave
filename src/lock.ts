@@ -22,23 +22,20 @@ import {
   atomicWrite,
   ensureDirs,
   home,
-  isRecord,
   isSha256,
   lstatOrMissing,
   readIfExists,
   reportsRoot,
   sha256,
   syncPath,
-  validSource,
 } from "./store-files.ts";
 import { catalogSources, deleteSourceSkills, insertSkills, openCatalogReadOptional } from "./catalog.ts";
 import type { NewEntry, SourceRecord } from "./store-files.ts";
 
-import { parseLock, sameInventory, matchesLock, indexedEntries, verifyInstalled } from "./lock-format.ts";
-import type { LockFile, LockedSource } from "./lock-format.ts";
+import { validatePending, sameInventory, matchesLock, indexedEntries, verifyInstalled } from "./lock-format.ts";
+import type { LockFile, LockedSource, PendingRestore } from "./lock-format.ts";
 export { readLock, exportLock } from "./lock-format.ts";
 
-type PendingRestore = { source: LockedSource; record: SourceRecord; original?: string };
 type ScanReview = { fingerprint: string | undefined };
 const recoveryIdentity = (rec: SourceRecord, rows: unknown): string =>
   createHash("sha256")
@@ -78,33 +75,6 @@ async function readPending(source: LockedSource): Promise<PendingRestore | undef
   if (JSON.stringify(source) !== JSON.stringify(pending.source))
     throw new MargraveError(`restore is pending for a different lock source: ${source.id}`);
   return pending;
-}
-
-function validatePending(raw: unknown, source: LockedSource): PendingRestore {
-  if (!isRecord(raw) || !["record,source", "original,record,source"].includes(Object.keys(raw).sort().join(","))) throw new Error();
-  const original = raw["original"];
-  if (original !== undefined && !isSha256(original)) throw new Error();
-  const locked = parseLock({
-    version: isRecord(raw["source"]) && Object.hasOwn(raw["source"], "selection") ? 2 : 1,
-    sources: [raw["source"]],
-  }).sources[0]!;
-  const record = raw["record"];
-  if (
-    locked.id !== source.id ||
-    !validSource(record) ||
-    ![
-      "commit,id,installedAt,kind,ref,snapshot,spec,subpath,url",
-      "commit,id,installedAt,kind,ref,scan,snapshot,spec,subpath,url",
-      "commit,id,installedAt,kind,ref,scan,selection,snapshot,spec,subpath,url",
-      "commit,id,installedAt,kind,ref,reviewedScan,scan,snapshot,spec,subpath,url",
-      "commit,id,installedAt,kind,ref,reviewedScan,scan,selection,snapshot,spec,subpath,url",
-      "commit,id,installedAt,kind,ref,selection,snapshot,spec,subpath,url",
-    ].includes(Object.keys(record).sort().join(",")) ||
-    !matchesLock(record, locked)
-  ) {
-    throw new Error();
-  }
-  return { source: locked, record, original };
 }
 
 async function scanLockedDirectory(

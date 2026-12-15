@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { parseSpec } from "./source-git.ts";
 import { scanInstalledSource } from "./source-files.ts";
-import { MargraveError, isRecord, isSha256, validSelection } from "./store-files.ts";
+import { MargraveError, isRecord, isSha256, validSelection, validSource } from "./store-files.ts";
 import { catalogSources, openCatalogReadOptional } from "./catalog.ts";
 import type { SourceRecord } from "./store-files.ts";
 
@@ -24,6 +24,7 @@ export interface LockFile {
   version: 1 | 2;
   sources: LockedSource[];
 }
+export type PendingRestore = { source: LockedSource; record: SourceRecord; original?: string };
 
 const malformed = (): never => {
   throw new MargraveError("lock file is malformed");
@@ -78,6 +79,33 @@ export function parseLock(value: unknown): LockFile {
     sources.set(parsed.id, parsed);
   }
   return { version, sources: [...sources.keys()].sort().map((id) => sources.get(id)!) };
+}
+
+export function validatePending(raw: unknown, source: LockedSource): PendingRestore {
+  if (!isRecord(raw) || !["record,source", "original,record,source"].includes(Object.keys(raw).sort().join(","))) throw new Error();
+  const original = raw["original"];
+  if (original !== undefined && !isSha256(original)) throw new Error();
+  const locked = parseLock({
+    version: isRecord(raw["source"]) && Object.hasOwn(raw["source"], "selection") ? 2 : 1,
+    sources: [raw["source"]],
+  }).sources[0]!;
+  const record = raw["record"];
+  if (
+    locked.id !== source.id ||
+    !validSource(record) ||
+    ![
+      "commit,id,installedAt,kind,ref,snapshot,spec,subpath,url",
+      "commit,id,installedAt,kind,ref,scan,snapshot,spec,subpath,url",
+      "commit,id,installedAt,kind,ref,scan,selection,snapshot,spec,subpath,url",
+      "commit,id,installedAt,kind,ref,reviewedScan,scan,snapshot,spec,subpath,url",
+      "commit,id,installedAt,kind,ref,reviewedScan,scan,selection,snapshot,spec,subpath,url",
+      "commit,id,installedAt,kind,ref,selection,snapshot,spec,subpath,url",
+    ].includes(Object.keys(record).sort().join(",")) ||
+    !matchesLock(record, locked)
+  ) {
+    throw new Error();
+  }
+  return { source: locked, record, original };
 }
 
 export async function readLock(file: string): Promise<LockFile> {
