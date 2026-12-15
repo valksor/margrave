@@ -4,13 +4,16 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { FIELDS, FIELD_WEIGHTS, NAME_BONUS, clampLimit, hasRecommendationEvidence, originalMatches, queryTerms } from "./bm25.ts";
+import { FIELD_WEIGHTS, NAME_BONUS, clampLimit, hasRecommendationEvidence, originalMatches, queryTerms } from "./bm25.ts";
 import type { Field, MatchedTerms, QueryTerms } from "./bm25.ts";
 import { splitSkillMd } from "./scan.ts";
 import { sanitizeSourceUrl } from "./source-git.ts";
 import { HostedSizeError, listFiles, readSkillFile, readSkillFileBytes } from "./skill-files.ts";
 import type { ManifestEntry } from "./scan.ts";
-import { clean, cleanBlock, shellQuote } from "./text.ts";
+import type { FindHit, LoadResult } from "./skill-output.ts";
+import { clean } from "./text.ts";
+export { formatFind, formatLoad } from "./skill-output.ts";
+export type { FindHit, FindText, LoadResult } from "./skill-output.ts";
 export { clean, cleanBlock, shellQuote } from "./text.ts";
 import { MargraveError, RequestError, catalogSources, home, openCatalogReadOptional } from "./store.ts";
 import type { IndexEntry, SourceRecord } from "./store.ts";
@@ -91,17 +94,6 @@ function resolveDirectory(db: DatabaseSync, entry: IndexEntry, mcp: boolean): In
     throw new MargraveError(`invalid snapshot path for source "${id}"`);
   }
   return { ...entry, dir };
-}
-
-export interface FindHit {
-  id: string;
-  name: string;
-  description: string;
-  revision: string;
-  score: number;
-  recommended?: boolean;
-  exact?: boolean;
-  matchedTerms?: MatchedTerms;
 }
 
 // The FTS part is MATERIALIZED: without it SQLite re-runs the FTS query per row (4.4 s per call at 8k skills).
@@ -306,49 +298,6 @@ export function findSkillsWithCount(
   return { hits: selectCandidates(ranked, limit, explain, query), matchCount, exact };
 }
 
-export interface FindText {
-  /** Last line under the hits. */
-  loadHint: (id: string) => string;
-  /** Full text when there is no hit. */
-  noMatch: string;
-}
-
-const CLI_FIND_TEXT: FindText = {
-  loadHint: (id) => `load: margrave load ${shellQuote(id)}`,
-  noMatch: "no match\ntry other words, or list everything with: margrave list --skills",
-};
-
-export function formatFind(hits: readonly FindHit[], showLoadHint: boolean, text: FindText = CLI_FIND_TEXT): string {
-  if (0 === hits.length) return text.noMatch;
-  const lines: string[] = [];
-  hits.forEach((h, i) => {
-    lines.push(`${i + 1}. ${clean(h.id)}  (score ${h.score.toFixed(3)}${false === h.recommended ? ", weak match" : ""})`);
-    lines.push(`   ${clean(h.description)}`);
-    lines.push(`   revision: ${h.revision}`);
-    if (true === h.exact) lines.push("   exact name or id");
-    if (h.matchedTerms !== undefined) {
-      const matched = h.matchedTerms;
-      const fields = FIELDS.filter((field) => 0 < matched[field].length).map((field) => `${field} (${matched[field].join(", ")})`);
-      if (0 < fields.length) lines.push(`   matches in ${fields.join(", ")}`);
-    }
-  });
-  const top = hits[0];
-  if (showLoadHint && top !== undefined) lines.push(text.loadHint(clean(top.id)));
-  return lines.join("\n");
-}
-
-const MAX_LISTED_FILES = 200;
-export interface LoadResult {
-  id: string;
-  source: string;
-  spec: string;
-  commit: string | null;
-  base: string;
-  frontmatter: string;
-  files: string[];
-  body: string;
-}
-
 function gitDriftMessage(mcp: boolean): string {
   return mcp
     ? "skill files differ from the accepted revision. Ask the store operator to restore a verified copy"
@@ -419,24 +368,4 @@ export async function loadSkill(
     files: revision === undefined ? await listFiles(entry.dir) : (JSON.parse(entry.manifest) as ManifestEntry[]).map((f) => f.path),
     body,
   };
-}
-
-/** The load header is metadata, so it is cleaned. The body is the payload and stays unchanged. */
-export function formatLoad(r: LoadResult, opts: { hostPaths?: boolean } = {}): string {
-  const shown = r.files.slice(0, MAX_LISTED_FILES).map((f) => `- ${clean(f)}`);
-  if (r.files.length > MAX_LISTED_FILES) shown.push(`- ... ${r.files.length - MAX_LISTED_FILES} more`);
-  const header = [
-    `skill: ${clean(r.id)}`,
-    `source: ${clean(r.source)}${"" === r.spec || false === opts.hostPaths ? "" : ` (${clean(r.spec)})`}`,
-    `commit: ${null === r.commit ? "none (local directory)" : clean(r.commit)}`,
-    ...(false === opts.hostPaths ? [] : [`base: ${clean(r.base)}`]),
-    "frontmatter:",
-    "---",
-    cleanBlock(r.frontmatter),
-    "---",
-    "files:",
-    ...shown,
-    "body:",
-  ].join("\n");
-  return `${header}\n${r.body}`;
 }

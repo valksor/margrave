@@ -6,6 +6,7 @@ const root = process.env.MARGRAVE_MUTATION_ROOT;
 const image = process.env.MARGRAVE_MUTATION_BACKEND_IMAGE;
 const nvm = process.env.MARGRAVE_MUTATION_NVM;
 const timeouts = process.env.MARGRAVE_MUTATION_TIMEOUT_FILE;
+const testFiles = 2 < process.argv.length ? process.argv.slice(2) : ["test/mcp-backend.test.ts"];
 
 if (!name || !root || !image || !nvm || !timeouts) throw new Error("Backend mutation container is not configured");
 
@@ -47,7 +48,9 @@ const result = spawnSync(
     "300s",
     "bash",
     "-c",
-    '{ mkdir -p "$HOME/.nvm/versions/node" && ln -s /mnt/nvm.sh "$HOME/.nvm/nvm.sh" && ln -s /usr/local "$HOME/.nvm/versions/node/$MARGRAVE_MUTATION_NODE_VERSION" && source ~/.nvm/nvm.sh && nvm use && test "$(node --version)" = "$MARGRAVE_MUTATION_NODE_VERSION"; } || exit 125; exec node scripts/run-mutation-tests.mjs test/mcp-backend.test.ts',
+    '{ mkdir -p "$HOME/.nvm/versions/node" && ln -s /mnt/nvm.sh "$HOME/.nvm/nvm.sh" && ln -s /usr/local "$HOME/.nvm/versions/node/$MARGRAVE_MUTATION_NODE_VERSION" && source ~/.nvm/nvm.sh && nvm use && test "$(node --version)" = "$MARGRAVE_MUTATION_NODE_VERSION"; } || exit 125; exec node scripts/run-mutation-tests.mjs "$@"',
+    "margrave-mutation",
+    ...testFiles,
   ],
   { stdio: "inherit" },
 );

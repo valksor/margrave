@@ -95,6 +95,19 @@ function selection(values: string[] | undefined): string[] | undefined {
   return [...seen].sort();
 }
 
+async function installCommand(rest: string[]): Promise<void> {
+  const p = parse(rest, { ref: { type: "string" }, "allow-unsafe": { type: "boolean" }, skill: { type: "string", multiple: true } });
+  const [spec] = positionals(p, 1, 1, "install <spec>");
+  const r = await installSource(
+    spec as string,
+    "string" === typeof p.values["ref"] ? p.values["ref"] : null,
+    ctx(true === p.values["allow-unsafe"]),
+    selection(p.values["skill"] as string[] | undefined),
+  );
+  out(`installed ${clean(r.id)} (${r.skills.length} skills)`);
+  for (const s of r.skills) out(`  ${clean(s)}`);
+}
+
 async function updateCommand(rest: string[]): Promise<void> {
   const p = parse(rest, { ref: { type: "string" }, "allow-unsafe": { type: "boolean" }, skill: { type: "string", multiple: true } });
   const ref = p.values["ref"] as string | undefined;
@@ -297,19 +310,8 @@ async function run(argv: string[]): Promise<void> {
       return lockCommand(rest);
     case "prepare":
       return prepareCommand(rest);
-    case "install": {
-      const p = parse(rest, { ref: { type: "string" }, "allow-unsafe": { type: "boolean" }, skill: { type: "string", multiple: true } });
-      const [spec] = positionals(p, 1, 1, "install <spec>");
-      const r = await installSource(
-        spec as string,
-        "string" === typeof p.values["ref"] ? p.values["ref"] : null,
-        ctx(true === p.values["allow-unsafe"]),
-        selection(p.values["skill"] as string[] | undefined),
-      );
-      out(`installed ${clean(r.id)} (${r.skills.length} skills)`);
-      for (const s of r.skills) out(`  ${clean(s)}`);
-      return;
-    }
+    case "install":
+      return installCommand(rest);
     case "update":
       return updateCommand(rest);
     case "check":

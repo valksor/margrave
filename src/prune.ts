@@ -1,7 +1,7 @@
 import { readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { catalogSources, openCatalogReadOptional, writerLock } from "./catalog.ts";
-import { pruneIdleRuntimes } from "./mcp-backend.ts";
+import { pruneIdleRuntimes } from "./mcp-runtime.ts";
 import { isInside } from "./scan.ts";
 import { assertStagesIdle } from "./source-files.ts";
 import { sanitizeId } from "./source-git.ts";

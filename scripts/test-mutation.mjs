@@ -12,6 +12,7 @@ const { Stryker, StrykerCli } = await import("@stryker-mutator/core");
 const targets = {
   bm25: ["test/bm25.test.ts"],
   text: ["test/text.test.ts"],
+  "skill-output": ["test/text.test.ts"],
   wrap: ["test/wrap.test.ts"],
   scan: ["test/scan.test.ts"],
   "skill-files": ["test/guard.test.ts"],
@@ -123,6 +124,8 @@ const targets = {
   ],
   "mcp-skills": ["--test-timeout=2000", "--test-name-pattern='^MCP Skills direct '", "test/mcp.test.ts", "test/hosted.test.ts"],
   "mcp-backend": ["test/mcp-backend.test.ts"],
+  "mcp-runtime": ["test/mcp-backend.test.ts", "test/prune.test.ts"],
+  prune: ["test/prune.test.ts"],
   "mcp-framing": ["test/mcp-framing.test.ts"],
   "mcp-hosted-client": [
     "--test-name-pattern='^(validates endpoint|hosted HTTPS requires|hosted call cancellation|shares initialization|controlled deadline|closing a hosted client|rejects redirects)'",
@@ -164,7 +167,11 @@ const targetOverrides = new Map([
   ["skills", { timeoutMS: 20_000 }],
   ["mcp-skills", { timeoutMS: 20_000 }],
   ["mcp-backend", { concurrency: 1, timeoutMS: 180_000 }],
+  ["mcp-runtime", { concurrency: 1, timeoutMS: 180_000 }],
+  ["prune", { concurrency: 1, timeoutMS: 180_000 }],
 ]);
+
+const containerTargets = new Set(["mcp-backend", "mcp-runtime", "prune"]);
 
 const aggregateOptions = new Set(["concurrency", "maxConcurrentTestRunners", "logLevel", "fileLogLevel", "allowConsoleColors", "force"]);
 if (3 === process.argv.length && ("--help" === process.argv[2] || "-h" === process.argv[2])) {
@@ -232,12 +239,13 @@ async function runAll(options, failedTargets) {
 async function runTarget(target, testArgs, options, backend) {
   const sourceFile = `src/${target}.ts`;
   const overrides = targetOverrides.get(target) ?? {};
-  const command =
-    "mcp-backend" === target ? "node scripts/run-backend-mutation.mjs" : `node scripts/run-mutation-tests.mjs ${testArgs.join(" ")}`;
+  const usesContainer = containerTargets.has(target);
+  const runner = usesContainer ? "run-backend-mutation.mjs" : "run-mutation-tests.mjs";
+  const command = `node scripts/${runner} ${testArgs.join(" ")}`;
   const incrementalFile = `coverage/mutation/${target}.incremental`;
   const stampFile = `coverage/mutation/${target}.stamp`;
   const timeoutFile = resolve(`coverage/mutation/${target}.timeouts`);
-  const cacheOverrides = "mcp-backend" === target ? { ...overrides, imageId: backend.imageId } : overrides;
+  const cacheOverrides = usesContainer ? { ...overrides, imageId: backend.imageId } : overrides;
   const { fingerprint, force } = prepareMutationRun({ command, overrides: cacheOverrides, stampFile, incrementalFile });
   mkdirSync(dirname(timeoutFile), { recursive: true });
   writeFileSync(timeoutFile, "");
@@ -253,7 +261,7 @@ async function runTarget(target, testArgs, options, backend) {
     incrementalFile,
     force: true === options.force || force,
   });
-  const mutants = await runTargetTests(stryker, target, timeoutFile, backend);
+  const mutants = await runTargetTests(stryker, usesContainer, timeoutFile, backend);
   const failures = readFileSync(timeoutFile, "utf8");
   if ("" !== failures) console.error(`${target}: mutation test failures were recorded in ${timeoutFile}`);
   if (!mutationRunPassed(mutants, failures, "store" === target)) {
@@ -266,12 +274,12 @@ async function runTarget(target, testArgs, options, backend) {
   return true;
 }
 
-async function runTargetTests(stryker, target, timeoutFile, backend) {
+async function runTargetTests(stryker, usesContainer, timeoutFile, backend) {
   const previousTimeoutFile = process.env.MARGRAVE_MUTATION_TIMEOUT_FILE;
   const previousDockerConfig = process.env.DOCKER_CONFIG;
   process.env.MARGRAVE_MUTATION_TIMEOUT_FILE = timeoutFile;
   const container = `margrave-mutation-${randomBytes(12).toString("hex")}`;
-  if ("mcp-backend" === target) {
+  if (usesContainer) {
     process.env.DOCKER_CONFIG = dockerConfig;
     process.env.MARGRAVE_MUTATION_CONTAINER = container;
     process.env.MARGRAVE_MUTATION_ROOT = backend.mutationRoot;
@@ -286,7 +294,7 @@ async function runTargetTests(stryker, target, timeoutFile, backend) {
     if (!cleanupBackendContainer(container)) console.error(`Could not clean up backend mutation container ${container}`);
     process.exit(143);
   };
-  if ("mcp-backend" === target) {
+  if (usesContainer) {
     process.once("SIGINT", interrupted);
     process.once("SIGTERM", terminated);
   }
@@ -295,7 +303,7 @@ async function runTargetTests(stryker, target, timeoutFile, backend) {
   try {
     mutants = await stryker.runMutationTest();
   } finally {
-    if ("mcp-backend" === target) {
+    if (usesContainer) {
       process.removeListener("SIGINT", interrupted);
       process.removeListener("SIGTERM", terminated);
       cleanupFailed = !cleanupBackendContainer(container);
