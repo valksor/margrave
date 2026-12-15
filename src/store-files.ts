@@ -216,14 +216,14 @@ export async function readLegacySources(raw?: string): Promise<SourceRecord[]> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    throw new MargraveError(`${file} is not valid JSON (${(err as Error).message}); fix or delete it`);
+  } catch {
+    throw new MargraveError(`${file} is not valid JSON. Restore a known-good backup or recover the source from a verified lock`);
   }
   if (Array.isArray(parsed)) {
-    for (const record of parsed) {
+    for (const [index, record] of parsed.entries()) {
       if (isRecord(record) && "string" === typeof record["id"] && (Object.hasOwn(record, "scan") || Object.hasOwn(record, "selection")))
         throw new MargraveError(
-          `cannot upgrade source "${record["id"]}" because its source record, index, or files disagree. Restore a known-good backup or recover the source from a verified lock`,
+          `cannot upgrade source row ${index + 1} with scan or selection metadata. Restore a known-good backup or recover the source from a verified lock`,
         );
     }
   }

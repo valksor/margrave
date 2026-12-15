@@ -514,25 +514,26 @@ test("store files legacy parsing reports stable errors and conflict precedence",
   useHome(t, h);
   const file = path.join(h, "sources.json");
   const malformed = `${file} is malformed (expected a list of source records); fix or delete it`;
-  const conflict = (id: string): string =>
-    `cannot upgrade source "${id}" because its source record, index, or files disagree. Restore a known-good backup or recover the source from a verified lock`;
+  const conflict = (row: number): string =>
+    `cannot upgrade source row ${row} with scan or selection metadata. Restore a known-good backup or recover the source from a verified lock`;
   const local = { id: "local", kind: "local", spec: "/p", path: "/p", subpath: "", ref: null, commit: null, installedAt: "now" };
-  const invalidJson = "{";
-  let syntaxDetail = "";
-  try {
-    JSON.parse(invalidJson);
-  } catch (err) {
-    assert.ok(err instanceof SyntaxError);
-    syntaxDetail = err.message;
-  }
-  assert.notEqual(syntaxDetail, "");
-  await assert.rejects(readLegacySources(invalidJson), {
-    name: "Error",
-    message: `${file} is not valid JSON (${syntaxDetail}); fix or delete it`,
+  const invalidJson = "credential-marker\u001b";
+  assert.throws(
+    () => JSON.parse(invalidJson),
+    (err: unknown) => {
+      assert.ok(err instanceof SyntaxError);
+      assert.ok(err.message.includes(invalidJson));
+      return true;
+    },
+  );
+  await assert.rejects(readLegacySources(invalidJson), (err: unknown) => {
+    assert.ok(err instanceof Error);
+    assert.equal(err.message, `${file} is not valid JSON. Restore a known-good backup or recover the source from a verified lock`);
+    assert.ok(!("cause" in err));
+    return true;
   });
-  for (const records of [[{ id: "scan-only", scan: null }], [{ id: "selection-only", selection: [] }], [1, { id: "later", scan: null }]]) {
-    const last = records.at(-1) as { id: string };
-    await assert.rejects(readLegacySources(JSON.stringify(records)), { name: "Error", message: conflict(last.id) });
+  for (const records of [[{ id: invalidJson, scan: null }], [{ id: "selection-only", selection: [] }], [1, { id: "later", scan: null }]]) {
+    await assert.rejects(readLegacySources(JSON.stringify(records)), { name: "Error", message: conflict(records.length) });
   }
   for (const value of [[local, 1], [1, local], [{ id: 1, scan: null, selection: [] }], {}]) {
     await assert.rejects(readLegacySources(JSON.stringify(value)), { name: "Error", message: malformed });
