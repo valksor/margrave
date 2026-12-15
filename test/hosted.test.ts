@@ -4,6 +4,7 @@ import {
   call,
   connectHosted,
   connectInMemory,
+  disposableHome,
   hostedUseHome as useHome,
   CLI,
   catalogRecords,
@@ -145,6 +146,31 @@ test("MCP Skills direct hosted scopes reads and distinguishes local and Git drif
     code: -32602,
     message: "skill files differ from the accepted revision. Ask the store operator to restore a verified copy",
   });
+});
+
+test("MCP Skills direct hosted resource reads log a fixed diagnostic for malformed manifests", async (t) => {
+  const home = await disposableHome(t);
+  const revision = `sha256:${"a".repeat(64)}`;
+  const marker = "fixture-manifest-marker";
+  await seedIndex([
+    {
+      ...newEntry("source", "example"),
+      dir: path.join(home, "example"),
+      revision,
+      frontmatter: "name: example\ndescription: valid",
+      manifest: marker,
+    },
+  ]);
+  const client = await connectHosted(t, ["source"]);
+  const log = t.mock.method(console, "error", () => {});
+  const uri = `skill://margrave/source/${encodeURIComponent(revision)}/example/SKILL.md`;
+  await assert.rejects(client.readResource({ uri }), { message: HOSTED_SERVER_ERROR });
+  assert.equal(log.mock.callCount(), 1);
+  const logged: unknown = log.mock.calls[0]?.arguments[0];
+  assert.ok(logged instanceof Error);
+  assert.equal(logged.message, "invalid skill manifest in the catalog. Restore a verified lock or a known-good backup");
+  assert.equal(logged.cause, undefined);
+  assert.equal((logged.stack ?? "").includes(marker), false);
 });
 
 test("MCP Skills direct sanitizes catalog errors and preserves request errors", async (t) => {

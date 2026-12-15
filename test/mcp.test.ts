@@ -1016,6 +1016,55 @@ test("MCP Skills direct filters manifest paths, size and scope", async (t) => {
   }
 });
 
+test("MCP Skills direct skips corrupt manifests while listing and reports safe read errors", async (t) => {
+  const { SkillsClient } = await import("@modelcontextprotocol/client/ext/skills");
+  const home = await tmp("mg-invalid-manifest-");
+  useHome(t, home);
+  t.after(() => fsp.rm(home, { recursive: true, force: true }));
+  const content = "---\nname: page-00\ndescription: valid\n---\nbody\n";
+  await writeFile(path.join(home, "SKILL.md"), content);
+  const revision = `sha256:${createHash("sha256").update(content).digest("hex")}`;
+  const resource = { path: "SKILL.md", digest: revision, size: Buffer.byteLength(content) };
+  const valid = Array.from({ length: 52 }, (_, i) => `page-${String(i).padStart(2, "0")}`);
+  const corrupt = [
+    ["bad-json", "manifest-marker\u001b[31m"],
+    ["bad-row", JSON.stringify([null, resource])],
+    ["bad-unicode", JSON.stringify([resource, { ...resource, path: "\ud800.md" }])],
+  ] as const;
+  await seedIndex(
+    [...valid.map((name) => [name, JSON.stringify([resource])] as const), ...corrupt].map(([name, manifest]) => ({
+      ...newEntry("source", name),
+      dir: home,
+      revision,
+      manifest,
+      frontmatter: `name: ${name}\ndescription: valid`,
+    })),
+  );
+  const client = await connectInMemory(t);
+  const skills = new SkillsClient(client);
+  const first = await skills.list({ cursor: Buffer.from("source/").toString("base64url") });
+  assert.deepEqual(
+    first.skills.map((skill) => skill.frontmatter.name),
+    valid.slice(0, 50),
+  );
+  assert.ok(first.nextCursor);
+  const second = await skills.list({ cursor: first.nextCursor });
+  assert.deepEqual(
+    second.skills.map((skill) => skill.frontmatter.name),
+    valid.slice(50),
+  );
+  assert.equal(second.nextCursor, undefined);
+  const root = `skill://margrave/source/${encodeURIComponent(revision)}`;
+  const message = "invalid skill manifest in the catalog. Restore a verified lock or a known-good backup";
+  for (const [name] of corrupt) {
+    const uri = `${root}/${name}/SKILL.md`;
+    await assert.rejects(skills.get(uri), { message });
+    await assert.rejects(client.readResource({ uri }), { message });
+  }
+  const uri = `${root}/page-00/SKILL.md`;
+  assert.deepEqual((await client.readResource({ uri })).contents, [{ uri, text: content, mimeType: "text/markdown" }]);
+});
+
 test("MCP Skills direct advances keyset pages past rejected rows", async (t) => {
   const { SkillsClient } = await import("@modelcontextprotocol/client/ext/skills");
   const previous = process.env["MARGRAVE_HOME"];

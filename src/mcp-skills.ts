@@ -2,7 +2,7 @@ import { McpServer, ProtocolError, ProtocolErrorCode, ResourceNotFoundError } fr
 import { SkillsExtension } from "@modelcontextprotocol/server/ext/skills";
 import type { Skill, SkillSource } from "@modelcontextprotocol/server/ext/skills";
 import { parseFrontmatter } from "./scan.ts";
-import { loadContext, readSelectedFileBytes, resolveSkill } from "./skills.ts";
+import { loadContext, parseSkillManifest, readSelectedFileBytes, resolveSkill } from "./skills.ts";
 import type { Context } from "./skills.ts";
 import { RequestError } from "./store.ts";
 import { isRecord } from "./store-files.ts";
@@ -17,7 +17,7 @@ function uri(entry: IndexEntry, file: string): string {
   return `${root}/${file.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-function entrySkill(entry: IndexEntry, limit?: number): Skill | undefined {
+function entrySkill(entry: IndexEntry, limit?: number, skipInvalidManifest = false) {
   let fm: unknown;
   const frontmatter = entry.frontmatter;
   try {
@@ -45,7 +45,13 @@ function entrySkill(entry: IndexEntry, limit?: number): Skill | undefined {
     (!isRecord(fields["metadata"]) || Object.values(fields["metadata"]).some((v) => "string" !== typeof v))
   )
     return undefined;
-  const manifest = JSON.parse(entry.manifest) as ManifestEntry[];
+  let manifest: ManifestEntry[];
+  try {
+    manifest = parseSkillManifest(entry.manifest);
+  } catch (error) {
+    if (skipInvalidManifest) return undefined;
+    throw error;
+  }
   if (!manifest.some((item) => "SKILL.md" === item.path) || manifest.some((item) => limit !== undefined && item.size > limit))
     return undefined;
   if (manifest.some((item) => item.path.split("/").some((part) => "" === part || "." === part || ".." === part))) return undefined;
@@ -53,7 +59,7 @@ function entrySkill(entry: IndexEntry, limit?: number): Skill | undefined {
     uri: uri(entry, "SKILL.md"),
     frontmatter: { ...fields, name, description },
     resources: manifest.map((item) => ({ uri: uri(entry, item.path), digest: item.digest, size: item.size })),
-  };
+  } satisfies Skill;
 }
 
 function decodeUri(input: string): { source: string; revision: string; name: string; file: string } | undefined {
@@ -88,8 +94,7 @@ function selected(
   const skill = entrySkill(row, limit);
   if (skill === undefined) return undefined;
   if (row.revision !== parts.revision) throw new RequestError("skill revision changed; search again");
-  if (uri(row, parts.file) !== input || !(JSON.parse(row.manifest) as ManifestEntry[]).some((item) => item.path === parts.file))
-    return undefined;
+  if (!skill.resources.some((resource) => resource.uri === input)) return undefined;
   return { entry: resolveSkill(ctx.db, id, parts.revision, scope, true), file: parts.file, skill };
 }
 
@@ -133,7 +138,7 @@ export function attachMargraveSkills(
               .all(after, scopeJson, scopeJson) as IndexEntry[];
             for (const row of rows) {
               after = row.id;
-              const skill = entrySkill(row, limit);
+              const skill = entrySkill(row, limit, true);
               if (skill !== undefined) found.push({ id: row.id, skill });
               if (51 === found.length) break;
             }

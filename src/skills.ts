@@ -46,7 +46,9 @@ export async function loadContext(): Promise<Context | null> {
 
 const SKILL_COLUMNS = "id, name, description, source, dir, hash AS revision, manifest, frontmatter";
 const REVISION = /^sha256:[0-9a-f]{64}$/u;
-const manifestSchema = z.array(z.object({ path: z.string(), digest: z.string().regex(REVISION), size: z.int().nonnegative() }));
+const manifestSchema = z.array(
+  z.object({ path: z.string().refine((file) => file.isWellFormed()), digest: z.string().regex(REVISION), size: z.int().nonnegative() }),
+);
 
 export function validateRevision(revision: string | undefined): void {
   if (revision !== undefined && !REVISION.test(revision)) throw new RequestError("revision must be a SHA-256 digest");
@@ -308,7 +310,7 @@ function gitDriftMessage(mcp: boolean): string {
     : "installed Git files differ from the accepted revision. Restore a verified lock or a known-good backup";
 }
 
-function parseManifest(raw: string): ManifestEntry[] {
+export function parseSkillManifest(raw: string): ManifestEntry[] {
   try {
     return manifestSchema.parse(JSON.parse(raw));
   } catch {
@@ -325,7 +327,7 @@ export async function readSelectedFileBytes(
 ): Promise<Buffer> {
   validateRevision(revision);
   if (entry.revision !== revision) throw new RequestError("skill revision changed; search again");
-  const item = parseManifest(entry.manifest).find((f) => f.path === rel);
+  const item = parseSkillManifest(entry.manifest).find((f) => f.path === rel);
   if (item === undefined) throw new RequestError("file is not in the selected skill revision");
   let bytes: Buffer | undefined;
   try {
@@ -377,7 +379,7 @@ export async function loadSkill(
     commit: src?.commit ?? null,
     base: entry.dir,
     frontmatter: rawFrontmatter ?? "",
-    files: revision === undefined ? await listFiles(entry.dir) : parseManifest(entry.manifest).map((f) => f.path),
+    files: revision === undefined ? await listFiles(entry.dir) : parseSkillManifest(entry.manifest).map((f) => f.path),
     body,
   };
 }

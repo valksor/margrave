@@ -63,6 +63,6 @@
     "lefthook": "2.3.3",
     "oxlint": "1.98.0",
     "prettier": "4.0.0-alpha.13",
-    "tsrs": "7.1.0-rc.4"
+    "tsrs": "7.1.0-rc.5"
   }
 }
