@@ -48,14 +48,14 @@ async function runtimeDirectory(endpoint: string, uid: number): Promise<string> 
   const { root, privateDir, shortDir: legacyDir } = runtimeCandidates(endpoint, uid);
   // Use the macOS Unix socket limit on both supported platforms.
   if (103 < Buffer.byteLength(path.join(privateDir, "mcp.sock"))) return legacyDir;
-  if (!(await checkEntry(privateDir, "directory"))) {
-    const legacy = await lstat(legacyDir).catch((error: NodeJS.ErrnoException) => {
-      if ("ENOENT" !== error.code) throw error;
-      return undefined;
-    });
-    if (legacy?.uid === uid && legacy.isDirectory() && 0 === (legacy.mode & 0o077)) return legacyDir;
-  }
   try {
+    if (!(await checkEntry(privateDir, "directory"))) {
+      const legacy = await lstat(legacyDir).catch((error: NodeJS.ErrnoException) => {
+        if ("ENOENT" !== error.code) throw error;
+        return undefined;
+      });
+      if (legacy?.uid === uid && legacy.isDirectory() && 0 === (legacy.mode & 0o077)) return legacyDir;
+    }
     await createPrivateDirectory(root);
     await createPrivateDirectory(privateDir);
     return privateDir;

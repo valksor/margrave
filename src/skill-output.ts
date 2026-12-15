@@ -31,7 +31,7 @@ export function formatFind(hits: readonly FindHit[], showLoadHint: boolean, text
   hits.forEach((h, i) => {
     lines.push(`${i + 1}. ${clean(h.id)}  (score ${h.score.toFixed(3)}${false === h.recommended ? ", weak match" : ""})`);
     lines.push(`   ${clean(h.description)}`);
-    lines.push(`   revision: ${h.revision}`);
+    lines.push(`   revision: ${clean(h.revision)}`);
     if (true === h.exact) lines.push("   exact name or id");
     if (h.matchedTerms !== undefined) {
       const matched = h.matchedTerms;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import fsPromises, { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import fsPromises, { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { homedir } from "node:os";
+import os, { homedir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -27,10 +27,72 @@ import {
   validSource,
   validScan,
 } from "../src/store-files.ts";
-import { readSources } from "../src/catalog.ts";
+import { insertSkills, readSources, temporaryCatalog } from "../src/catalog.ts";
+import { runtimePaths } from "../src/mcp-runtime.ts";
+import { findSkillsWithCount, formatFind, readSelectedFileBytes } from "../src/skills.ts";
 
-import { fakeRipwire, runCli, tmp, writeSkill, useHome, cliSetup as setup, cliMg as mg, installLocalDir } from "./helpers.ts";
+import { fakeRipwire, runCli, tmp, writeSkill, useHome, cliSetup as setup, cliMg as mg, installLocalDir, newEntry } from "./helpers.ts";
 import { DatabaseSync } from "node:sqlite";
+
+test("store files corrupt catalog metadata stays out of read diagnostics", async () => {
+  const marker = "catalog-marker\u001b[31m";
+  const revision = `sha256:${"a".repeat(64)}`;
+  const entry = { id: "local/demo", name: "demo", description: "Demo", source: "local", dir: ".", revision, frontmatter: "" };
+  for (const manifest of [marker, JSON.stringify([{ path: "SKILL.md", digest: marker, size: 1 }])]) {
+    await assert.rejects(readSelectedFileBytes({ ...entry, manifest }, "SKILL.md", revision), (err: unknown) => {
+      assert.ok(err instanceof MargraveError);
+      assert.equal(err.message, "invalid skill manifest in the catalog. Restore a verified lock or a known-good backup");
+      assert.ok(!("cause" in err));
+      return true;
+    });
+  }
+  const output = formatFind([{ ...entry, revision: marker, score: 1 }], false);
+  assert.match(output, /^   revision: catalog-marker$/mu);
+  assert.ok(!output.includes("\u001b"));
+});
+
+test("store files search reports a fixed diagnostic for a binary catalog revision", async (t) => {
+  const home = await tmp("mg-invalid-revision-");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  useHome(t, home);
+  const { db } = await temporaryCatalog();
+  try {
+    const entry = newEntry("local", "demo");
+    insertSkills(db, [entry]);
+    db.prepare("UPDATE skills SET hash = ? WHERE id = ?").run(Buffer.from([27]), entry.id);
+    assert.throws(() => findSkillsWithCount(db, entry.id, 1), {
+      name: "Error",
+      message: "invalid skill revision in the catalog",
+    });
+  } finally {
+    db.close();
+  }
+});
+
+test("store files use the short MCP runtime when the private runtime cannot be inspected", async (t) => {
+  const fixture = await mkdtemp("/tmp/mg-rprobe-");
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const store = path.join(await realpath(fixture), "store");
+  const account = path.join(fixture, "user");
+  await mkdir(store);
+  useHome(t, store);
+  const info = os.userInfo();
+  t.mock.method(os, "userInfo", () => ({ ...info, homedir: account }));
+  const prefix = sha256(store).slice(0, 24);
+  const privateDir = path.join(account, ".margrave-mcp", prefix);
+  const stat = fsPromises.lstat;
+  const probe = t.mock.method(fsPromises, "lstat", (file: string) => {
+    if (file === privateDir) return Promise.reject(Object.assign(new Error("injected private runtime denial"), { code: "EACCES" }));
+    return stat(file);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  assert.equal((await runtimePaths()).dir, `/tmp/margrave-${process.getuid!()}-${prefix}`);
+  assert.equal(probe.mock.callCount(), 1);
+});
 
 test("a malformed sources.json is an error and nothing is written", async () => {
   const home = await tmp("mg-home-");

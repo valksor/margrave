@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import { FIELD_WEIGHTS, NAME_BONUS, clampLimit, hasRecommendationEvidence, originalMatches, queryTerms } from "./bm25.ts";
 import type { Field, MatchedTerms, QueryTerms } from "./bm25.ts";
 import { splitSkillMd } from "./scan.ts";
@@ -44,9 +45,11 @@ export async function loadContext(): Promise<Context | null> {
 }
 
 const SKILL_COLUMNS = "id, name, description, source, dir, hash AS revision, manifest, frontmatter";
+const REVISION = /^sha256:[0-9a-f]{64}$/u;
+const manifestSchema = z.array(z.object({ path: z.string(), digest: z.string().regex(REVISION), size: z.int().nonnegative() }));
 
 export function validateRevision(revision: string | undefined): void {
-  if (revision !== undefined && !/^sha256:[0-9a-f]{64}$/u.test(revision)) throw new RequestError("revision must be a SHA-256 digest");
+  if (revision !== undefined && !REVISION.test(revision)) throw new RequestError("revision must be a SHA-256 digest");
 }
 
 /** Find a skill by qualified id, or by bare name when exactly one source has it. */
@@ -259,6 +262,7 @@ function findCandidates(rows: FindRow[]): FindCandidate[] {
   const hits = new Map<number, FindCandidate>();
   for (const row of rows) {
     if (null !== row.id) {
+      if ("string" !== typeof row.revision) throw new MargraveError("invalid skill revision in the catalog");
       hits.set(row.rowid, {
         id: row.id,
         name: row.name,
@@ -304,6 +308,14 @@ function gitDriftMessage(mcp: boolean): string {
     : "installed Git files differ from the accepted revision. Restore a verified lock or a known-good backup";
 }
 
+function parseManifest(raw: string): ManifestEntry[] {
+  try {
+    return manifestSchema.parse(JSON.parse(raw));
+  } catch {
+    throw new MargraveError("invalid skill manifest in the catalog. Restore a verified lock or a known-good backup");
+  }
+}
+
 export async function readSelectedFileBytes(
   entry: IndexEntry,
   rel: string,
@@ -313,7 +325,7 @@ export async function readSelectedFileBytes(
 ): Promise<Buffer> {
   validateRevision(revision);
   if (entry.revision !== revision) throw new RequestError("skill revision changed; search again");
-  const item = (JSON.parse(entry.manifest) as ManifestEntry[]).find((f) => f.path === rel);
+  const item = parseManifest(entry.manifest).find((f) => f.path === rel);
   if (item === undefined) throw new RequestError("file is not in the selected skill revision");
   let bytes: Buffer | undefined;
   try {
@@ -365,7 +377,7 @@ export async function loadSkill(
     commit: src?.commit ?? null,
     base: entry.dir,
     frontmatter: rawFrontmatter ?? "",
-    files: revision === undefined ? await listFiles(entry.dir) : (JSON.parse(entry.manifest) as ManifestEntry[]).map((f) => f.path),
+    files: revision === undefined ? await listFiles(entry.dir) : parseManifest(entry.manifest).map((f) => f.path),
     body,
   };
 }
