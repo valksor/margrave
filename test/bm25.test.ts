@@ -8,6 +8,7 @@ import {
   buildFieldTokens,
   clampLimit,
   hasRecommendationEvidence,
+  originalMatches,
   queryTerms,
   tokenize,
 } from "../src/bm25.ts";
@@ -17,7 +18,7 @@ test("ranking weights match the documented BM25 policy", () => {
 });
 
 test("Unicode terms normalize identically in the query and FTS vocabulary", () => {
-  const terms = queryTerms("pieturzīmes हिन्दी 資料 TESTING");
+  const { terms } = queryTerms("pieturzīmes हिन्दी 資料 TESTING");
   assert.deepEqual(terms, ["pieturzīmes", "हिन्दी", "資料", "test"]);
   const db = new DatabaseSync(":memory:");
   try {
@@ -123,13 +124,22 @@ test("buildFieldTokens returns one space-joined token string per FTS column", ()
 });
 
 test("queryTerms keeps unique tokens in first-seen order and caps them at 32", () => {
-  assert.deepEqual(queryTerms("React the react Docker"), ["react", "docker"]);
-  assert.deepEqual(queryTerms("the and of"), []);
+  assert.deepEqual(queryTerms("React the react Docker").terms, ["react", "docker"]);
+  assert.deepEqual(queryTerms("the and of").terms, []);
   const many = Array.from({ length: 10_000 }, (_, i) => `word${i}`).join(" ");
-  const terms = queryTerms(many);
+  const { terms, originals } = queryTerms(many);
+  assert.equal(originalMatches("word31 word32", originals), 1);
   assert.equal(terms.length, MAX_QUERY_TERMS);
   assert.equal(MAX_QUERY_TERMS, 32);
   assert.deepEqual(terms.slice(0, 2), ["word0", "word1"]);
+});
+
+test("original words count once per query stem and respect word boundaries", () => {
+  const { originals } = queryTerms("the wording TESTS testing pieturzīmes");
+  assert.equal(originalMatches("...", originals), 0);
+  assert.equal(originalMatches("the Word retesting test", originals), 0);
+  assert.equal(originalMatches("Testing tests tests", originals), 1);
+  assert.equal(originalMatches("WORDING, tests and pieturzīmes", originals), 3);
 });
 
 test("clampLimit defaults to 5 and clamps to 1..25", () => {

@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { BODY_TOKEN_LIMIT, FIELD_WEIGHTS, NAME_BONUS, buildFieldTokens, queryTerms } from "../src/bm25.ts";
 import { findSkillsWithCount } from "../src/skills.ts";
+import { parseFindCategory } from "../src/search.ts";
 import { insertSkills, temporaryCatalog } from "../src/catalog.ts";
 
 import { CLI, fakeRipwire, newEntry, runCli, stdioTestEnv, tmp, useHome, writeSkill } from "./helpers.ts";
@@ -236,9 +237,126 @@ test("frozen search benchmark", async (t) => {
   assert.equal(findSkillsWithCount(db, "summaries", 5, false, new Set(["benchmark-extra"])).hits[0]?.id, "benchmark-extra/release-notes");
   db.exec("CREATE VIRTUAL TABLE temp.benchmark_vocab USING fts5vocab(main, fts, instance)");
   for (const term of ["pieturzīmes", "हिन्दी", "資料"]) {
-    assert.equal(queryTerms(term)[0], term);
+    assert.equal(queryTerms(term).terms[0], term);
     assert.ok(db.prepare("SELECT term FROM temp.benchmark_vocab WHERE term = ?").get(term));
   }
+});
+
+test("relevance benchmark for competing stem matches", async (t) => {
+  const home = await tmp("mg-relevance-baseline-");
+  useHome(t, home);
+  const { db } = await temporaryCatalog();
+  t.after(async () => {
+    db.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  insertSkills(db, [
+    newEntry("github", "comment-edit", "Edit an existing GitHub comment"),
+    newEntry("github", "comment-post", "Post a new GitHub comment"),
+    newEntry("writing", "word-polish", "Polish wording and improve prose"),
+    newEntry("documents", "word-edit", "Edit a Word document"),
+    newEntry("database", "performance", "Tune database performance and queries"),
+    newEntry("music", "performer", "A musician performs at concerts"),
+    newEntry("archive", "runtime", "Performs database backup and query recovery for SQLite."),
+    newEntry("database", "tuning", "Measure SQLite query performance and optimize database indexes."),
+    newEntry("language", "latvian", "Labojiet pieturzīmes un pareizrakstību"),
+  ]);
+  for (const [query, expected] of [
+    ["edit GitHub comment", "github/comment-edit"],
+    ["post GitHub comment", "github/comment-post"],
+    ["polish wording", "writing/word-polish"],
+    ["edit Word document", "documents/word-edit"],
+    ["tune database performance", "database/performance"],
+    ["SQLite database performance", "database/tuning"],
+    ["SQLite database performs", "archive/runtime"],
+    ["SQLite backup recovery", "archive/runtime"],
+    ["performance", "database/performance"],
+    ["performs", "music/performer"],
+    ["editing existing GitHub comments", "github/comment-edit"],
+    ["database/performances", "database/performance"],
+    ["pieturzīmes", "language/latvian"],
+    ["github/comment-edit", "github/comment-edit"],
+    ["comment-post", "github/comment-post"],
+    ["configure FTS5 tokenizers", undefined],
+    ["renew a passport on Mars", undefined],
+  ] as const) {
+    assert.equal(findSkillsWithCount(db, query, 5).hits[0]?.id, expected, query);
+  }
+});
+
+test("ordinary search preserves explained recommendations across evidence and filters", async (t) => {
+  const home = await tmp("mg-filter-regression-");
+  useHome(t, home);
+  const { db } = await temporaryCatalog();
+  t.after(async () => {
+    db.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const heading = newEntry("a", "react-heading", "Guide to operations");
+  heading.tokens = buildFieldTokens({ ...heading, headings: ["React nebula calibration"], body: "" });
+  const tokenless = newEntry("b", "of", "Guide to operations");
+  tokenless.tokens = buildFieldTokens({ ...tokenless, headings: ["React"], body: "" });
+  insertSkills(db, [
+    newEntry("a", "react-name", "Nebula calibration guide"),
+    heading,
+    newEntry("a", "react-body-complete", "Guide to operations", "nebula calibration"),
+    newEntry("a", "react-body-partial", "Guide to operations", "nebula"),
+    newEntry("b", "react-description", "Unique zirconium guide"),
+    newEntry("a", "react-obsidian", "Guide to operations"),
+    newEntry("b", "react-other", "Obsidian guide"),
+    newEntry("a", "react-one", "Krypton guide"),
+    newEntry("b", "react-two", "Krypton guide"),
+    newEntry("b", "vue-name", "Nebula calibration guide"),
+    newEntry("special", "the", "Guide to operations"),
+    tokenless,
+  ]);
+  const react = parseFindCategory("react");
+  assert.ok(react);
+  for (const query of [
+    "nebula calibration",
+    "nebula calibration quasar",
+    "zirconium",
+    "obsidian",
+    "krypton",
+    "of",
+    "special/the",
+    "a/react-name",
+    "missing quasar",
+  ]) {
+    for (const scope of [undefined, new Set(["a"]), new Set(["b"]), new Set<string>()]) {
+      for (const category of [null, react]) {
+        for (const limit of [1, 25]) {
+          const ordinary = findSkillsWithCount(db, query, limit, false, scope, category);
+          const explained = findSkillsWithCount(db, query, 25, true, scope, category);
+          assert.equal(ordinary.matchCount, explained.matchCount, query);
+          assert.equal(ordinary.exact, explained.exact, query);
+          assert.deepEqual(
+            ordinary.hits,
+            explained.hits
+              .filter((hit) => hit.recommended)
+              .slice(0, limit)
+              .map(({ id, name, description, revision, score }) => ({ id, name, description, revision, score })),
+            query,
+          );
+        }
+      }
+    }
+  }
+  const body = findSkillsWithCount(db, "nebula calibration", 25, true);
+  assert.equal(body.hits.find((hit) => "a/react-body-complete" === hit.id)?.recommended, true);
+  assert.equal(body.hits.find((hit) => "a/react-body-partial" === hit.id)?.recommended, false);
+  const partial = findSkillsWithCount(db, "nebula calibration quasar", 25, true);
+  assert.equal(partial.hits.find((hit) => "a/react-heading" === hit.id)?.recommended, true);
+  assert.equal(partial.hits.find((hit) => "a/react-body-complete" === hit.id)?.recommended, false);
+  assert.equal(findSkillsWithCount(db, "zirconium", 25).hits[0]?.id, "b/react-description");
+  assert.deepEqual(
+    findSkillsWithCount(db, "obsidian", 25).hits.map((hit) => hit.id),
+    ["a/react-obsidian"],
+  );
+  assert.deepEqual(findSkillsWithCount(db, "krypton", 25).hits, []);
+  assert.equal(findSkillsWithCount(db, "of", 25, false, new Set(["a"]), react).exact, false);
+  assert.equal(findSkillsWithCount(db, "of", 25, false, new Set(["b"]), react).exact, true);
+  assert.equal(findSkillsWithCount(db, "a/react-name", 25, false, new Set(["b"]), react).exact, false);
 });
 
 test("search relevance and CLI/MCP parity on an installed corpus", async (t) => {
@@ -316,7 +434,7 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
       const q = query.trim().toLowerCase();
       const oldHits = baseline.all(
         queryTerms(query)
-          .map((term) => `"${term}"`)
+          .terms.map((term) => `"${term}"`)
           .join(" OR "),
         q,
         q,

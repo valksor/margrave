@@ -89,16 +89,16 @@ const STOPWORDS = new Set([
   "after",
 ]);
 
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu;
+
 /** Lazily yields normalized words, stemming ASCII terms and keeping duplicates. */
-function* tokens(input: string): Generator<string> {
-  for (const [raw] of input
-    .normalize("NFC")
-    .toLowerCase()
-    .matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)) {
+function* tokens(input: string, originals?: Map<string, string>): Generator<string> {
+  for (const [raw] of input.normalize("NFC").toLowerCase().matchAll(WORD)) {
     const ascii = /^[a-z0-9]+$/u.test(raw);
     if (STOPWORDS.has(raw)) continue;
     const word = ascii ? stemmer(raw) : raw;
     if ((ascii && 2 > word.length) || STOPWORDS.has(word)) continue;
+    originals?.set(raw, word);
     yield word;
   }
 }
@@ -130,14 +130,30 @@ export function buildFieldTokens(parts: { name: string; description: string; hea
   };
 }
 
-/** The unique query tokens in first-seen order, at most MAX_QUERY_TERMS. Stops tokenizing at the cap. The only source of the FTS MATCH text. */
-export function queryTerms(task: string): string[] {
+export interface QueryTerms {
+  terms: string[];
+  originals: ReadonlyMap<string, string>;
+}
+
+/** Only the distinct stems enter MATCH. Keep their original forms for ordering. */
+export function queryTerms(task: string): QueryTerms {
+  const originals = new Map<string, string>();
   const seen = new Set<string>();
-  for (const token of tokens(task)) {
+  for (const token of tokens(task, originals)) {
     seen.add(token);
     if (seen.size === MAX_QUERY_TERMS) break;
   }
-  return [...seen];
+  return { terms: [...seen], originals };
+}
+
+/** Count each query stem once, even when multiple original forms match. */
+export function originalMatches(text: string, originals: ReadonlyMap<string, string>): number {
+  const found = new Set<string>();
+  for (const word of text.normalize("NFC").toLowerCase().match(WORD) ?? []) {
+    const stem = originals.get(word);
+    if (stem !== undefined) found.add(stem);
+  }
+  return found.size;
 }
 
 export function clampLimit(limit: unknown): number {

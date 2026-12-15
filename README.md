@@ -415,7 +415,9 @@ Margrave scores results with weighted SQLite FTS5 BM25. Field weights are name 2
 
 Exact name and ID matches rank first among skills that pass the category and source filters. The comparison ignores case. Exact matches receive a fixed score bonus of 10. A query uses at most 32 distinct tokens, in the order they appear.
 
-For recommendations after any exact matches, the name and description can boost a skill's BM25 score for ordering by up to 25%, based on the share of distinct query terms they cover. A skill receives a 10% ordering discount if its source or content revision already appears in the shortlist. Equal ordering scores keep BM25 order. If BM25 scores also tie, the UTF-8 bytes of the skill ID decide the order.
+After exact matches, Margrave gives a skill up to a 25% boost for ordering. Half depends on the share of distinct query stems in the name and description. The other half rewards matching the original words. For example, a search for `performance` gives more credit to `performance` than to `performs`. Each stem counts once, even if the query includes several forms of the word.
+
+A skill receives a 10% ordering discount if its source or content revision already appears in the shortlist. Equal ordering scores keep BM25 order. If BM25 scores also tie, the UTF-8 bytes of the skill ID decide the order.
 
 An exact match qualifies for recommendation. A single term also qualifies when it uniquely matches a visible skill description and matches no visible skill name. For longer queries, a skill qualifies when all terms match or when at least two distinct terms match its name, description, or headings and cover one third of the query.
 
