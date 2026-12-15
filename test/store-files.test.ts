@@ -163,7 +163,7 @@ test("atomic writes leave no temp file and a reader never sees a partial file", 
   );
 });
 
-test("a sources.json record with no url, no path, or an unknown kind stops every command that reads it", async () => {
+test("a catalog record with no url, no path, or an unknown kind stops every command that reads it", async () => {
   const env = await setup();
   const dir = await tmp();
   await writeSkill(dir, "alpha", "alpha skill");
@@ -183,7 +183,7 @@ test("a sources.json record with no url, no path, or an unknown kind stops every
     for (const args of [["update"], ["update", id], ["remove", id], ["reindex"], ["list"]]) {
       const r = await mg(env, args);
       assert.equal(r.code, 1, `${why}: ${args.join(" ")}`);
-      assert.match(r.stderr, /malformed source records/u, `${why}: ${args.join(" ")}`);
+      assert.match(r.stderr, /invalid current catalog: source row 1: invalid source record\./u, `${why}: ${args.join(" ")}`);
     }
     assert.deepEqual(await readFile(path.join(env.home, "index.db")), before, `${why}: catalog is unchanged`);
   }

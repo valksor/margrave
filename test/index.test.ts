@@ -97,7 +97,7 @@ test("context opens populated catalogs and closes empty and malformed catalogs",
     return close.call(this);
   });
   try {
-    await assert.rejects(loadContext(), { message: "cannot upgrade the v0.2.1 catalog: malformed source records" });
+    await assert.rejects(loadContext(), { message: /^invalid current catalog: source row 1: invalid source record\./u });
     assert.equal(malformedClose.mock.callCount(), 1);
   } finally {
     malformedClose.mock.restore();

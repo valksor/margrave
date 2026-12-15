@@ -145,7 +145,7 @@ test("whole sources reject expansion and malformed stored selections", async (t)
     const records = catalogRecords(home);
     records[0]!.selection = [];
     writeCatalogRecords(home, records);
-    await assert.rejects(readSources(), /malformed source records/u);
+    await assert.rejects(readSources(), { message: /^invalid current catalog: source row 1: invalid source record\./u });
   });
 });
 

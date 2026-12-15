@@ -1197,10 +1197,11 @@ test("Git records without a snapshot are rejected", async (t) => {
     delete records[0]!.snapshot;
     writeCatalogRecords(home, records);
     const before = await readFile(path.join(home, "index.db"));
-    await assert.rejects(readSources(), /malformed/u);
-    await assert.rejects(reindexAll(quiet), /malformed/u);
-    await assert.rejects(updateSources(id, quiet), /malformed/u);
-    await assert.rejects(removeSource(id), /malformed/u);
+    const diagnostic = { message: /^invalid current catalog: source row 1: invalid source record\./u };
+    await assert.rejects(readSources(), diagnostic);
+    await assert.rejects(reindexAll(quiet), diagnostic);
+    await assert.rejects(updateSources(id, quiet), diagnostic);
+    await assert.rejects(removeSource(id), diagnostic);
     assert.deepEqual(await readFile(path.join(home, "index.db")), before);
   });
 });

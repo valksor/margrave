@@ -156,7 +156,7 @@ test("source migration preflight direct closes a v3 reader when its source query
   const begins = new Set<DatabaseSync>();
   mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
     if (sql.startsWith("SELECT (SELECT user_version FROM pragma_user_version)")) readers.add(this);
-    if ("SELECT id, record FROM sources" === sql) throw failure;
+    if ("SELECT id, record FROM sources ORDER BY position" === sql) throw failure;
     return nativePrepare.call(this, sql);
   });
   mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {

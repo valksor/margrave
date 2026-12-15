@@ -290,7 +290,8 @@ test("schema 3 migration rejects selection metadata", async () => {
   db.close();
   const before = await readFile(path.join(env.home, "index.db"));
   const result = await mg(env, ["migrate"]);
-  assert.match(result.stderr, /cannot upgrade source/u);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /cannot upgrade the schema 3 catalog: source row 1: schema 3 source has a skill selection\./u);
   assert.deepEqual(await readFile(path.join(env.home, "index.db")), before);
 });
 

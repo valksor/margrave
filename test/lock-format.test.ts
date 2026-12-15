@@ -265,7 +265,7 @@ test("lock export rejects a Git record without a snapshot", async () => {
   for (const args of [["reindex"], ["lock", "export"]]) {
     const result = await mg(env, args);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /malformed/u);
+    assert.match(result.stderr, /invalid current catalog: source row 1: invalid source record\./u);
   }
   assert.deepEqual(await readFile(path.join(env.home, "index.db")), before);
 });
