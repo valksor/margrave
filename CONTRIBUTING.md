@@ -49,6 +49,19 @@ CI runs the audit of production dependencies, lint, format check, typecheck, tes
 
 CI also runs actionlint. To update its pin in `.github/scripts/lint-workflows.sh`, download the Linux x86-64 archive for the new release and verify its [signed build attestation](https://cli.github.com/manual/gh_attestation_verify) before extraction. Use `gh attestation verify` with `--repo rhysd/actionlint`, `--signer-workflow rhysd/actionlint/.github/workflows/release.yaml`, `--source-ref refs/tags/v<version>`, `--source-digest <reviewed-commit>`, `--deny-self-hosted-runners` and `--format json`. Update the version and the SHA-256 from the verified statement's subject for that archive together.
 
+For a local test run without coverage, use a temporary Node compile cache to speed up CLI child processes.
+
+```sh
+(
+  cache_dir=$(mktemp -d) || exit 1
+  trap 'rm -rf -- "$cache_dir"' EXIT
+  NODE_COMPILE_CACHE="$cache_dir" node --import ./test/isolate-store.ts \
+    --import ./test/no-vendored-ripwire.ts --test --test-concurrency=2 test/cli-git.test.ts
+)
+```
+
+Keep the cache disabled for `pnpm test:unit` because cached code can reduce [V8 coverage precision](https://nodejs.org/api/module.html#limitations-of-the-compile-cache).
+
 ### Project structure
 
 ```
