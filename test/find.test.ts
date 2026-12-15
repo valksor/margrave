@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -282,6 +282,14 @@ test("relevance benchmark for competing stem matches", async (t) => {
   ] as const) {
     assert.equal(findSkillsWithCount(db, query, 5).hits[0]?.id, expected, query);
   }
+  const performance = findSkillsWithCount(db, "SQLite database performance", 25, true);
+  const performs = findSkillsWithCount(db, "SQLite database performs", 25, true);
+  assert.equal(performance.hits[0]?.id, "database/tuning");
+  assert.equal(performs.hits[0]?.id, "archive/runtime");
+  assert.equal(performance.matchCount, 3);
+  // Only order changes. Each skill keeps its score, recommendation and matched terms.
+  for (const result of [performance, performs]) result.hits.sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(performance, performs);
 });
 
 test("ordinary search preserves explained recommendations across evidence and filters", async (t) => {
@@ -312,6 +320,31 @@ test("ordinary search preserves explained recommendations across evidence and fi
   ]);
   const react = parseFindCategory("react");
   assert.ok(react);
+  // The classifier hides weak hits too. Check which candidates actually left SQLite.
+  const partialId = db.prepare("SELECT rowid FROM skills WHERE id = ?").get("a/react-body-partial")?.["rowid"];
+  assert.ok(partialId);
+  const reads = t.mock.method(StatementSync.prototype, "all");
+  for (const [explain, scope, category] of [
+    [false, undefined, null],
+    [true, undefined, null],
+    [false, new Set(["a"]), null],
+    [false, undefined, react],
+    [true, new Set(["a"]), react],
+  ] as const) {
+    findSkillsWithCount(db, "nebula calibration", 25, explain, scope, category);
+    const rows = reads.mock.calls.at(-1)?.result;
+    assert.ok(rows);
+    assert.ok(rows.some((row) => "a/react-body-complete" === row["id"]));
+    assert.equal(
+      rows.some((row) => "a/react-body-partial" === row["id"]),
+      explain,
+    );
+    assert.equal(
+      rows.some((row) => partialId === row["rowid"] && "body" === row["col"]),
+      explain,
+    );
+  }
+  reads.mock.restore();
   for (const query of [
     "nebula calibration",
     "nebula calibration quasar",

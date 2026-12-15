@@ -117,6 +117,16 @@ const FIND_TAIL = `SELECT k.rowid, k.id, k.name, k.description, k.source, k.hash
   c.s + CASE WHEN k.name_lc = ? OR k.id_lc = ? THEN ${NAME_BONUS} ELSE 0 END AS score
 FROM cand c JOIN skills k ON k.rowid = c.rowid WHERE 1`;
 
+// For one term, only the name and description affect qualification or order.
+// Read their posting lists directly instead of grouping every word occurrence.
+const FIND_SINGLE = `${FIND_FTS}, ranked AS (${FIND_TAIL}), matches AS MATERIALIZED (
+  SELECT ranked.*,
+    CASE WHEN rowid IN (SELECT rowid FROM fts WHERE name MATCH ?) THEN ? END AS nameTerm,
+    CASE WHEN rowid IN (SELECT rowid FROM fts WHERE description MATCH ?) THEN ? END AS descriptionTerm
+  FROM ranked
+) SELECT * FROM matches
+  WHERE exact OR nameTerm IS NOT NULL OR descriptionTerm IS NOT NULL ORDER BY exact DESC, score DESC, id`;
+
 type FindCandidate = FindHit & { source: string; exact: boolean; matchedTerms: MatchedTerms };
 type FindRow =
   | {
@@ -128,21 +138,10 @@ type FindRow =
       revision: string;
       score: number;
       exact: number;
-      col: null;
-      term: null;
+      nameTerm?: string | null;
+      descriptionTerm?: string | null;
     }
-  | {
-      rowid: number;
-      id: null;
-      name: null;
-      description: null;
-      source: null;
-      revision: null;
-      score: number;
-      exact: number;
-      col: Field;
-      term: string;
-    };
+  | { rowid: number; id: null; col: Field; term: string };
 
 function classifyCandidates(ranked: FindCandidate[], terms: string[]): FindCandidate[] {
   const uniqueDescription =
@@ -157,13 +156,15 @@ function classifyCandidates(ranked: FindCandidate[], terms: string[]): FindCandi
 
 function rankRecommendations(recommendations: FindCandidate[], max: number, query: QueryTerms): FindCandidate[] {
   const selected = recommendations.filter((hit) => hit.exact).slice(0, max);
+  if (selected.length === max) return selected;
   const sources = new Set(selected.map((hit) => hit.source));
   const revisions = new Set(selected.map((hit) => hit.revision));
   const remaining = recommendations
     .filter((hit) => !hit.exact)
     .map((hit) => {
       const stems = new Set([...hit.matchedTerms.name, ...hit.matchedTerms.description]).size;
-      const literal = originalMatches(`${hit.name} ${hit.description}`, query.originals);
+      const text = 0 === hit.matchedTerms.description.length ? hit.name : `${hit.name} ${hit.description}`;
+      const literal = originalMatches(text, query.originals);
       return { hit, orderingScore: hit.score * (1 + (0.125 * (stems + literal)) / query.terms.length) };
     });
   while (selected.length < max && 0 < remaining.length) {
@@ -195,6 +196,25 @@ function selectCandidates(ranked: FindCandidate[], limit: unknown, explain: bool
   return selected.map(({ id, name, description, revision, score }) => ({ id, name, description, revision, score }));
 }
 
+function evidenceQuery(ranked: string, terms: string[], prune: boolean): string {
+  // With a source or category restriction, reuse the visible evidence instead
+  // of running a second catalog-wide MATCH. Exact IDs may have no evidence.
+  const eligible =
+    1 === terms.length ? "max(col IN ('name','description'))" : `max(col != 'body') OR count(DISTINCT term) = ${terms.length}`;
+  const kept = prune
+    ? `, kept AS (
+    SELECT rowid FROM ranked WHERE exact UNION SELECT doc FROM evidence GROUP BY doc HAVING ${eligible}
+  )`
+    : "";
+  return `${FIND_FTS}, ranked AS MATERIALIZED (${ranked}), evidence AS (
+      SELECT doc, col, term FROM temp.find_vocab WHERE term IN (${terms.map(() => "?").join(",")}) AND doc IN (SELECT rowid FROM ranked) GROUP BY doc, col, term
+    )${kept} SELECT rowid, id, name, description, source, revision, exact, score, NULL AS col, NULL AS term, 0 AS kind FROM ranked
+      ${prune ? "WHERE rowid IN kept" : ""}
+      UNION ALL SELECT doc, NULL, NULL, NULL, NULL, NULL, 0, 0, col, term, 1 FROM evidence
+      ${prune ? "WHERE doc IN kept" : ""}
+      ORDER BY kind, exact DESC, score DESC, id, col, term`;
+}
+
 /** Fetch candidates in BM25 order followed by their per-field evidence. */
 function findRows(
   db: DatabaseSync,
@@ -222,22 +242,16 @@ function findRows(
       .prepare(`${FIND_EXACT_ONLY} SELECT ranked.*, NULL AS col, NULL AS term FROM (${ranked}) ranked ORDER BY exact DESC, score DESC, id`)
       .all(...exact, ...filters) as FindRow[];
   }
-  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.find_vocab USING fts5vocab(main, fts, instance)");
   const quoted = terms.map((t) => `"${t}"`);
   const query = quoted.join(" OR ");
-  // Keep the original BM25 scores. Skip evidence only when the hit cannot qualify
-  // under classifyCandidates. Explain mode also needs the weak hits.
-  if (!explain) {
+  const restricted = 0 < filters.length;
+  if (!explain && !restricted) {
+    if (1 === terms.length) return db.prepare(FIND_SINGLE).all(query, ...exact, query, ...terms, query, ...terms) as FindRow[];
     ranked += " AND (exact OR k.rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?))";
-    filters.push(
-      1 === terms.length ? `{name description} : (${query})` : `{name description headings} : (${query}) OR (${quoted.join(" AND ")})`,
-    );
+    filters.push(`{name description headings} : (${query}) OR (${quoted.join(" AND ")})`);
   }
-  const sql = `${FIND_FTS}, ranked AS MATERIALIZED (${ranked}), evidence AS MATERIALIZED (
-      SELECT doc, col, term FROM temp.find_vocab WHERE term IN (${terms.map(() => "?").join(",")}) AND doc IN (SELECT rowid FROM ranked) GROUP BY doc, col, term
-    ) SELECT rowid, id, name, description, source, revision, exact, score, NULL AS col, NULL AS term, 0 AS kind FROM ranked
-      UNION ALL SELECT doc, NULL, NULL, NULL, NULL, NULL, 0, 0, col, term, 1 FROM evidence
-      ORDER BY kind, exact DESC, score DESC, id, col, term`;
+  db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.find_vocab USING fts5vocab(main, fts, instance)");
+  const sql = evidenceQuery(ranked, terms, !explain && restricted);
   return db.prepare(sql).all(query, ...exact, ...filters, ...terms) as FindRow[];
 }
 
@@ -253,7 +267,12 @@ function findCandidates(rows: FindRow[]): FindCandidate[] {
         revision: row.revision,
         score: row.score,
         exact: Boolean(row.exact),
-        matchedTerms: { name: [], description: [], headings: [], body: [] },
+        matchedTerms: {
+          name: row.nameTerm ? [row.nameTerm] : [],
+          description: row.descriptionTerm ? [row.descriptionTerm] : [],
+          headings: [],
+          body: [],
+        },
       });
     } else {
       // The evidence query is restricted to `ranked`, so every evidence row has a hit here.
