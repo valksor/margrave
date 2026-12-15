@@ -23,7 +23,7 @@ import {
   openLegacyCatalog,
   probeMigrationCatalog,
 } from "./catalog-legacy.ts";
-import { home, indexDbFile, isRecord, lstatIfExists, MargraveError, readLegacySources, sourcesFile } from "./store-files.ts";
+import { home, indexDbFile, lstatIfExists, MargraveError, readLegacySources, sourcesFile } from "./store-files.ts";
 import { recoverMigrationRecord } from "./migration-recovery.ts";
 
 async function openMigrationLegacy(state: "legacy" | "journal", journalHash?: string): Promise<{ db: DatabaseSync; version: number }> {
@@ -63,17 +63,7 @@ async function verifyMigrationContents(
     if (2 !== legacy.version && 3 !== legacy.version) throw new MargraveError(`${indexDbFile()} is not a supported margrave catalog`);
     version = legacy.version;
     await checkLegacyJournalMode(legacy.db);
-    if (3 === version) {
-      const records = legacy.db.prepare("SELECT id, record FROM sources").all() as { id: string; record: string }[];
-      for (const row of records) {
-        const record: unknown = JSON.parse(row.record);
-        if (isRecord(record) && Object.hasOwn(record, "selection"))
-          throw new MargraveError(
-            `cannot upgrade source "${row.id}" because its source record, index, or files disagree. Restore a known-good backup or restore a verified lock into a new MARGRAVE_HOME. See Upgrading in the README.`,
-          );
-      }
-      sources = catalogSources(legacy.db);
-    }
+    if (3 === version) sources = catalogSources(legacy.db, true);
     rows = legacy.db
       .prepare("SELECT id, name, description, source, dir, hash AS revision, manifest, frontmatter FROM skills ORDER BY id")
       .all() as typeof rows;

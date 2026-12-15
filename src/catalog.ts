@@ -150,12 +150,28 @@ function openCurrent(file: string, options: OpenOptions): DatabaseSync {
   throw new MargraveError(foreignMessage(file));
 }
 
-export function catalogSources(db: DatabaseSync): SourceRecord[] {
+function malformedSource(row: number, reason: string, schema3: boolean): MargraveError {
+  const context = schema3 ? "cannot upgrade the schema 3 catalog" : "invalid current catalog";
+  return new MargraveError(
+    `${context}: source row ${row}: ${reason}. Restore a known-good backup or restore a verified lock into a new MARGRAVE_HOME. See Upgrading in the README.`,
+  );
+}
+
+export function catalogSources(db: DatabaseSync, schema3 = false): SourceRecord[] {
   const rows = db.prepare("SELECT id, record FROM sources ORDER BY position").all() as { id: string; record: string }[];
-  const values: unknown[] = rows.map((row) => JSON.parse(row.record) as unknown);
-  if (!values.every(validSource) || values.some((value, index) => value.id !== rows[index]!.id))
-    throw new MargraveError("cannot upgrade the v0.2.1 catalog: malformed source records");
-  return values;
+  return rows.map(({ id, record }, index) => {
+    const row = index + 1;
+    let value: unknown;
+    try {
+      value = JSON.parse(record);
+    } catch {
+      throw malformedSource(row, "invalid JSON", schema3);
+    }
+    if (!validSource(value)) throw malformedSource(row, "invalid source record", schema3);
+    if (value.id !== id) throw malformedSource(row, "source ID does not match the catalog row", schema3);
+    if (schema3 && value.selection !== undefined) throw malformedSource(row, "schema 3 source has a skill selection", schema3);
+    return value;
+  });
 }
 
 async function pendingCatalogChanged(file: string): Promise<boolean> {

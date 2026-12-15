@@ -27,6 +27,7 @@ import { checkSources, installSource, listSources, migrateStore, reindexAll, rem
 import type { Ctx } from "./sources.ts";
 import { MargraveError, RequestError, UsageError } from "./store.ts";
 import { isSha256 } from "./store-files.ts";
+import { readSources } from "./catalog.ts";
 import { wrap } from "./wrap.ts";
 import { FIND_CATEGORY_ERROR, findGuidance, formatClarification, formatSuggestions, parseFindCategory, searchSkills } from "./search.ts";
 
@@ -334,7 +335,11 @@ async function run(argv: string[]): Promise<void> {
     }
     case "migrate": {
       positionals(parse(rest, {}), 0, 0, "migrate");
-      out((await migrateStore()) ? "store upgraded" : "store is current");
+      if (await migrateStore()) out("store upgraded");
+      else {
+        await readSources();
+        out("store is current");
+      }
       return;
     }
     case "mcp": {

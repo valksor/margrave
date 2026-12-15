@@ -931,40 +931,40 @@ test("catalog read direct source records validate identity, order, and connectio
   const prepare = mock.method(DatabaseSync.prototype, "prepare");
   const close = mock.method(DatabaseSync.prototype, "close");
   try {
-    for (const record of [
-      null,
-      JSON.stringify({ id: "a" }),
-      JSON.stringify({ ...records[0]!, kind: "invalid" }),
-      JSON.stringify({ ...records[0]!, id: "different" }),
-      "{",
-    ]) {
+    for (const [record, reason] of [
+      [null, null],
+      [JSON.stringify({ id: "a" }), "invalid source record"],
+      [JSON.stringify({ ...records[0]!, kind: "invalid" }), "invalid source record"],
+      [JSON.stringify({ ...records[0]!, id: "different" }), "source ID does not match the catalog row"],
+      ["{", "invalid JSON"],
+    ] as const) {
       const writer = new DatabaseSync(file);
       writer.prepare("UPDATE sources SET record = ? WHERE id = ?").run(record ?? JSON.stringify(records[0]), "a");
       writer.close();
       const reader = new DatabaseSync(file, { readOnly: true });
+      const diagnostic = new RegExp(`^invalid current catalog: source row 1: ${reason}\\. Restore a known-good backup`, "u");
       try {
-        if (null === record) assert.deepEqual(catalogSources(reader), records);
-        else if ("{" === record) assert.throws(() => catalogSources(reader), SyntaxError);
-        else
-          assert.throws(
-            () => catalogSources(reader),
-            (err: unknown) => err instanceof MargraveError && "cannot upgrade the v0.2.1 catalog: malformed source records" === err.message,
-          );
+        if (null === reason) assert.deepEqual(catalogSources(reader), records);
+        else assert.throws(() => catalogSources(reader), { name: "Error", message: diagnostic });
       } finally {
         reader.close();
       }
       assert.equal(close.mock.calls.filter((call) => call.this === reader).length, 1);
-      if (null === record) assert.deepEqual(await readSources(), records);
-      else if ("{" === record) await assert.rejects(readSources(), SyntaxError);
-      else
-        await assert.rejects(
-          readSources(),
-          (err: unknown) => err instanceof MargraveError && "cannot upgrade the v0.2.1 catalog: malformed source records" === err.message,
-        );
+      if (null === reason) assert.deepEqual(await readSources(), records);
+      else await assert.rejects(readSources(), { name: "Error", message: diagnostic });
       const calls = prepare.mock.calls.filter((call) => "SELECT id, record FROM sources ORDER BY position" === call.arguments[0]);
       const handle = calls.at(-1)?.this;
       assert.ok(handle instanceof DatabaseSync);
       assert.equal(close.mock.calls.filter((call) => call.this === handle).length, 1);
+      if (null === reason || "invalid JSON" === reason) {
+        const result = await runCli(["migrate"], { home });
+        if (null === reason) assert.deepEqual(result, { code: 0, stdout: "store is current\n", stderr: "" });
+        else {
+          assert.equal(result.code, 1);
+          assert.equal(result.stdout, "");
+          assert.match(result.stderr, /invalid current catalog: source row 1: invalid JSON/u);
+        }
+      }
     }
   } finally {
     prepare.mock.restore();

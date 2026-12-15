@@ -460,27 +460,16 @@ test("source migration direct upgrades a schema 3 local catalog", async (t) => {
   const before = rows(home);
   assert.equal(before.length, 2);
   const skill = await readFile(path.join(local, "alpha", "SKILL.md"));
-  for (const [record, message] of [
-    [
-      JSON.stringify({ ...source, selection: ["alpha", "beta"] }),
-      `cannot upgrade source "${source.id}" because its source record, index, or files disagree. Restore a known-good backup or restore a verified lock into a new MARGRAVE_HOME. See Upgrading in the README.`,
-    ],
-    ["null", "cannot upgrade the v0.2.1 catalog: malformed source records"],
-    [
-      "{",
-      (() => {
-        try {
-          JSON.parse("{");
-        } catch (err) {
-          return (err as Error).message;
-        }
-        return "";
-      })(),
-    ],
+  for (const [record, reason] of [
+    [JSON.stringify({ ...source, selection: ["alpha", "beta"] }), "schema 3 source has a skill selection"],
+    ["null", "invalid source record"],
+    ["{", "invalid JSON"],
   ]) {
     writeIndexRows(home, (db) => db.prepare("UPDATE sources SET record = ? WHERE id = ?").run(record!, source.id));
     const rejected = await readFile(path.join(home, "index.db"));
-    await assert.rejects(migrateStore(), { message });
+    await assert.rejects(migrateStore(), {
+      message: new RegExp(`^cannot upgrade the schema 3 catalog: source row 1: ${reason}\\. Restore a known-good backup`, "u"),
+    });
     assert.deepEqual(await readFile(path.join(home, "index.db")), rejected);
     assert.deepEqual(rows(home), before);
     assert.deepEqual(await readFile(path.join(local, "alpha", "SKILL.md")), skill);
