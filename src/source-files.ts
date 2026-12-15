@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { esc } from "./safety.ts";
 import type { ScannedSkill } from "./scan.ts";
 import { isInside, scanSource } from "./scan.ts";
-import { checkId } from "./source-git.ts";
+import { checkId, sanitizeSourceUrl } from "./source-git.ts";
 import type { NewEntry, SourceRecord } from "./store-files.ts";
 import { MargraveError, SNAPSHOT_KEY, ensureDirs, home, lstatOrMissing, sourcesRoot, stagingRoot, syncPath } from "./store-files.ts";
 import {
@@ -49,9 +49,11 @@ export function findSource(sources: readonly SourceRecord[], arg: string): Sourc
   const bySpec = sources.filter((s) => s.spec === arg);
   if (1 === bySpec.length) return bySpec[0]!;
   if (0 !== bySpec.length) {
-    throw new MargraveError(`"${arg}" matches several sources; use an id:\n${bySpec.map((s) => `  ${s.id}`).join("\n")}`);
+    throw new MargraveError(
+      `"${sanitizeSourceUrl(arg)}" matches several sources; use an id:\n${bySpec.map((s) => `  ${s.id}`).join("\n")}`,
+    );
   }
-  throw new MargraveError(`no source "${arg}"; run: margrave list`);
+  throw new MargraveError(`no source "${sanitizeSourceUrl(arg)}"; run: margrave list`);
 }
 
 export async function withStaging<T>(fn: (stage: string) => Promise<T>): Promise<T> {

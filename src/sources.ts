@@ -29,6 +29,7 @@ import {
   localId,
   parseSpec,
   qualifiedRef,
+  rejectSourceCredentials,
   remoteRefs,
   repositorySources,
   validateGitRef,
@@ -47,6 +48,7 @@ interface InstallResult {
 }
 
 export async function installSource(spec: string, refArg: string | null, ctx: Ctx, selection?: string[]): Promise<InstallResult> {
+  rejectSourceCredentials(spec);
   const parsed = parseSpec(spec);
   const ref = null === refArg ? null : checkRef(refArg);
   if ("local" === parsed.kind) {
@@ -229,7 +231,6 @@ export async function updateSources(
   // A missing or invalid index fails once here, not once per source.
   if (null === arg) await checkIndex(sources);
   const targets = updateTargets(sources, arg, expansion);
-  await validateUpdateRef(ref, targets[0]);
   const results: UpdateResult[] = [];
   const errors: { id: string; message: string }[] = [];
   for (const t of targets) {
@@ -289,8 +290,16 @@ async function updateOne(
   if (expansion !== undefined && rec.selection === undefined) throw new MargraveError(`source "${id}" already installs all skills`);
   const selection = rec.selection === undefined ? undefined : [...new Set([...rec.selection, ...(expansion ?? [])])].sort();
   await checkIndex(sources);
-  if ("local" === rec.kind) return [await updateLocal(rec, ctx, selection)];
+  if ("local" === rec.kind) {
+    await validateUpdateRef(ref, rec);
+    return [await updateLocal(rec, ctx, selection)];
+  }
   const members = repositorySources(sources, rec.url as string);
+  for (const member of members) {
+    rejectSourceCredentials(member.spec, true);
+    rejectSourceCredentials(member.url as string, true);
+  }
+  await validateUpdateRef(ref, rec);
   if (bulk && members.some((member) => member.ref !== rec.ref)) throw mixedRepository(members, rec);
   return updateRepository(rec, members, ctx, { ref: (ref ?? rec.ref) as string, selection, bulk });
 }

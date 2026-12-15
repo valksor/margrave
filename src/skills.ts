@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { FIELDS, FIELD_WEIGHTS, NAME_BONUS, clampLimit, hasRecommendationEvidence, originalMatches, queryTerms } from "./bm25.ts";
 import type { Field, MatchedTerms, QueryTerms } from "./bm25.ts";
 import { splitSkillMd } from "./scan.ts";
+import { sanitizeSourceUrl } from "./source-git.ts";
 import { HostedSizeError, listFiles, readSkillFile, readSkillFileBytes } from "./skill-files.ts";
 import type { ManifestEntry } from "./scan.ts";
 import { clean, cleanBlock, shellQuote } from "./text.ts";
@@ -404,7 +405,7 @@ export async function loadSkill(
   return {
     id: entry.id,
     source: entry.source,
-    spec: src?.spec ?? "",
+    spec: sanitizeSourceUrl(src?.spec ?? ""),
     commit: src?.commit ?? null,
     base: entry.dir,
     frontmatter: rawFrontmatter ?? "",

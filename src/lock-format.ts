@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
-import { parseSpec } from "./source-git.ts";
+import { parseSpec, refValid } from "./source-git.ts";
 import { scanInstalledSource } from "./source-files.ts";
 import { MargraveError, isRecord, isSha256, validSelection, validSource } from "./store-files.ts";
 import { catalogSources, openCatalogReadOptional } from "./catalog.ts";
@@ -33,16 +33,6 @@ const keys = (value: Record<string, unknown>, expected: string[]): boolean =>
   Object.keys(value).sort().join(",") === expected.sort().join(",");
 const digest = (s: string): boolean => s.startsWith("sha256:") && isSha256(s.slice(7));
 const commitHash = (s: string): boolean => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(s);
-const refValid = (s: string): boolean =>
-  /^refs\/(heads|tags)\/./u.test(s) &&
-  !s.split("").some((char) => 32 >= char.charCodeAt(0) || 127 === char.charCodeAt(0) || "~^:?*[\\".includes(char)) &&
-  !s.includes("..") &&
-  !s.includes("@{") &&
-  !s.includes("//") &&
-  !s.endsWith("/") &&
-  !s.endsWith(".") &&
-  s.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
-
 export function checkLockUrl(value: string): void {
   if (/^https:\/\//iu.test(value)) {
     const authority = value.slice(8).split(/[/?#]/u, 1)[0]!;

@@ -33,6 +33,124 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
+test("credential-bearing schema 2 and 3 sources migrate, remain readable, and refuse remote operations", async (t) => {
+  for (const version of [2, 3]) {
+    const env = await setup();
+    const repo = await makeRepo();
+    const installed = await mg(env, ["install", repo.url]);
+    assert.equal(installed.code, 0, installed.stderr);
+    const records = catalogRecords(env.home);
+    const record = records[0]!;
+    const synthetic = `https://fixture-user:fixture-password@${record.id.split("__").join("/")}`;
+    record.spec = synthetic;
+    record.url = synthetic;
+    delete record.selection;
+    if (2 === version) delete record.scan;
+    writeCatalogRecords(env.home, records);
+    const db = new DatabaseSync(path.join(env.home, "index.db"));
+    if (2 === version) {
+      db.prepare("UPDATE skills SET dir = ? || '/' || dir").run(path.join(env.home, "snapshots", record.id, record.snapshot!));
+    }
+    db.exec(`${2 === version ? "DROP TABLE sources;" : ""} PRAGMA user_version = ${version}`);
+    db.close();
+    if (2 === version) await writeFile(path.join(env.home, "sources.json"), JSON.stringify(records));
+    const loaded = await mg(env, ["load", "react-perf"]);
+    assert.equal(loaded.code, 0, loaded.stderr);
+    assert.match(loaded.stdout, /Body of react-perf/u);
+    assert.doesNotMatch(loaded.stdout, /fixture-user|fixture-password/u);
+    for (const args of [
+      ["load", "react-perf", "--json"],
+      ["list", "--json"],
+    ]) {
+      const result = await mg(env, args);
+      assert.equal(result.code, 0, result.stderr);
+      assert.doesNotMatch(result.stdout, /fixture-user|fixture-password/u);
+    }
+    const marker = path.join(env.home, "git-invoked");
+    const fakeGit = path.join(env.fakeBin, "git");
+    await writeFile(fakeGit, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+    for (const args of [
+      ["check", record.id],
+      ["update", record.id, "--ref", "refs/heads/main"],
+      ["install", synthetic, "--ref", "refs/heads/main"],
+    ]) {
+      const result = await mg(env, args);
+      assert.notEqual(result.code, 0);
+      assert.doesNotMatch(result.stderr + result.stdout, /fixture-user|fixture-password/u);
+      assert.equal(
+        await lstat(marker).then(
+          () => true,
+          () => false,
+        ),
+        false,
+        args.join(" "),
+      );
+    }
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [CLI, "mcp"],
+      env: stdioTestEnv({ MARGRAVE_HOME: env.home }),
+    });
+    const client = new Client({ name: "legacy-test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+    await client.connect(transport);
+    t.after(() => client.close());
+    const result = await client.callTool({ name: "load_skill", arguments: { id: "react-perf" } });
+    assert.doesNotMatch(JSON.stringify(result), /fixture-user|fixture-password/u);
+    assert.match(JSON.stringify(result), /Body of react-perf/u);
+  }
+});
+
+test("a disposable selective install verifies the recorded ref and commit", async () => {
+  const repo = await makeRepo();
+  const original = await setup();
+  const installed = await mg(original, ["install", repo.url, "--ref", "refs/heads/main", "--skill", "react-perf"]);
+  assert.equal(installed.code, 0, installed.stderr);
+  const recorded = catalogRecords(original.home)[0]!;
+  const disposable = await setup();
+  const verified = await mg(disposable, ["install", repo.url, "--ref", recorded.ref!, "--skill", "react-perf"]);
+  assert.equal(verified.code, 0, verified.stderr);
+  const copy = catalogRecords(disposable.home)[0]!;
+  assert.equal(copy.commit, recorded.commit);
+  assert.deepEqual(copy.selection, recorded.selection);
+});
+
+test("bulk update reports a legacy credential source and continues with another source", async () => {
+  const env = await setup();
+  const first = await makeRepo();
+  const second = await makeRepo();
+  assert.equal((await mg(env, ["install", first.url])).code, 0);
+  assert.equal((await mg(env, ["install", second.url])).code, 0);
+  const records = catalogRecords(env.home);
+  records[0]!.spec = "https://fixture-user:fixture-password@example.test/repo";
+  records[0]!.url = records[0]!.spec;
+  writeCatalogRecords(env.home, records);
+  const result = await mg(env, ["update"]);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /Legacy credential recovery/u);
+  assert.match(result.stdout, new RegExp(records[1]!.id, "u"));
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-user|fixture-password/u);
+  const lookup = await mg(env, ["check", "https://fixture-user:fixture-password@missing.test/repo"]);
+  assert.notEqual(lookup.code, 0);
+  assert.doesNotMatch(lookup.stderr + lookup.stdout, /fixture-user|fixture-password/u);
+  records[0]!.spec = "https://fixture-user:fixture-password@github.com/example/repo.git";
+  records[0]!.url = records[0]!.spec;
+  records[1]!.spec = "https://github.com/example/repo.git";
+  records[1]!.url = records[1]!.spec;
+  writeCatalogRecords(env.home, records);
+  const marker = path.join(env.home, "git-invoked");
+  await writeFile(path.join(env.fakeBin, "git"), `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+  const sibling = await mg(env, ["update", records[1]!.id, "--ref", "refs/heads/main"]);
+  assert.notEqual(sibling.code, 0);
+  assert.match(sibling.stderr, /Legacy credential recovery/u);
+  assert.equal(
+    await lstat(marker).then(
+      () => true,
+      () => false,
+    ),
+    false,
+  );
+});
+
 test("a concurrent migration is recognized after acquiring the writer lock", async (t) => {
   const home = path.join(await tmp("mg-home-"), "store");
   await copyLegacyStoreFixture(home);

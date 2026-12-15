@@ -7,6 +7,7 @@ import { serveHttp } from "./serve.ts";
 import { listSkillCatalog } from "./source-maintenance.ts";
 import { verifyBackupChild } from "./migration-backup.ts";
 import { exportLock, readLock, restoreLock } from "./lock.ts";
+import { refValid } from "./source-git.ts";
 import { localMcpOptions, version } from "./mcp.ts";
 import { runBackend, runBridge } from "./mcp-backend.ts";
 import { preparePack } from "./prepare.ts";
@@ -22,16 +23,7 @@ import {
   resolveSkill,
   validateRevision,
 } from "./skills.ts";
-import {
-  checkSources,
-  installSource,
-  listSources,
-  migrateStore,
-  reindexAll,
-  removeSource,
-  updateSources,
-  validateUpdateRefSyntax,
-} from "./sources.ts";
+import { checkSources, installSource, listSources, migrateStore, reindexAll, removeSource, updateSources } from "./sources.ts";
 import type { Ctx } from "./sources.ts";
 import { MargraveError, RequestError, UsageError } from "./store.ts";
 import { isSha256 } from "./store-files.ts";
@@ -106,7 +98,7 @@ async function updateCommand(rest: string[]): Promise<void> {
   if (ref !== undefined && 1 !== p.positionals.length) throw new UsageError("update --ref requires one Git source");
   const [source] = positionals(p, 0, 1, "update [source]");
   const selected = selection(p.values["skill"] as string[] | undefined);
-  if (ref !== undefined) await validateUpdateRefSyntax(ref);
+  if (ref !== undefined && !refValid(ref)) throw new UsageError("update --ref requires a fully qualified Git branch or tag");
   await migrateStore();
   const { results, errors } = await updateSources(source ?? null, ctx(true === p.values["allow-unsafe"]), ref, selected);
   for (const r of results) {

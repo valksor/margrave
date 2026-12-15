@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { esc } from "./safety.ts";
 import type { Ctx } from "./source-files.ts";
 import { checkIndex, commit, diffEntries, findSource, scanInstalledSource } from "./source-files.ts";
-import { gitRepositoryKey, githubRepository, trackingRef } from "./source-git.ts";
+import { gitRepositoryKey, githubRepository, sanitizeSourceUrl, trackingRef } from "./source-git.ts";
 import type { NewEntry, SourceRecord } from "./store-files.ts";
 import {
   catalogSources,
@@ -29,7 +29,7 @@ interface CheckResult {
 export async function checkSources(arg: string | null): Promise<CheckResult[]> {
   const db = await openCatalogReadOptional();
   if (null === db) {
-    if (null !== arg) throw new MargraveError(`no source "${arg}"; run: margrave list`);
+    if (null !== arg) throw new MargraveError(`no source "${sanitizeSourceUrl(arg)}"; run: margrave list`);
     return [];
   }
   try {
@@ -176,7 +176,15 @@ export async function listSources(
       counts.set(r.source, r.n);
     }
     const skills = withSkills ? (db.prepare("SELECT id, name, description, source FROM skills ORDER BY id").all() as ListedSkill[]) : [];
-    return { sources: sources.map((s) => ({ ...s, skillCount: counts.get(s.id) ?? 0 })), skills };
+    return {
+      sources: sources.map((s) => ({
+        ...s,
+        spec: sanitizeSourceUrl(s.spec),
+        ...(s.url === undefined ? {} : { url: sanitizeSourceUrl(s.url) }),
+        skillCount: counts.get(s.id) ?? 0,
+      })),
+      skills,
+    };
   } finally {
     db.close();
   }

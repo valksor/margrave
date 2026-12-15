@@ -44,7 +44,7 @@ function gitUrlId(spec: string): string {
     try {
       u = new URL(spec);
     } catch {
-      throw new UsageError(`cannot parse git URL "${spec}"`);
+      throw new UsageError(spec.startsWith("https://") ? "cannot parse HTTPS git URL" : `cannot parse git URL "${spec}"`);
     }
     host = u.hostname;
     rawPath = u.pathname;
@@ -102,6 +102,34 @@ export function parseSpec(spec: string): ParsedSpec {
   };
 }
 
+export function sanitizeSourceUrl(value: string): string {
+  if (!/^https:\/\//iu.test(value)) return value;
+  try {
+    const url = new URL(value);
+    if (
+      !url.username &&
+      !url.password &&
+      !value
+        .slice(8)
+        .split(/[/?#\\]/u, 1)[0]!
+        .includes("@")
+    )
+      return value;
+    url.username = "";
+    url.password = "";
+    return url.toString();
+  } catch {
+    return "[invalid HTTPS URL]";
+  }
+}
+
+export function rejectSourceCredentials(value: string, legacy = false): void {
+  if (sanitizeSourceUrl(value) !== value) {
+    if (legacy) throw new MargraveError("legacy source contains HTTPS userinfo; see Legacy credential recovery in the README");
+    throw new UsageError("HTTPS source URLs must not contain userinfo; use a Git credential helper or SSH");
+  }
+}
+
 export function localId(realPath: string): string {
   const hash = createHash("sha1").update(realPath).digest("hex").slice(0, 6);
   return checkId(`local__${sanitizeId(path.basename(realPath))}-${hash}`);
@@ -128,6 +156,16 @@ export function repositorySources(sources: readonly SourceRecord[], url: string)
 const GIT_ENV_PROTOCOLS = "https:ssh:git:file";
 export const qualifiedRef = (ref: string | null): ref is `refs/heads/${string}` | `refs/tags/${string}` =>
   /^refs\/(heads|tags)\//u.test(String(ref));
+
+export const refValid = (s: string): boolean =>
+  /^refs\/(heads|tags)\/./u.test(s) &&
+  !s.split("").some((char) => 32 >= char.charCodeAt(0) || 127 === char.charCodeAt(0) || "~^:?*[\\".includes(char)) &&
+  !s.includes("..") &&
+  !s.includes("@{") &&
+  !s.includes("//") &&
+  !s.endsWith("/") &&
+  !s.endsWith(".") &&
+  s.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
 
 export function git(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -188,6 +226,8 @@ export async function installedRef(clone: string, ref: string | null): Promise<s
 export async function validateUpdateRef(ref: string | null, source: SourceRecord | undefined): Promise<void> {
   if (null === ref) return;
   if ("git" !== source?.kind) throw new UsageError("update --ref requires one Git source");
+  rejectSourceCredentials(source.spec, true);
+  rejectSourceCredentials(source.url as string, true);
   await validateUpdateRefSyntax(ref);
 }
 
@@ -228,6 +268,8 @@ export async function remoteRefs(url: string, ref: string, ...otherRefs: string[
 }
 
 export async function trackingRef(rec: SourceRecord): Promise<string> {
+  rejectSourceCredentials(rec.spec, true);
+  rejectSourceCredentials(rec.url as string, true);
   const ref = rec.ref as string;
   await validateGitRef(ref);
   const refs = await remoteRefs(rec.url as string, ref);

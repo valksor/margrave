@@ -177,6 +177,16 @@ test("malformed specs are errors", () => {
   assert.throws(() => parseSpec("~someone/x"), UsageError);
 });
 
+test("HTTPS userinfo and malformed URLs are rejected without echoing their values", async () => {
+  for (const spec of ["https://fixture-user:fixture-password@example.test/repo", "https://fixture-user:fixture-password@["]) {
+    await assert.rejects(installSource(spec, "refs/heads/main", quiet), (error: unknown) => {
+      assert.ok(error instanceof UsageError);
+      assert.doesNotMatch(error.message, /fixture-user|fixture-password/u);
+      return true;
+    });
+  }
+});
+
 test("source ids stay inside [A-Za-z0-9._-]+ and are never . or ..", () => {
   const re = /^[A-Za-z0-9._-]+$/u;
   assert.equal(sanitizeId("a b/c:d*e"), "a-b-c-d-e");
@@ -213,7 +223,7 @@ test("a git URL that cannot be parsed, a repo name that is only .git, and a URL 
   );
   assert.throws(
     () => parseSpec("https://"),
-    (e: unknown) => e instanceof UsageError && /cannot parse git URL "https:\/\/"/u.test(e.message),
+    (e: unknown) => e instanceof UsageError && /cannot parse HTTPS git URL/u.test(e.message),
   );
   assert.throws(
     () => parseSpec("owner/.git"),
