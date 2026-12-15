@@ -23,6 +23,9 @@ const result = spawnSync(
     "--rm",
     "--pull=never",
     "--network=none",
+    // Permission tests must observe mode bits even when the image runs as root.
+    "--cap-drop=DAC_OVERRIDE",
+    "--cap-drop=DAC_READ_SEARCH",
     "--no-healthcheck",
     "--name",
     name,
