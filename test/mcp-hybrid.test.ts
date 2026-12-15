@@ -1,3 +1,4 @@
+import { mcpTestEnv } from "./mcp-test-env.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -13,7 +14,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { handleHostedMcp } from "../src/hosted.ts";
 import { scanSource } from "../src/scan.ts";
 import { toEntries } from "../src/source-files.ts";
-import { CLI, runCli, seedIndex, stdioTestEnv, tmp, useHome, writeSkill } from "./helpers.ts";
+import { CLI, runCli, seedIndex, tmp, useHome, writeSkill } from "./helpers.ts";
 
 function serveHosted(req: IncomingMessage, res: ServerResponse): void {
   const method = req.method!;
@@ -92,7 +93,7 @@ test("hybrid MCP keeps overlapping local and hosted skill IDs in their own catal
     new StdioClientTransport({
       command: process.execPath,
       args: [CLI, "mcp", "--hosted-url", `http://127.0.0.1:${address.port}/mcp`],
-      env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: localHome }),
+      env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: localHome }),
     }),
     { signal: t.signal },
   );
@@ -166,7 +167,7 @@ test("hybrid sessions on one store use their own HTTPS trust and bearer credenti
   t.after(() => rm(dir, { recursive: true, force: true }));
   useHome(t, path.join(dir, "hosted"));
   const home = path.join(dir, "local");
-  const extra = stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home });
+  const extra = mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home });
 
   const preload = path.join(dir, "first-bridge.mjs");
   await writeFile(preload, 'if (process.argv.includes("--internal-mcp-backend")) process.exit(77);');

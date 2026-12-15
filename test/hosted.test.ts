@@ -1,3 +1,4 @@
+import { mcpTestEnv } from "./mcp-test-env.ts";
 import { FIND_GUIDANCE } from "../src/search.ts";
 import {
   call,
@@ -14,7 +15,6 @@ import {
   runCli,
   seedIndex,
   skillMd,
-  stdioTestEnv,
   tmp,
   writeSkill,
 } from "./helpers.ts";
@@ -240,7 +240,7 @@ test("a moved Git store loads from its new path through CLI and MCP", async (t) 
     new StdioClientTransport({
       command: process.execPath,
       args: [CLI, "mcp"],
-      env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: moved }),
+      env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: moved }),
     }),
   );
   const hosted = await connectHosted(t);

@@ -11,6 +11,7 @@ import { refValid } from "./source-git.ts";
 import { localMcpOptions, version } from "./mcp.ts";
 import { runBackend, runBridge } from "./mcp-backend.ts";
 import { preparePack } from "./prepare.ts";
+import { pruneStore } from "./prune.ts";
 import {
   NO_SOURCES_MESSAGE,
   clean,
@@ -40,6 +41,7 @@ const USAGE = `usage: margrave <command>
   lock export [--source <id> ...]             export installed Git sources
   lock restore <file> [--accept-scan HASH]    restore locked Git sources
   remove <source>                             remove a source (never deletes a local directory)
+  prune                                       reclaim retired snapshots and idle MCP files with readers, writers and launchers stopped
   list [--skills] [--json]                    list sources, and with --skills every skill
   find "<task>" --category CATEGORY [--limit N] [--json] [--explain] [--browse] [--catalog-query QUERY]
                                               search installed skills by technology or use general
@@ -322,6 +324,12 @@ async function run(argv: string[]): Promise<void> {
     }
     case "list":
       return listCommand(rest);
+    case "prune": {
+      positionals(parse(rest, {}), 0, 0, "prune");
+      const { snapshots, runtimes } = await pruneStore();
+      out(`pruned ${snapshots} snapshots and ${runtimes} MCP runtime directories`);
+      return;
+    }
     case "find":
       return findCommand(rest);
     case "load":

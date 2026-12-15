@@ -96,13 +96,40 @@ export async function ownedStage(prefix: "s-" | "restore-"): Promise<{ dir: stri
   return result;
 }
 
+const STAGE_NAME = /^(?:s-|restore-)[A-Za-z0-9]{6}$/u;
+
+export async function assertStagesIdle(): Promise<void> {
+  const root = stagingRoot();
+  const rootStat = await lstatOrMissing(root);
+  if (null === rootStat) return;
+  if (!rootStat.isDirectory()) throw new MargraveError("cannot prune an unsafe staging directory");
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!STAGE_NAME.test(entry.name)) continue;
+    const file = path.join(root, entry.name, ".margrave-owner.db");
+    const busy = new MargraveError("cannot prune while a source operation is active or staging ownership is uncertain");
+    if (!entry.isDirectory()) throw busy;
+    const ownerStat = await lstatOrMissing(file);
+    if (null === ownerStat || !ownerStat.isFile() || 1 !== ownerStat.nlink) throw busy;
+    let owner: DatabaseSync | undefined;
+    try {
+      owner = new DatabaseSync(file, { timeout: 0 });
+      if (owner.prepare("SELECT name FROM owner").get()?.["name"] !== entry.name) throw busy;
+      owner.exec("BEGIN IMMEDIATE");
+    } catch {
+      throw busy;
+    } finally {
+      owner?.close();
+    }
+  }
+}
+
 async function cleanupStages(): Promise<void> {
   const entries = await readdir(stagingRoot(), { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
     if ("ENOENT" === err.code) return [];
     throw err;
   });
   for (const entry of entries) {
-    if (!entry.isDirectory() || !/^(?:s-|restore-)[A-Za-z0-9]{6}$/u.test(entry.name)) continue;
+    if (!entry.isDirectory() || !STAGE_NAME.test(entry.name)) continue;
     const dir = path.join(stagingRoot(), entry.name);
     const file = path.join(dir, ".margrave-owner.db");
     const st = await lstatOrMissing(file);

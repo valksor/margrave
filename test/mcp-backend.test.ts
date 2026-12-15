@@ -1,3 +1,4 @@
+import { mcpTestEnv, mcpTestAccountHome } from "./mcp-test-env.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -6,19 +7,18 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile
 import { createServer as createHttpServer } from "node:http";
 import { createConnection, createServer } from "node:net";
 import type { Socket } from "node:net";
-import { userInfo } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { SCHEMA_VERSION } from "../src/catalog.ts";
-import { CLI, copyLegacyStoreFixture, runCli, stdioTestEnv, tmp } from "./helpers.ts";
+import { CLI, copyLegacyStoreFixture, runCli, tmp } from "./helpers.ts";
 
 const envFor = (home: string, extra: Record<string, string> = {}) =>
-  stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, ...extra });
+  mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, ...extra });
 
-async function endpoint(home: string, accountHome = userInfo().homedir): Promise<{ dir: string; socket: string; endpoint: string }> {
+async function endpoint(home: string, accountHome = mcpTestAccountHome()): Promise<{ dir: string; socket: string; endpoint: string }> {
   const hash = createHash("sha256")
     .update(await realpath(home))
     .digest("hex");

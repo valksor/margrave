@@ -1,3 +1,4 @@
+import { mcpTestEnv } from "./mcp-test-env.ts";
 import assert from "node:assert/strict";
 import { cp, readFile, mkdir, readdir, rename, rm, writeFile, chmod, lstat, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -25,7 +26,6 @@ import {
   call,
   connectHosted,
   hostedUseHome,
-  stdioTestEnv,
 } from "./helpers.ts";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -89,7 +89,7 @@ test("credential-bearing schema 2 and 3 sources migrate, remain readable, and re
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [CLI, "mcp"],
-      env: stdioTestEnv({ MARGRAVE_HOME: env.home }),
+      env: mcpTestEnv({ MARGRAVE_HOME: env.home }),
     });
     const client = new Client({ name: "legacy-test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
     await client.connect(transport);
@@ -702,7 +702,7 @@ test("released v0.2.1 store remains usable after upgrade", async (t) => {
     new StdioClientTransport({
       command: process.execPath,
       args: [CLI, "mcp"],
-      env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
+      env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
     }),
   );
   const hosted = await connectHosted(t);
@@ -741,7 +741,7 @@ test("stdio upgrades an untouched released store before serving", async (t) => {
   const home = path.join(parent, "store");
   await copyLegacyStoreFixture(home);
   const child = spawn(process.execPath, [CLI, "mcp"], {
-    env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
+    env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
   });
   const exited = once(child, "close");
   let stderr = "";
@@ -806,7 +806,7 @@ DatabaseSync.prototype.exec = function(sql) {
 };\n`,
     );
     assert.notEqual((await runCli(["migrate"], { home, nodeArgs: ["--import", preload] })).code, 0);
-    const child = spawn(process.execPath, [CLI, "mcp"], { env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }) });
+    const child = spawn(process.execPath, [CLI, "mcp"], { env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }) });
     const exited = once(child, "close");
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => {

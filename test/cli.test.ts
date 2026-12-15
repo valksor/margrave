@@ -18,6 +18,7 @@ const usage = `usage: margrave <command>
   lock export [--source <id> ...]             export installed Git sources
   lock restore <file> [--accept-scan HASH]    restore locked Git sources
   remove <source>                             remove a source (never deletes a local directory)
+  prune                                       reclaim retired snapshots and idle MCP files with readers, writers and launchers stopped
   list [--skills] [--json]                    list sources, and with --skills every skill
   find "<task>" --category CATEGORY [--limit N] [--json] [--explain] [--browse] [--catalog-query QUERY]
                                               search installed skills by technology or use general

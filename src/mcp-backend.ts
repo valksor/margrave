@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rmdir, stat as statPath, unlink } from "node:fs/promises";
 import { createConnection, createServer as createListener, Socket } from "node:net";
 import { userInfo } from "node:os";
 import path from "node:path";
@@ -18,7 +18,7 @@ import { HANDSHAKE_MS, MAX_HANDSHAKE, MAX_SESSION_SETTINGS, observeLines, readLi
 import { createHostedClient } from "./mcp-hosted-client.ts";
 import type { HostedClient, HostedSettings } from "./mcp-hosted-client.ts";
 import { migrateStore } from "./sources.ts";
-import { home } from "./store-files.ts";
+import { home, MargraveError, sha256 } from "./store-files.ts";
 
 const STARTUP_MS = 30_000;
 const MIGRATION_MS = 120_000;
@@ -43,9 +43,14 @@ const cancellationSchema = z.object({ requestId: z.union([z.string(), z.int()]),
 
 type Paths = { dir: string; socket: string; lock: string; endpoint: string; store: string };
 
-async function paths(): Promise<Paths> {
+function runtimeUid(): number {
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("local MCP requires a user ID");
+  return uid;
+}
+
+async function paths(): Promise<Paths> {
+  const uid = runtimeUid();
   let existing = home();
   const missing: string[] = [];
   for (;;) {
@@ -66,10 +71,14 @@ async function paths(): Promise<Paths> {
   return { dir, socket: path.join(dir, "mcp.sock"), lock: path.join(dir, "process.db"), endpoint, store };
 }
 
-async function runtimeDirectory(endpoint: string, uid: number): Promise<string> {
+function runtimeCandidates(endpoint: string, uid: number): { root: string; privateDir: string; shortDir: string } {
   const root = path.join(userInfo().homedir, ".margrave-mcp");
-  const privateDir = path.join(root, endpoint.slice(0, 24));
-  const legacyDir = path.join("/tmp", `margrave-${uid}-${endpoint.slice(0, 24)}`);
+  const prefix = endpoint.slice(0, 24);
+  return { root, privateDir: path.join(root, prefix), shortDir: path.join("/tmp", `margrave-${uid}-${prefix}`) };
+}
+
+async function runtimeDirectory(endpoint: string, uid: number): Promise<string> {
+  const { root, privateDir, shortDir: legacyDir } = runtimeCandidates(endpoint, uid);
   // Use the macOS Unix socket limit on both supported platforms.
   if (103 < Buffer.byteLength(path.join(privateDir, "mcp.sock"))) return legacyDir;
   if (!(await checkEntry(privateDir, "directory"))) {
@@ -127,7 +136,11 @@ async function createLock(p: Paths): Promise<DatabaseSync | null> {
     if ("EEXIST" !== (error as NodeJS.ErrnoException).code) throw error;
   }
   await checkEntry(p.lock, "file");
-  const db = new DatabaseSync(p.lock, { timeout: 0 });
+  return tryRuntimeLock(p.lock);
+}
+
+function tryRuntimeLock(file: string): DatabaseSync | null {
+  const db = new DatabaseSync(file, { timeout: 0 });
   try {
     db.exec("BEGIN IMMEDIATE");
     return db;
@@ -271,6 +284,74 @@ async function connect(p: Paths): Promise<Socket> {
   });
 }
 
+function socketAbsent(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return "ENOENT" === code || "ECONNREFUSED" === code;
+}
+
+async function idleRuntime(p: Paths, locks: DatabaseSync[]): Promise<string[] | undefined> {
+  if (!(await checkEntry(p.dir, "directory"))) return undefined;
+  const entries = await readdir(p.dir);
+  const files: string[] = [];
+  if (await checkEntry(p.lock, "file")) {
+    const lock = tryRuntimeLock(p.lock);
+    if (null === lock) throw new MargraveError("cannot prune while the local MCP backend holds its lock");
+    locks.push(lock);
+    files.push(p.lock);
+  }
+  if (await checkEntry(p.socket, "socket")) {
+    const socket = await connect(p).catch((error: unknown) => {
+      if (!socketAbsent(error)) throw error;
+    });
+    if (socket !== undefined) {
+      socket.destroy();
+      throw new MargraveError("cannot prune while the local MCP backend is listening");
+    }
+    files.push(p.socket);
+  }
+  const known = new Set(files.map((file) => path.basename(file)));
+  if (entries.some((entry) => !known.has(entry))) return undefined;
+  return files;
+}
+
+/** Both runtime locations must be idle before any store artifacts are removed. */
+export async function pruneIdleRuntimes(
+  store: string,
+  pruneSnapshots: () => Promise<number>,
+): Promise<{ snapshots: number; runtimes: number }> {
+  const uid = runtimeUid();
+  const endpoint = sha256(store);
+  const { root, privateDir, shortDir } = runtimeCandidates(endpoint, uid);
+  const dirs = [];
+  if (await checkEntry(root, "directory")) dirs.push(privateDir);
+  if (await checkEntry(shortDir, "directory")) {
+    const parent = await statPath(path.dirname(shortDir));
+    if (0 !== parent.uid || 0 === (parent.mode & 0o1000)) throw new MargraveError("cannot prune an unsafe short MCP runtime parent");
+    dirs.push(shortDir);
+  }
+  const locks: DatabaseSync[] = [];
+  const runtimes: { dir: string; files: string[] }[] = [];
+  let snapshots: number;
+  try {
+    for (const dir of dirs) {
+      const files = await idleRuntime(
+        { dir, socket: path.join(dir, "mcp.sock"), lock: path.join(dir, "process.db"), endpoint, store },
+        locks,
+      );
+      if (files !== undefined) runtimes.push({ dir, files });
+    }
+    snapshots = await pruneSnapshots();
+  } finally {
+    for (const lock of locks) lock.close();
+  }
+  // Closing the probes removes their SQLite journals before the offline runtime directories are deleted.
+  for (const runtime of runtimes) {
+    for (const file of runtime.files) await unlink(file);
+    await rmdir(runtime.dir);
+  }
+  return { snapshots, runtimes: runtimes.length };
+}
+
 async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Socket; legacy: boolean }> {
   let deadline = Date.now() + STARTUP_MS;
   let migrationDeadline: number | undefined;
@@ -283,8 +364,7 @@ async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Sock
     try {
       candidate = await connect(p);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if ("ENOENT" !== code && "ECONNREFUSED" !== code) throw error;
+      if (!socketAbsent(error)) throw error;
       if (launchError !== undefined) throw new Error(launchError, { cause: error });
       if (Date.now() >= deadline) throw new Error("local MCP backend did not start", { cause: error });
       if (Date.now() >= nextLaunch) {

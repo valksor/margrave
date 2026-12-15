@@ -1,7 +1,8 @@
+import { mcpTestEnv } from "./mcp-test-env.ts";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import test from "node:test";
-import { fakeRipwire, runCli, tmp, writeSkill, disposableHome, newEntry, seedIndex, connectHosted, CLI, stdioTestEnv } from "./helpers.ts";
+import { fakeRipwire, runCli, tmp, writeSkill, disposableHome, newEntry, seedIndex, connectHosted, CLI } from "./helpers.ts";
 import { FIND_GUIDANCE, findGuidance, parseFindCategory, searchSkills } from "../src/search.ts";
 import { buildFieldTokens } from "../src/bm25.ts";
 import type { Clarification } from "../src/search.ts";
@@ -250,7 +251,7 @@ test("CLI, stdio and hosted MCP guide agents from a specific clarification to a 
     new StdioClientTransport({
       command: process.execPath,
       args: [CLI, "mcp"],
-      env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
+      env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
     }),
   );
   t.after(() => local.close());

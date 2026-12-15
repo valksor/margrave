@@ -404,8 +404,8 @@ export async function cliSetup(): Promise<Env> {
   return { home: await tmp("mg-home-"), fakeBin: await fakeRipwire() };
 }
 
-export const cliMg = (env: Env, args: string[], extra?: Record<string, string>): Promise<Run> =>
-  runCli(args, { home: env.home, fakeBin: env.fakeBin, ...(extra === undefined ? {} : { extra }) });
+export const cliMg = (env: Env, args: string[], extra?: Record<string, string>, nodeArgs?: string[]): Promise<Run> =>
+  runCli(args, { ...env, ...(extra === undefined ? {} : { extra }), ...(nodeArgs === undefined ? {} : { nodeArgs }) });
 
 export async function cliSnapshot(home: string): Promise<{ sources: string | null; index: string | null }> {
   const index = await stat(path.join(home, "index.db")).then(

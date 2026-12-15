@@ -1,3 +1,4 @@
+import { mcpTestEnv } from "./mcp-test-env.ts";
 import { FIND_GUIDANCE } from "../src/search.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -31,7 +32,6 @@ import {
   newEntry,
   runCli,
   seedIndex,
-  stdioTestEnv,
   tmp,
   useHome,
   writeSkill,
@@ -53,7 +53,7 @@ test("MCP smoke: three tools, exact texts, no-sources, no-match, load, read, gua
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [CLI, "mcp"],
-    env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
+    env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
   });
   const client = new Client({ name: "margrave-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await client.connect(transport);
@@ -593,7 +593,7 @@ test("stdio source allowlists scope search and both reads", async (t) => {
     const env: Record<string, string> = { PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home };
     if (scope !== undefined) env["MARGRAVE_ALLOWED_SOURCES"] = scope;
     const client = new Client({ name: "scope-test", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], env: stdioTestEnv(env) }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], env: mcpTestEnv(env) }));
     t.after(() => client.close());
     if (scope === undefined) unscoped = client;
     if (scope === scoped) {
@@ -650,7 +650,7 @@ test("stdio source allowlists scope search and both reads", async (t) => {
       input: "",
       encoding: "utf8",
       timeout: 30_000,
-      env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, MARGRAVE_ALLOWED_SOURCES: value }),
+      env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, MARGRAVE_ALLOWED_SOURCES: value }),
     });
     assert.notEqual(result.status, 0);
     assert.equal(result.error, undefined);
@@ -667,7 +667,7 @@ test("stdio serves a client that opens with an older protocol revision", { timeo
   assert.equal(installed.code, 0, installed.stderr);
   const id = `${/^installed (\S+)/u.exec(installed.stdout)?.[1] ?? ""}/legacy-fixture`;
   for (const protocolVersion of SUPPORTED_PROTOCOL_VERSIONS) {
-    const child = spawn(process.execPath, [CLI, "mcp"], { env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }) });
+    const child = spawn(process.execPath, [CLI, "mcp"], { env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }) });
     const timeout = setTimeout(() => child.kill(), 10_000);
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     let nextId = 0;
@@ -755,7 +755,7 @@ test("Skills extension serves verified scoped pages over stdio", async (t) => {
     new StdioClientTransport({
       command: process.execPath,
       args: [CLI, "mcp"],
-      env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, MARGRAVE_ALLOWED_SOURCES: source }),
+      env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, MARGRAVE_ALLOWED_SOURCES: source }),
     }),
   );
   t.after(() => client.close());

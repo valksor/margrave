@@ -1,3 +1,4 @@
+import { mcpTestEnv } from "./mcp-test-env.ts";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { findSkillsWithCount } from "../src/skills.ts";
 import { parseFindCategory } from "../src/search.ts";
 import { insertSkills, temporaryCatalog } from "../src/catalog.ts";
 
-import { CLI, fakeRipwire, newEntry, runCli, stdioTestEnv, tmp, useHome, writeSkill } from "./helpers.ts";
+import { CLI, fakeRipwire, newEntry, runCli, tmp, useHome, writeSkill } from "./helpers.ts";
 
 test("ranking favors metadata coverage and source diversity", async (t) => {
   const home = await tmp("mg-ranking-");
@@ -584,7 +585,7 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [CLI, "mcp"],
-      env: stdioTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
+      env: mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home }),
     });
     await client.connect(transport);
     try {
@@ -637,7 +638,7 @@ test("search relevance and CLI/MCP parity on an installed corpus", async (t) => 
       assert.notEqual(longMcp.isError, true);
       const longText = (longMcp.content as { text: string }[]).map((item) => item.text).join("\n");
       assert.equal(longText, longCli.stdout.trimEnd());
-      assert.deepEqual(longMcp.structuredContent?.["results"], JSON.parse(longJson.stdout).results);
+      assert.deepEqual((longMcp.structuredContent as { results?: unknown } | undefined)?.results, JSON.parse(longJson.stdout).results);
       const loaded = await runCli(["load", `${source}/z-long-note`, "--json"], { home, fakeBin });
       assert.equal(loaded.code, 0, loaded.stderr);
       assert.ok((JSON.parse(loaded.stdout) as { frontmatter: string }).frontmatter.includes(`${longPrefix} quasar`));
