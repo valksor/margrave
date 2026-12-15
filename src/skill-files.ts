@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -12,11 +13,9 @@ export class HostedSizeError extends RequestError {
   }
 }
 
-async function readOpenedFile(fh: FileHandle, rel: string, limit?: number): Promise<Buffer> {
-  const stat = await fh.stat();
-  if (!stat.isFile()) throw new RequestError(`not a file: ${clean(rel)}`);
+async function readOpenedFile(fh: FileHandle, size: number, limit?: number): Promise<Buffer> {
   if (limit === undefined) return fh.readFile();
-  if (stat.size > limit) throw new HostedSizeError();
+  if (size > limit) throw new HostedSizeError();
   const bytes = Buffer.allocUnsafe(limit + 1);
   let offset = 0;
   let result;
@@ -58,10 +57,16 @@ export async function listFiles(dir: string, strict = false): Promise<string[]> 
 }
 
 /**
- * Read one file inside a skill directory. realpath(file) must start with
+ * Open one file inside a skill directory. realpath(file) must start with
  * realpath(dir) plus a separator. Refuses absolute paths and anything that escapes.
  */
-export async function readSkillFileBytes(dir: string, rel: string, rawMissing = false, canonical = false, limit?: number): Promise<Buffer> {
+async function withSkillFile<T>(
+  dir: string,
+  rel: string,
+  rawMissing: boolean,
+  canonical: boolean,
+  read: (fh: FileHandle, size: number) => Promise<T>,
+): Promise<T> {
   if ("" === rel) throw new RequestError("path is empty");
   if (rel.includes("\0")) throw new RequestError(`no such file in the skill directory: ${clean(rel)}`);
   if (path.isAbsolute(rel)) throw new RequestError("path must be relative to the skill directory");
@@ -93,10 +98,29 @@ export async function readSkillFileBytes(dir: string, rel: string, rawMissing = 
   if (isGitPath(path.relative(realDir, realFile))) throw new RequestError(`path ${clean(rel)} is inside .git, which is not served`);
   const fh = await open(realFile, READ_NO_FOLLOW);
   try {
-    return await readOpenedFile(fh, rel, limit);
+    const stat = await fh.stat();
+    if (!stat.isFile()) throw new RequestError(`not a file: ${clean(rel)}`);
+    return await read(fh, stat.size);
   } finally {
     await fh.close();
   }
+}
+
+export function readSkillFileBytes(dir: string, rel: string, rawMissing = false, canonical = false, limit?: number): Promise<Buffer> {
+  return withSkillFile(dir, rel, rawMissing, canonical, (fh, size) => readOpenedFile(fh, size, limit));
+}
+
+export function hashSkillFile(dir: string, rel: string): Promise<{ digest: string; size: number }> {
+  return withSkillFile(dir, rel, true, true, async (fh) => {
+    const hash = createHash("sha256");
+    let size = 0;
+    for await (const chunk of fh.createReadStream({ autoClose: false })) {
+      const bytes = chunk as Buffer;
+      hash.update(bytes);
+      size += bytes.length;
+    }
+    return { digest: `sha256:${hash.digest("hex")}`, size };
+  });
 }
 
 export async function readSkillFile(dir: string, rel: string): Promise<string> {

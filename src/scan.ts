@@ -4,7 +4,7 @@ import { open, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
 import { buildFieldTokens } from "./bm25.ts";
-import { READ_NO_FOLLOW, listFiles, readSkillFileBytes } from "./skill-files.ts";
+import { READ_NO_FOLLOW, hashSkillFile, listFiles } from "./skill-files.ts";
 import { MargraveError } from "./store-files.ts";
 import type { TokenStrings } from "./bm25.ts";
 
@@ -129,8 +129,11 @@ interface ScanState {
 async function buildSkillManifest(dir: string, skillBytes: Buffer): Promise<{ manifest: ManifestEntry[]; revision: string }> {
   const manifest: ManifestEntry[] = [];
   for (const rel of await listFiles(dir, true)) {
-    const data = "SKILL.md" === rel ? skillBytes : await readSkillFileBytes(dir, rel, true, true);
-    manifest.push({ path: rel, digest: `sha256:${createHash("sha256").update(data).digest("hex")}`, size: data.length });
+    const fingerprint =
+      "SKILL.md" === rel
+        ? { digest: `sha256:${createHash("sha256").update(skillBytes).digest("hex")}`, size: skillBytes.length }
+        : await hashSkillFile(dir, rel);
+    manifest.push({ path: rel, ...fingerprint });
   }
   if (!manifest.some((entry) => "SKILL.md" === entry.path)) throw new Error("SKILL.md disappeared during manifest construction");
   const revision = `sha256:${createHash("sha256")

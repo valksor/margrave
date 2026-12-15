@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test, { mock } from "node:test";
 import { extractHeadings, isInside, parseSkillMd, scanFailure, scanSource, splitSkillMd } from "../src/scan.ts";
+import { readSelectedFileBytes } from "../src/skills.ts";
 import { link, mkfifo, releaseFifo, skillMd, tmp, writeSkill } from "./helpers.ts";
 
 test("frontmatter with a missing field is skipped, with a warning", async () => {
@@ -395,7 +396,9 @@ test("manifests fingerprint sorted paths and binary bytes", async (t) => {
   await mkdir(path.join(dir, ".Git"));
   await writeFile(path.join(dir, ".Git", "config"), "hidden");
   await link(path.join(dir, "SKILL.md"), path.join(dir, "alias.md"));
-  await writeFile(path.join(dir, "references", "z.bin"), Buffer.from([0, 255, 1]));
+  const binary = Buffer.alloc(256 * 1024 + 3);
+  binary.set([0, 255, 1], binary.length - 3);
+  await writeFile(path.join(dir, "references", "z.bin"), binary);
   await writeFile(path.join(dir, "references", "a.bin"), Buffer.from([1, 2]));
   const realOpen = fsp.open;
   let skillOpens = 0;
@@ -425,23 +428,28 @@ test("manifests fingerprint sorted paths and binary bytes", async (t) => {
     first.manifest.map((e) => e.path),
     ["SKILL.md", "references/a.bin", "references/z.bin"],
   );
-  assert.equal(first.manifest[2]?.size, 3);
   const tuples = [
     ["SKILL.md", Buffer.from(skillMd("asset", "asset skill"))],
     ["references/a.bin", Buffer.from([1, 2])],
-    ["references/z.bin", Buffer.from([0, 255, 1])],
+    ["references/z.bin", binary],
   ] as const;
   const expected = tuples.map(([name, bytes]) => [name, `sha256:${createHash("sha256").update(bytes).digest("hex")}`, bytes.length]);
+  assert.deepEqual(
+    first.manifest.map((entry) => [entry.path, entry.digest, entry.size]),
+    expected,
+  );
   assert.equal(first.revision, `sha256:${createHash("sha256").update(JSON.stringify(expected)).digest("hex")}`);
-  assert.match(first.manifest[2]?.digest ?? "", /^sha256:[0-9a-f]{64}$/u);
-  assert.equal(
-    first.manifest[2]?.digest,
-    `sha256:${createHash("sha256")
-      .update(Buffer.from([0, 255, 1]))
-      .digest("hex")}`,
+  assert.deepEqual(
+    await readSelectedFileBytes(
+      { ...first, id: "s/asset", source: "s", manifest: JSON.stringify(first.manifest) },
+      "references/z.bin",
+      first.revision,
+    ),
+    binary,
   );
   assert.equal((await scan()).revision, first.revision);
-  await writeFile(path.join(dir, "references", "z.bin"), Buffer.from([0, 255, 2]));
+  binary[binary.length - 1] = 2;
+  await writeFile(path.join(dir, "references", "z.bin"), binary);
   const changed = await scan();
   assert.notEqual(changed.revision, first.revision);
   assert.notEqual(changed.manifest[2]?.digest, first.manifest[2]?.digest);
