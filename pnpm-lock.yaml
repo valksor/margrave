@@ -203,8 +203,8 @@ importers:
         specifier: 8.14.1
         version: 8.14.1
       yaml:
-        specifier: 2.9.1
-        version: 2.9.1
+        specifier: 3.0.0-2
+        version: 3.0.0-2
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -1909,6 +1909,11 @@ packages:
     engines: {node: '>= 14.6'}
     hasBin: true
 
+  yaml@3.0.0-2:
+    resolution: {integrity: sha512-dLh334ufQYzH6NPEb8DmieCSdb/CwTlWDDbLkuw4yIgdC3oRPCVfWUYrm0WP0blQ/8sJDecic47mY6Flypyzsw==}
+    engines: {node: ^20.19 || ^22.12 || >=24}
+    hasBin: true
+
   yargs-parser@21.1.1:
     resolution: {integrity: sha512-tVpsJW7DdjecAiFpbIB1e3qxIQsE6NoPc5/eTdrbbIC4h0LVsWhnoa3g+m2HclBIujHzsxZ4VJVA+GUuc2/LBw==}
     engines: {node: '>=12'}
@@ -3404,6 +3409,8 @@ snapshots:
   y18n@5.0.8: {}
 
   yaml@2.9.1: {}
+
+  yaml@3.0.0-2: {}
 
   yargs-parser@21.1.1: {}
 

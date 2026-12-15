@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import YAML from "yaml";
+import { parse } from "yaml";
 import { buildFieldTokens } from "./bm25.ts";
 import { READ_NO_FOLLOW, listFiles, readSkillFileBytes } from "./skill-files.ts";
 import { MargraveError } from "./store-files.ts";
@@ -82,7 +82,7 @@ export function extractHeadings(body: string): string[] {
 type Parsed = { ok: true; skill: Omit<ScannedSkill, "dir" | "manifest" | "frontmatter" | "revision"> } | { ok: false; reason: string };
 
 export function parseFrontmatter(raw: string): unknown {
-  return YAML.parse(raw);
+  return parse(raw);
 }
 
 /** Parse the text of a SKILL.md. The parser's tests use this entry; the scan itself parses parts it has already split. */

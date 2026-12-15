@@ -51,7 +51,7 @@
     "@modelcontextprotocol/server": "2.5.0",
     "stemmer": "2.0.1",
     "undici": "8.14.1",
-    "yaml": "2.9.1",
+    "yaml": "3.0.0-2",
     "zod": "4.6.7"
   },
   "devDependencies": {
