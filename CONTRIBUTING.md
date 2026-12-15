@@ -47,6 +47,8 @@ Contributions to margrave are welcome.
 
 CI runs the audit of production dependencies, lint, format check, typecheck, tests, and knip on every push and pull request. Run them locally before you open a pull request.
 
+CI also runs actionlint. To update its pin in `.github/scripts/lint-workflows.sh`, download the Linux x86-64 archive for the new release and verify its [signed build attestation](https://cli.github.com/manual/gh_attestation_verify) before extraction. Use `gh attestation verify` with `--repo rhysd/actionlint`, `--signer-workflow rhysd/actionlint/.github/workflows/release.yaml`, `--source-ref refs/tags/v<version>`, `--source-digest <reviewed-commit>`, `--deny-self-hosted-runners` and `--format json`. Update the version and the SHA-256 from the verified statement's subject for that archive together.
+
 ### Project structure
 
 ```

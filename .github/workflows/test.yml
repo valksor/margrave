@@ -29,6 +29,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lint GitHub Actions workflows
+        run: bash .github/scripts/lint-workflows.sh
+
       - name: Setup build environment
         uses: ./.github/actions/setup-build
 
