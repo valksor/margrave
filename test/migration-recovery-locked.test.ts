@@ -8,10 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
 import type { TestContext } from "node:test";
 import { WRITE_TIMEOUT_MS } from "../src/catalog.ts";
-import { backupMigrationStore, writeMigrationRecord } from "../src/migration-backup.ts";
 import { recoverMigrationRecord } from "../src/migration-recovery.ts";
-import { MargraveError, readLegacySources } from "../src/store-files.ts";
-import { assertDatabaseWriterAvailable, copyLegacyStoreFixture, hostedUseHome, leaveHotJournal, realClose, realExec } from "./helpers.ts";
+import { MargraveError } from "../src/store-files.ts";
+import { assertDatabaseWriterAvailable, leaveHotJournal, preparedLegacyStore, realClose, realExec } from "./helpers.ts";
 
 const nativeLstat = fs.lstat;
 const nativeOpen = fs.open;
@@ -22,17 +21,8 @@ const probe =
   "SELECT (SELECT user_version FROM pragma_user_version) AS user_version, count(*) AS total, count(CASE WHEN type = 'index' AND tbl_name = 'skills' AND name IN ('skills_name_lc','skills_id_lc','skills_source') THEN 1 END) AS indexes, (SELECT count(*) FROM pragma_table_info('skills') WHERE name IN ('rowid','id','id_lc','name','name_lc','description','source','dir','hash')) AS base_columns, (SELECT count(*) FROM pragma_table_info('skills') WHERE name IN ('manifest','frontmatter')) AS extra_columns, (SELECT count(*) FROM pragma_table_info('fts') WHERE name IN ('name','description','headings','body')) AS fts_columns, count(CASE WHEN type = 'table' AND name = 'fts' AND lower(sql) LIKE '%using fts5%' THEN 1 END) AS fts FROM sqlite_master";
 
 async function fixture(t: TestContext) {
-  const parent = await hostedUseHome(t);
-  t.after(() => rm(parent, { recursive: true, force: true }));
-  const store = path.join(parent, "store");
-  await copyLegacyStoreFixture(store);
-  process.env["MARGRAVE_HOME"] = store;
-  const index = path.join(store, "index.db");
+  const { parent, index, sources, indexBytes: bytes, backup } = await preparedLegacyStore(t);
   const journal = `${index}-journal`;
-  const sources = await readFile(path.join(store, "sources.json"), "utf8");
-  const bytes = await readFile(index);
-  const backup = await backupMigrationStore(2, await readLegacySources());
-  await writeMigrationRecord(backup);
   const journalError = {
     name: "Error",
     message: `cannot verify the Margrave upgrade journal at ${journal}. Restore a complete backup. See Upgrading in the README.`,

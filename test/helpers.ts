@@ -11,14 +11,17 @@ import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { promisify } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import { handleHostedMcp } from "../src/hosted.ts";
 import { buildFieldTokens } from "../src/bm25.ts";
+import { createServer } from "../src/mcp.ts";
+import { backupMigrationStore, writeMigrationRecord } from "../src/migration-backup.ts";
 import { scanInventory, scanWithRipwire as scan } from "../src/safety.ts";
 import { PINNED_RIPWIRE, VENDORED_RIPWIRE } from "../src/safety-runner.ts";
 
 import { catalogSources } from "../src/store.ts";
 import { deleteSourceSkills, insertSkills, putCatalogSources, temporaryCatalog } from "../src/catalog.ts";
-import { indexDbFile } from "../src/store-files.ts";
+import { indexDbFile, readLegacySources } from "../src/store-files.ts";
 
 import type { SourceRecord } from "../src/store.ts";
 import type { NewEntry } from "../src/store-files.ts";
@@ -646,6 +649,32 @@ export interface ToolText {
 export async function call(client: Client, name: string, args: Record<string, unknown>): Promise<ToolText> {
   const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text: string }[] };
   return { isError: true === r.isError, text: r.content.map((c) => c.text).join("\n") };
+}
+
+/** Run the local MCP server in this process through a stateless handler. */
+export async function connectInMemory(t: { after: (fn: () => Promise<void>) => void }, factory = () => createServer()): Promise<Client> {
+  const handler = createMcpHandler(factory, { legacy: "reject" });
+  const client = new Client({ name: "margrave-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://test/mcp"), { fetch: (url, init) => handler.fetch(new Request(url, init)) }),
+  );
+  t.after(() => client.close());
+  return client;
+}
+
+export async function preparedLegacyStore(t: { after: (fn: () => void | Promise<void>) => void }) {
+  const parent = await hostedUseHome(t);
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const store = path.join(parent, "store");
+  await copyLegacyStoreFixture(store);
+  process.env["MARGRAVE_HOME"] = store;
+  const index = path.join(store, "index.db");
+  const source = path.join(store, "sources.json");
+  const sources = await readFile(source, "utf8");
+  const indexBytes = await readFile(index);
+  const backup = await backupMigrationStore(2, await readLegacySources());
+  await writeMigrationRecord(backup);
+  return { parent, store, index, source, sources, indexBytes, backup };
 }
 
 /** A client of handleHostedMcp. The fetch goes straight to the handler, so no network is used. */

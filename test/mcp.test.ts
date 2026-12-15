@@ -9,9 +9,9 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { McpServer, SUPPORTED_PROTOCOL_VERSIONS, createMcpHandler } from "@modelcontextprotocol/server";
+import { McpServer, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/server";
 import { attachMargraveSkills } from "../src/mcp-skills.ts";
 import {
   FIND_DESCRIPTION,
@@ -23,7 +23,19 @@ import {
   validateSessionOptions,
 } from "../src/mcp.ts";
 import type { HostedClient } from "../src/mcp-hosted-client.ts";
-import { CLI, NO_VENDORED_PRELOAD, fakeRipwire, newEntry, runCli, seedIndex, stdioTestEnv, tmp, useHome, writeSkill } from "./helpers.ts";
+import {
+  CLI,
+  NO_VENDORED_PRELOAD,
+  connectInMemory,
+  fakeRipwire,
+  newEntry,
+  runCli,
+  seedIndex,
+  stdioTestEnv,
+  tmp,
+  useHome,
+  writeSkill,
+} from "./helpers.ts";
 
 interface ToolText {
   isError: boolean;
@@ -142,17 +154,6 @@ test("MCP smoke: three tools, exact texts, no-sources, no-match, load, read, gua
   // the server is read-only: only the three tools exist
   assert.equal(tools.length, 3);
 });
-
-/** Run createServer() in this process through a stateless handler. */
-async function connectInMemory(t: { after: (fn: () => Promise<void>) => void }, factory = () => createServer()): Promise<Client> {
-  const handler = createMcpHandler(factory, { legacy: "reject" });
-  const client = new Client({ name: "margrave-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL("http://test/mcp"), { fetch: (url, init) => handler.fetch(new Request(url, init)) }),
-  );
-  t.after(() => client.close());
-  return client;
-}
 
 test("MCP server direct forwards hosted tools and preserves remote errors", async (t) => {
   const calls: { name: string; args: Record<string, unknown>; signal: AbortSignal | undefined }[] = [];
@@ -548,12 +549,7 @@ test("many failing tool calls leave no open index handle: reindex rebuilds the d
   await writeSkill(dir, "alpha", "alpha skill");
   const fakeBin = await fakeRipwire();
   assert.equal((await runCli(["install", dir], { home, fakeBin })).code, 0);
-  const handler = createMcpHandler(() => createServer(), { legacy: "reject" });
-  const client = new Client({ name: "margrave-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL("http://test/mcp"), { fetch: (url, init) => handler.fetch(new Request(url, init)) }),
-  );
-  t.after(() => client.close());
+  const client = await connectInMemory(t);
 
   for (let i = 0; 300 > i; i++) {
     assert.equal((await call(client, "load_skill", { id: `nope-${i}` })).isError, true);

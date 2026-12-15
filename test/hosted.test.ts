@@ -2,6 +2,7 @@ import { FIND_GUIDANCE } from "../src/search.ts";
 import {
   call,
   connectHosted,
+  connectInMemory,
   hostedUseHome as useHome,
   CLI,
   catalogRecords,
@@ -35,7 +36,6 @@ import {
   HOSTED_NO_SOURCES_MESSAGE,
   HOSTED_READ_DESCRIPTION,
   HOSTED_SERVER_ERROR,
-  createServer,
 } from "../src/mcp.ts";
 import type { ServerOptions } from "../src/mcp.ts";
 
@@ -212,17 +212,6 @@ test("MCP Skills direct sanitizes catalog errors and preserves request errors", 
   }
 });
 
-/** A client of the stdio server's createServer(), using a stateless handler. */
-async function connectLocal(t: { after: (fn: () => Promise<void>) => void }): Promise<Client> {
-  const handler = createMcpHandler(() => createServer(), { legacy: "reject" });
-  const client = new Client({ name: "margrave-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL("http://test/mcp"), { fetch: (url, init) => handler.fetch(new Request(url, init)) }),
-  );
-  t.after(() => client.close());
-  return client;
-}
-
 test("a moved Git store loads from its new path through CLI and MCP", async (t) => {
   const original = await useHome(t);
   const repo = await makeRepo();
@@ -268,7 +257,7 @@ test("a moved Git store loads from its new path through CLI and MCP", async (t) 
 
 test("hosted tools share stdio schemas and advertise hosted behavior", async (t) => {
   await useHome(t);
-  const local = await connectLocal(t);
+  const local = await connectInMemory(t);
   const hosted = await connectHosted(t);
 
   assert.equal(hosted.getInstructions(), local.getInstructions());

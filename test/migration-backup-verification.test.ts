@@ -63,18 +63,7 @@ async function fixture(t: TestContext) {
   return { home, backup, catalog, manifestFile, archive, manifest };
 }
 
-async function runVerifierChild(backup: string, catalog: string): Promise<void> {
-  const directory = await lstat(backup, { bigint: true });
-  const cwd = process.cwd();
-  process.chdir(backup);
-  try {
-    await verifyBackupChild([directory.dev.toString(), directory.ino.toString(), catalog, ""]);
-  } finally {
-    process.chdir(cwd);
-  }
-}
-
-async function runVerifierChildWith(backup: string, catalog: string, copy: string): Promise<void> {
+async function runVerifierChild(backup: string, catalog: string, copy = ""): Promise<void> {
   const directory = await lstat(backup, { bigint: true });
   const cwd = process.cwd();
   process.chdir(backup);
@@ -703,13 +692,13 @@ test("migration backup verifier validates archive digests, copies and directory 
   const copy = path.join(f.home, "copy.tar");
   await writeFile(f.manifestFile, JSON.stringify({ ...f.manifest, archiveSha256: digest("other") }), { mode: 0o600 });
   await assert.rejects(runVerifierChild(f.backup, f.catalog), { message: "invalid archive digest" });
-  await assert.rejects(runVerifierChildWith(f.backup, f.catalog, copy), { message: "invalid archive digest" });
+  await assert.rejects(runVerifierChild(f.backup, f.catalog, copy), { message: "invalid archive digest" });
   assert.equal(existsSync(copy), true);
   await rm(copy);
   await writeFile(f.manifestFile, JSON.stringify(f.manifest), { mode: 0o600 });
-  await runVerifierChildWith(f.backup, f.catalog, copy);
+  await runVerifierChild(f.backup, f.catalog, copy);
   assert.deepEqual(await fs.readFile(copy), Buffer.from([0, 255, 2, 128, 17]));
-  await assert.rejects(runVerifierChildWith(f.backup, f.catalog, copy), (err: unknown) => "EEXIST" === (err as NodeJS.ErrnoException).code);
+  await assert.rejects(runVerifierChild(f.backup, f.catalog, copy), (err: unknown) => "EEXIST" === (err as NodeJS.ErrnoException).code);
   await rm(copy);
   await chmod(f.backup, 0o755);
   await assert.rejects(runVerifierChild(f.backup, f.catalog), { message: "invalid directory" });

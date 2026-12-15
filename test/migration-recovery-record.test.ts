@@ -8,23 +8,12 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import test, { mock } from "node:test";
 import type { TestContext } from "node:test";
-import { backupMigrationStore, writeMigrationRecord } from "../src/migration-backup.ts";
 import { recoverMigrationRecord } from "../src/migration-recovery.ts";
-import { MargraveError, readLegacySources } from "../src/store-files.ts";
-import { copyLegacyStoreFixture, hasDirectoryAcl, hostedUseHome } from "./helpers.ts";
+import { MargraveError } from "../src/store-files.ts";
+import { hasDirectoryAcl, preparedLegacyStore } from "./helpers.ts";
 
 async function fixture(t: TestContext) {
-  const parent = await hostedUseHome(t);
-  t.after(() => rm(parent, { recursive: true, force: true }));
-  const store = path.join(parent, "store");
-  await copyLegacyStoreFixture(store);
-  process.env["MARGRAVE_HOME"] = store;
-  const source = path.join(store, "sources.json");
-  const index = path.join(store, "index.db");
-  const sources = await readFile(source, "utf8");
-  const indexBytes = await readFile(index);
-  const backup = await backupMigrationStore(2, await readLegacySources());
-  await writeMigrationRecord(backup);
+  const { parent, store, index, source, sources, indexBytes, backup } = await preparedLegacyStore(t);
   const marker = await readFile(source);
   const record = JSON.parse(marker.toString()) as Record<string, string>;
   const manifestFile = path.join(backup, "manifest.json");
