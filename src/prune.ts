@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, rm, rmdir } from "node:fs/promises";
+import { readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { catalogSources, openCatalogReadOptional, writerLock } from "./catalog.ts";
 import { pruneIdleRuntimes } from "./mcp-backend.ts";
@@ -8,9 +8,9 @@ import { sanitizeId } from "./source-git.ts";
 import { home, lstatOrMissing, MargraveError, publishedMarker, SNAPSHOT_KEY } from "./store-files.ts";
 
 async function directoryEntries(dir: string) {
-  const stat = await lstatOrMissing(dir);
-  if (null === stat) return [];
-  if (!stat.isDirectory()) throw new MargraveError(`cannot prune an unsafe store directory: ${dir}`);
+  const info = await lstatOrMissing(dir);
+  if (null === info) return [];
+  if (!info.isDirectory()) throw new MargraveError(`cannot prune an unsafe store directory: ${dir}`);
   return readdir(dir, { withFileTypes: true });
 }
 
@@ -36,6 +36,18 @@ async function snapshotCandidates(store: string): Promise<Map<string, string[]>>
   return bySource;
 }
 
+async function snapshotIdentity(dir: string): Promise<string> {
+  const { dev, ino } = await stat(dir, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
+async function localRealpath(dir: string): Promise<string> {
+  return realpath(dir).catch((error: NodeJS.ErrnoException) => {
+    if ("ENOENT" !== error.code) throw error;
+    return dir;
+  });
+}
+
 async function referencedSnapshots(store: string, hasCandidates: boolean) {
   const db = await openCatalogReadOptional();
   if (null === db) {
@@ -43,21 +55,26 @@ async function referencedSnapshots(store: string, hasCandidates: boolean) {
     return { git: new Set<string>(), local: [] as string[] };
   }
   try {
+    if (db.prepare("SELECT 1 FROM skills WHERE NOT EXISTS (SELECT 1 FROM sources WHERE sources.id = skills.source) LIMIT 1").get())
+      throw new MargraveError("cannot prune a catalog with an unregistered skill source. Restore the complete store backup");
     const git = new Set<string>();
-    const local: string[] = [];
+    const local = new Set<string>();
+    const indexedDirs = db.prepare("SELECT DISTINCT dir FROM skills WHERE source = ?");
     for (const source of catalogSources(db)) {
-      if ("git" === source.kind) git.add(path.join(store, "snapshots", source.id, source.snapshot as string));
-      else {
-        const dir = source.path as string;
-        local.push(
-          await realpath(dir).catch((error: NodeJS.ErrnoException) => {
+      if ("git" === source.kind) {
+        const identity = await snapshotIdentity(path.join(store, "snapshots", source.id, source.snapshot as string)).catch(
+          (error: NodeJS.ErrnoException) => {
             if ("ENOENT" !== error.code) throw error;
-            return dir;
-          }),
+            return undefined;
+          },
         );
+        if (identity !== undefined) git.add(identity);
+      } else {
+        local.add(await localRealpath(source.path as string));
+        for (const { dir } of indexedDirs.iterate(source.id) as Iterable<{ dir: string }>) local.add(await localRealpath(dir));
       }
     }
-    return { git, local };
+    return { git, local: [...local] };
   } finally {
     db.close();
   }
@@ -71,18 +88,26 @@ export async function pruneStore(): Promise<{ snapshots: number; runtimes: numbe
     await assertStagesIdle();
     const groups = await snapshotCandidates(store);
     const { git, local } = await referencedSnapshots(store, 0 < groups.size);
-    return await pruneIdleRuntimes(store, async () => {
-      let deleted = 0;
-      for (const [dir, candidates] of groups) {
-        for (const candidate of candidates) {
-          if (git.has(candidate) || local.some((root) => isInside(candidate, root) || isInside(root, candidate))) continue;
-          await rm(candidate, { recursive: true });
-          deleted++;
-        }
-        if (0 === (await readdir(dir)).length) await rmdir(dir);
+    for (const [dir, candidates] of groups) {
+      const retired = [];
+      for (const candidate of candidates) {
+        if (git.has(await snapshotIdentity(candidate)) || local.some((root) => isInside(candidate, root) || isInside(root, candidate)))
+          continue;
+        retired.push(candidate);
       }
-      return deleted;
-    });
+      groups.set(dir, retired);
+    }
+    // Let runtime removal errors surface while every snapshot still exists.
+    const runtimes = await pruneIdleRuntimes(store);
+    let snapshots = 0;
+    for (const [dir, candidates] of groups) {
+      for (const candidate of candidates) {
+        await rm(candidate, { recursive: true });
+        snapshots++;
+      }
+      if (0 === (await readdir(dir)).length) await rmdir(dir);
+    }
+    return { snapshots, runtimes };
   } finally {
     writer.close();
   }

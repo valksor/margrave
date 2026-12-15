@@ -1,30 +1,37 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rmdir, stat as statPath, unlink } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
+import { access, lstat, mkdir, open, readdir, realpath, rmdir, stat as statPath, unlink } from "node:fs/promises";
 import { createConnection, createServer as createListener, Socket } from "node:net";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
+import { Transform } from "node:stream";
+import { finished } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { getCACertificates } from "node:tls";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { SCHEMA_VERSION } from "./catalog.ts";
+import { missingCatalogChanged, readPinnedCatalogSources, SCHEMA_VERSION } from "./catalog.ts";
 import { createServer, validateSessionOptions, version } from "./mcp.ts";
 import type { ServerOptions } from "./mcp.ts";
 import { HANDSHAKE_MS, MAX_HANDSHAKE, MAX_SESSION_SETTINGS, observeLines, readLine, sendLine, SocketTransport } from "./mcp-framing.ts";
 import { createHostedClient } from "./mcp-hosted-client.ts";
 import type { HostedClient, HostedSettings } from "./mcp-hosted-client.ts";
 import { migrateStore } from "./sources.ts";
-import { home, MargraveError, sha256 } from "./store-files.ts";
+import { sanitizeSourceUrl } from "./source-git.ts";
+import { home, lstatOrMissing, MargraveError, sha256 } from "./store-files.ts";
 
 const STARTUP_MS = 30_000;
 const MIGRATION_MS = 120_000;
 const IDLE_MS = 2_000;
 const DRAIN_MS = 30_000;
 const IPC_PROTOCOL = `1:${SCHEMA_VERSION}`;
+// Previous bridges accept any version string in this internal greeting and reject new fields.
+const REDACTED_SOURCES = "+redacted-sources";
+const OLD_CATALOG_CHANGED = "The store changed while using an older local MCP backend. Reconnect.";
 
 const settingsSchema = z.strictObject({
   allowedSources: z.array(z.string()).optional(),
@@ -159,7 +166,7 @@ async function listen(
   socket.on("error", () => {});
   try {
     socket.once("end", () => socket.end());
-    sendLine(socket, { endpoint: p.endpoint, version: version(), protocol: IPC_PROTOCOL });
+    sendLine(socket, { endpoint: p.endpoint, version: `${version()}${REDACTED_SOURCES}`, protocol: IPC_PROTOCOL });
     const startup = await ready;
     if (socket.destroyed || socket.writableEnded) return undefined;
     sendLine(socket, startup);
@@ -293,13 +300,23 @@ async function idleRuntime(p: Paths, locks: DatabaseSync[]): Promise<string[] | 
   if (!(await checkEntry(p.dir, "directory"))) return undefined;
   const entries = await readdir(p.dir);
   const files: string[] = [];
-  if (await checkEntry(p.lock, "file")) {
+  const hasLock = await checkEntry(p.lock, "file");
+  const hasSocket = await checkEntry(p.socket, "socket");
+  if (hasLock) files.push(p.lock);
+  if (hasSocket) files.push(p.socket);
+  const known = new Set(files.map((file) => path.basename(file)));
+  const removable = entries.every((entry) => known.has(entry));
+  if (removable) {
+    const permissions = constants.W_OK | constants.X_OK;
+    await access(path.dirname(p.dir), permissions);
+    if (0 < files.length) await access(p.dir, permissions);
+  }
+  if (hasLock) {
     const lock = tryRuntimeLock(p.lock);
     if (null === lock) throw new MargraveError("cannot prune while the local MCP backend holds its lock");
     locks.push(lock);
-    files.push(p.lock);
   }
-  if (await checkEntry(p.socket, "socket")) {
+  if (hasSocket) {
     const socket = await connect(p).catch((error: unknown) => {
       if (!socketAbsent(error)) throw error;
     });
@@ -307,18 +324,12 @@ async function idleRuntime(p: Paths, locks: DatabaseSync[]): Promise<string[] | 
       socket.destroy();
       throw new MargraveError("cannot prune while the local MCP backend is listening");
     }
-    files.push(p.socket);
   }
-  const known = new Set(files.map((file) => path.basename(file)));
-  if (entries.some((entry) => !known.has(entry))) return undefined;
-  return files;
+  return removable ? files : undefined;
 }
 
 /** Both runtime locations must be idle before any store artifacts are removed. */
-export async function pruneIdleRuntimes(
-  store: string,
-  pruneSnapshots: () => Promise<number>,
-): Promise<{ snapshots: number; runtimes: number }> {
+export async function pruneIdleRuntimes(store: string): Promise<number> {
   const uid = runtimeUid();
   const endpoint = sha256(store);
   const { root, privateDir, shortDir } = runtimeCandidates(endpoint, uid);
@@ -331,7 +342,6 @@ export async function pruneIdleRuntimes(
   }
   const locks: DatabaseSync[] = [];
   const runtimes: { dir: string; files: string[] }[] = [];
-  let snapshots: number;
   try {
     for (const dir of dirs) {
       const files = await idleRuntime(
@@ -340,7 +350,6 @@ export async function pruneIdleRuntimes(
       );
       if (files !== undefined) runtimes.push({ dir, files });
     }
-    snapshots = await pruneSnapshots();
   } finally {
     for (const lock of locks) lock.close();
   }
@@ -349,10 +358,71 @@ export async function pruneIdleRuntimes(
     for (const file of runtime.files) await unlink(file);
     await rmdir(runtime.dir);
   }
-  return { snapshots, runtimes: runtimes.length };
+  return runtimes.length;
 }
 
-async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Socket; legacy: boolean }> {
+function missingCatalog(error: NodeJS.ErrnoException): undefined {
+  if ("ENOENT" !== error.code) throw error;
+  return undefined;
+}
+
+function catalogStamp(info: BigIntStats | undefined): string | undefined {
+  if (info === undefined) return undefined;
+  return `${info.dev}:${info.ino}:${info.ctimeNs}:${info.mtimeNs}:${info.size}`;
+}
+
+function guardOldCatalog(socket: Socket, store: string): Promise<() => Promise<void>> {
+  const file = path.join(store, "index.db");
+  const abort = new AbortController();
+  const disconnected = new Error("local MCP connection closed during handshake");
+  const closed = finished(socket, { cleanup: true })
+    .catch(() => {})
+    .then(() => abort.abort(disconnected));
+  // Keep the inspected inode open so an atomic catalog replacement cannot reuse it.
+  const opening = open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(missingCatalog);
+  void Promise.all([closed, opening])
+    .then(([, handle]) => handle?.close())
+    .catch(() => {});
+  const validate = async (): Promise<() => Promise<void>> => {
+    const handle = await opening;
+    abort.signal.throwIfAborted();
+    const info = await handle?.stat({ bigint: true });
+    abort.signal.throwIfAborted();
+    if (info !== undefined && !info.isFile()) throw new MargraveError("index.db is not a regular catalog file");
+    if (handle === undefined) {
+      // The generation check below handles a catalog published during validation.
+      await missingCatalogChanged(file);
+    } else {
+      if (null !== (await lstatOrMissing(`${file}-journal`)) || null !== (await lstatOrMissing(`${file}-wal`)))
+        throw new MargraveError("The local MCP catalog has a journal. Restart with the current Margrave CLI before reconnecting.");
+      const sources = await readPinnedCatalogSources(handle, abort.signal);
+      if (
+        sources.some(
+          (source) =>
+            sanitizeSourceUrl(source.spec) !== source.spec || (source.url !== undefined && sanitizeSourceUrl(source.url) !== source.url),
+        )
+      )
+        throw new MargraveError(
+          "This local MCP backend cannot protect legacy source credentials. Close the other Margrave MCP clients, wait for the backend to exit, and reconnect.",
+        );
+    }
+    const initial = catalogStamp(info);
+    const guard = async (): Promise<void> => {
+      const current = catalogStamp(await lstat(file, { bigint: true }).catch(missingCatalog));
+      if (current !== initial) throw new MargraveError(OLD_CATALOG_CHANGED);
+    };
+    await guard();
+    return guard;
+  };
+  return Promise.race([
+    validate(),
+    closed.then(() => {
+      throw disconnected;
+    }),
+  ]);
+}
+
+async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Socket; legacy: boolean; guard?: () => Promise<void> }> {
   let deadline = Date.now() + STARTUP_MS;
   let migrationDeadline: number | undefined;
   let nextLaunch = 0;
@@ -381,8 +451,8 @@ async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Sock
     try {
       const greeting = greetingSchema.parse(JSON.parse(await readLine(candidate)));
       if (greeting.endpoint !== p.endpoint) throw new Error("local MCP backend endpoint does not match this store");
-      // 51db05e introduced this version-only greeting after the v0.6.5 tag and before v0.7.0.
-      // Keep local bridges compatible while those interim backends can still be running.
+      // 51db05e sent readiness in the greeting. fb0f08a added the protocol and separate readiness messages.
+      // Remove this exception after interim launchers and backends retire, or when 1:4 becomes incompatible.
       const protocol = greeting.protocol ?? (!hybrid && /^0\.6\.5(?:-dirty)?$/.test(greeting.version) ? "1:4" : undefined);
       if (protocol !== IPC_PROTOCOL)
         throw new Error(
@@ -398,9 +468,16 @@ async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Sock
         const remaining = Math.max(1, deadline - Date.now());
         startup = startupSchema.parse(JSON.parse(await readLine(candidate, remaining, MAX_HANDSHAKE, "store readiness")));
       }
+      const redactsSources = greeting.version.endsWith(REDACTED_SOURCES);
+      if (startup.error !== undefined)
+        throw new Error(
+          redactsSources
+            ? startup.error
+            : "The older local MCP backend could not open the store. Restart it with the current Margrave CLI.",
+        );
+      const guard = redactsSources ? undefined : await guardOldCatalog(candidate, p.store);
       if (startup.diagnostic !== undefined) process.stderr.write(startup.diagnostic);
-      if (startup.error !== undefined) throw new Error(startup.error);
-      return { socket: candidate, legacy };
+      return guard === undefined ? { socket: candidate, legacy } : { socket: candidate, legacy, guard };
     } catch (error) {
       candidate.destroy();
       const code = (error as NodeJS.ErrnoException).code;
@@ -417,7 +494,7 @@ async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Sock
 }
 
 export async function runBridge({ hosted, ...settings }: ServerOptions & { skillsSh: boolean; hosted?: HostedSettings }): Promise<void> {
-  const { socket, legacy } = await connectBackend(await paths(), hosted !== undefined);
+  const { socket, legacy, guard } = await connectBackend(await paths(), hosted !== undefined);
   try {
     sendLine(socket, hosted === undefined ? settings : { ...settings, hosted: { ...hosted, ca: getCACertificates("extra") } });
     const acknowledgementLine = await readLine(socket);
@@ -477,6 +554,20 @@ export async function runBridge({ hosted, ...settings }: ServerOptions & { skill
     process.stdin.pause();
   });
   process.stdin.pipe(socket, { end: false });
-  socket.pipe(process.stdout, { end: false });
+  if (guard === undefined) socket.pipe(process.stdout, { end: false });
+  else {
+    // Validate the catalog after receiving the bytes and before releasing them to the client.
+    const output = new Transform({
+      transform(chunk, _encoding, done) {
+        void guard().then(() => done(null, chunk), done);
+      },
+    });
+    output.once("error", () => {
+      process.stderr.write(`margrave: ${OLD_CATALOG_CHANGED}\n`);
+      process.exitCode = 1;
+      socket.destroy();
+    });
+    socket.pipe(output).pipe(process.stdout, { end: false });
+  }
   socket.resume();
 }

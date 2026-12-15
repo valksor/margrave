@@ -1,8 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { createWriteStream } from "node:fs";
 import type { Stats } from "node:fs";
-import { copyFile, mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open, readFile, readdir, rename, rm } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pipeline } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 import type { NewEntry, SourceRecord } from "./store-files.ts";
 import {
@@ -13,7 +17,6 @@ import {
   lstatIfExists,
   publishedMarker,
   readIfExists,
-  sourcesFile,
   syncPath,
   validSource,
 } from "./store-files.ts";
@@ -175,30 +178,38 @@ export function catalogSources(db: DatabaseSync, schema3 = false): SourceRecord[
 }
 
 async function pendingCatalogChanged(file: string): Promise<boolean> {
-  const markerStat = await lstatIfExists(publishedMarker());
+  const dir = path.dirname(file);
+  const markerFile = path.join(dir, "catalog-published");
+  const markerStat = await lstatIfExists(markerFile);
   if (null !== markerStat && !markerStat.isFile()) throw new MargraveError("index.db is missing. Restore the complete store backup");
-  const marker = await readIfExists(publishedMarker());
+  const marker = await readIfExists(markerFile);
   if (null === marker) return false;
   const match = /^pending (\.catalog-\d+-[0-9a-f]{24}\.tmp)\n$/u.exec(marker);
   const pending = match?.[1];
-  const temp = pending === undefined ? null : await lstatIfExists(path.join(home(), pending));
-  const ownerFile = pending === undefined ? null : path.join(home(), `${pending}.owner`);
+  const temp = pending === undefined ? null : await lstatIfExists(path.join(dir, pending));
+  const ownerFile = pending === undefined ? null : path.join(dir, `${pending}.owner`);
   const ownerStat = null === ownerFile ? null : await lstatIfExists(ownerFile);
   const owner = true === ownerStat?.isFile() ? await readIfExists(ownerFile as string) : null;
   if (null !== (await statIndexDb(file))) return true;
   if (null === temp || !temp.isFile() || "margrave-catalog-v1\n" !== owner) {
-    if (null === (await readIfExists(publishedMarker()))) return true;
+    if (null === (await readIfExists(markerFile))) return true;
     throw new MargraveError("index.db is missing. Restore the complete store backup");
   }
+  return false;
+}
+
+/** Validate an absent index. True means publication changed while the store was being checked. */
+export async function missingCatalogChanged(file: string): Promise<boolean> {
+  if (await pendingCatalogChanged(file)) return true;
+  if (null !== (await lstatIfExists(path.join(path.dirname(file), "sources.json"))))
+    throw new MargraveError("store upgrade required. Open the store with the current Margrave CLI. See Upgrading in the README.");
   return false;
 }
 
 export async function readSources(): Promise<SourceRecord[]> {
   const file = indexDbFile();
   if (null === (await statIndexDb(file))) {
-    if (await pendingCatalogChanged(file)) return readSources();
-    if (null !== (await lstatIfExists(sourcesFile())))
-      throw new MargraveError("store upgrade required. Open the store with the current Margrave CLI. See Upgrading in the README.");
+    if (await missingCatalogChanged(file)) return readSources();
     return [];
   }
   const db = await openIndexRead();
@@ -324,6 +335,24 @@ export async function openIndexRead(): Promise<DatabaseSync> {
   const file = indexDbFile();
   requireCurrentIndex(await statIndexDb(file));
   return openCurrent(file, { readOnly: true, timeout: READ_TIMEOUT_MS });
+}
+
+/** Probe the pinned file's bytes without letting SQLite reopen the live path. */
+export async function readPinnedCatalogSources(handle: FileHandle, signal: AbortSignal): Promise<SourceRecord[]> {
+  const dir = await mkdtemp(path.join(tmpdir(), "margrave-catalog-pin-"));
+  try {
+    const copy = path.join(dir, "index.db");
+    await pipeline(handle.createReadStream({ autoClose: false }), createWriteStream(copy, { flags: "wx", mode: 0o600 }), { signal });
+    signal.throwIfAborted();
+    const db = openCurrent(copy, { readOnly: true, timeout: READ_TIMEOUT_MS });
+    try {
+      return catalogSources(db);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 export async function openCatalogReadOptional(): Promise<DatabaseSync | null> {

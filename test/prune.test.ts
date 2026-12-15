@@ -1,7 +1,7 @@
 import { mcpTestEnv, mcpTestAccountHome } from "./mcp-test-env.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -11,7 +11,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { ownedStage } from "../src/source-files.ts";
 import { sha256 } from "../src/store-files.ts";
-import { CLI, catalogRecords, cliMg, cliSetup, git, localSource, makeRepo, runCli, useHome, writeCatalogRecords } from "./helpers.ts";
+import { CLI, catalogRecords, cliMg, cliSetup, git, localSource, makeRepo, runCli, tmp, useHome, writeCatalogRecords } from "./helpers.ts";
 
 const snapshot = `${"a".repeat(40)}-${"b".repeat(16)}`;
 
@@ -53,6 +53,11 @@ test("offline prune reclaims retired and removed Git snapshots and keeps referen
   const old = path.join(dir, first.snapshot);
   assert.equal((await f.exec(["install", path.join(old, "skills")])).code, 0);
   const local = catalogRecords(f.home).find((rec) => "local" === rec.kind)!;
+  const outside = await tmp();
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await symlink(path.join(old, "skills", "react-perf"), path.join(outside, "linked-skill"));
+  assert.equal((await f.exec(["install", outside])).code, 0);
+  const linked = catalogRecords(f.home).find((rec) => rec.spec === outside)!;
   await writeFile(path.join(repo.dir, "skills", "react-perf", "note.txt"), "new revision");
   await git(repo.dir, "add", "-A");
   await git(repo.dir, "commit", "-m", "New revision");
@@ -74,6 +79,9 @@ test("offline prune reclaims retired and removed Git snapshots and keeps referen
   assert.equal(loaded.code, 0, loaded.stderr);
   assert.match(loaded.stdout, /new revision/u);
   assert.equal((await f.exec(["remove", local.id])).code, 0);
+  assert.deepEqual(await f.exec(["prune"]), { code: 0, stdout: "pruned 0 snapshots and 0 MCP runtime directories\n", stderr: "" });
+  assert.equal((await f.exec(["load", `${linked.id}/react-perf`])).code, 0);
+  assert.equal((await f.exec(["remove", linked.id])).code, 0);
   assert.equal((await f.exec(["remove", first.id])).code, 0);
   const final = await f.exec(["prune"]);
   assert.deepEqual(final, { code: 0, stdout: "pruned 2 snapshots and 0 MCP runtime directories\n", stderr: "" });
@@ -83,13 +91,48 @@ test("offline prune reclaims retired and removed Git snapshots and keeps referen
   assert.equal(await readFile(path.join(dir, "foreign"), "utf8"), "keep");
 });
 
+test("prune preserves active Git snapshots reached by an alternate directory spelling", async (t) => {
+  const f = await fixture(t);
+  const repo = await makeRepo();
+  t.after(() => rm(repo.dir, { recursive: true, force: true }));
+  assert.equal((await f.exec(["install", repo.url])).code, 0);
+  const [record] = catalogRecords(f.home);
+  assert.ok(record?.snapshot);
+  const snapshots = path.join(f.home, "snapshots");
+  const source = path.join(snapshots, record.id);
+  const renamed = path.join(snapshots, record.id.toUpperCase());
+  assert.notEqual(source, renamed);
+  await rename(source, renamed);
+  if (!(await lstat(source).catch(() => undefined))) await symlink(renamed, source);
+  assert.deepEqual(await f.exec(["prune"]), { code: 0, stdout: "pruned 1 snapshots and 0 MCP runtime directories\n", stderr: "" });
+  assert.ok((await lstat(path.join(renamed, record.snapshot))).isDirectory());
+});
+
+test("prune can reclaim unrelated files when a registered Git snapshot is missing", async (t) => {
+  const f = await fixture(t);
+  const repo = await makeRepo();
+  t.after(() => rm(repo.dir, { recursive: true, force: true }));
+  assert.equal((await f.exec(["install", repo.url])).code, 0);
+  const [record] = catalogRecords(f.home);
+  assert.ok(record?.snapshot);
+  await rm(path.join(f.home, "snapshots", record.id, record.snapshot), { recursive: true });
+  await createRuntime(f.runtime);
+  assert.deepEqual(await f.exec(["prune"]), { code: 0, stdout: "pruned 1 snapshots and 1 MCP runtime directories\n", stderr: "" });
+  assert.deepEqual(catalogRecords(f.home), [record]);
+});
+
 test("offline prune accepts a new store with no snapshots", async (t) => {
   const { home, fakeBin } = await cliSetup();
   t.after(async () => {
     await Promise.all([home, fakeBin].map((dir) => rm(dir, { recursive: true, force: true })));
   });
-  const result = await runCli(["prune"], { home, extra: mcpTestEnv({}) });
+  const options = { home, extra: mcpTestEnv({}) };
+  const result = await runCli(["prune"], options);
   assert.deepEqual(result, { code: 0, stdout: "pruned 0 snapshots and 0 MCP runtime directories\n", stderr: "" });
+  const runtime = path.join(mcpTestAccountHome(), ".margrave-mcp", sha256(await realpath(home)).slice(0, 24));
+  await mkdir(runtime, { mode: 0o700, recursive: true });
+  assert.deepEqual(await runCli(["prune"], options), { code: 0, stdout: "pruned 0 snapshots and 1 MCP runtime directories\n", stderr: "" });
+  await assert.rejects(lstat(runtime), { code: "ENOENT" });
 });
 
 test("offline prune clears both idle runtime paths and new bridges share one listener", async (t) => {
@@ -113,11 +156,14 @@ test("offline prune clears both idle runtime paths and new bridges share one lis
   t.after(async () => {
     await Promise.all(clients.map((client) => client.close()));
   });
+  let inode: number | undefined;
   for (const client of clients) {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], env: f.env }));
     assert.ok((await client.listTools()).tools.some(({ name }) => "find_skills" === name));
+    const active = (await lstat(socket)).ino;
+    inode ??= active;
+    assert.equal(active, inode);
   }
-  const inode = (await lstat(socket)).ino;
   await clients[0]!.close();
   assert.ok((await clients[1]!.listTools()).tools.some(({ name }) => "find_skills" === name));
   assert.equal((await lstat(socket)).ino, inode);
@@ -157,10 +203,28 @@ test("prune tolerates a missing local path and unrelated stage and snapshot entr
   assert.ok((await lstat(stage)).isDirectory());
 });
 
+async function runtimeContents(dir: string) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if ("ENOENT" !== error.code) throw error;
+    return null;
+  });
+  if (null === entries) return null;
+  return Promise.all(
+    entries
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(async (entry) => ({
+        name: entry.name,
+        socket: entry.isSocket(),
+        data: entry.isFile() ? await readFile(path.join(dir, entry.name)) : null,
+      })),
+  );
+}
+
 test("prune refusals preserve snapshots and runtime entries", async (t) => {
   const cases = {
     "missing catalog": /cannot prune snapshots without a current catalog/u,
     "invalid catalog": /not a supported margrave catalog/u,
+    "orphaned skill": /catalog with an unregistered skill source/u,
     "pending publication": /incomplete catalog publication/u,
     "pending restore": /incomplete lock restore/u,
     "unsafe restore path": /unsafe store directory/u,
@@ -170,7 +234,13 @@ test("prune refusals preserve snapshots and runtime entries", async (t) => {
     "stage owner mismatched": /staging ownership is uncertain/u,
     "stage owner": /source operation is active/u,
     "invalid local path": /ENOTDIR/u,
+    "invalid Git snapshot path": /ENOTDIR/u,
     "locked runtime": /backend holds its lock/u,
+    "locked short runtime": /backend holds its lock/u,
+    "read-only runtime directory": /EACCES/u,
+    "read-only runtime parent": /EACCES/u,
+    "runtime unlink denied": /runtime delete denied/u,
+    "runtime rmdir denied": /runtime delete denied/u,
     "active socket": /backend is listening/u,
     "socket inspection failed": /runtime inspection failed/u,
     "unsafe short runtime parent": /unsafe short MCP runtime parent/u,
@@ -182,6 +252,8 @@ test("prune refusals preserve snapshots and runtime entries", async (t) => {
       const catalog = path.join(f.home, "index.db");
       const stagePath = path.join(f.home, "staging", "s-ABCDE1");
       let nodeArgs: string[] | undefined;
+      let heldRuntime: string | undefined;
+      let orphanedSkill: string | undefined;
       switch (mode) {
         case "missing catalog":
           await rm(catalog);
@@ -190,6 +262,21 @@ test("prune refusals preserve snapshots and runtime entries", async (t) => {
         case "invalid catalog":
           await writeFile(catalog, "invalid catalog");
           break;
+        case "orphaned skill": {
+          const repo = await makeRepo();
+          caseTest.after(() => rm(repo.dir, { recursive: true, force: true }));
+          assert.equal((await f.exec(["install", repo.url])).code, 0);
+          const [installed] = catalogRecords(f.home);
+          assert.ok(installed?.snapshot);
+          orphanedSkill = path.join(f.home, "snapshots", installed.id, installed.snapshot, "skills", "react-perf", "SKILL.md");
+          const db = new DatabaseSync(catalog);
+          try {
+            db.exec("DELETE FROM sources");
+          } finally {
+            db.close();
+          }
+          break;
+        }
         case "pending publication":
           await writeFile(path.join(f.home, "catalog-published"), "pending incomplete\n");
           break;
@@ -235,10 +322,47 @@ test("prune refusals preserve snapshots and runtime entries", async (t) => {
           writeCatalogRecords(f.home, [{ ...record, path: path.join(f.file, "not-a-directory") }]);
           break;
         }
-        case "locked runtime": {
-          const lock = new DatabaseSync(lockFile);
-          caseTest.after(() => lock.close());
-          lock.exec("BEGIN IMMEDIATE");
+        case "invalid Git snapshot path": {
+          const repo = await makeRepo();
+          caseTest.after(() => rm(repo.dir, { recursive: true, force: true }));
+          assert.equal((await f.exec(["install", repo.url])).code, 0);
+          const [installed] = catalogRecords(f.home);
+          assert.ok(installed);
+          const parent = path.join(f.home, "snapshots", installed.id);
+          await rm(parent, { recursive: true });
+          await writeFile(parent, "not a directory");
+          break;
+        }
+        case "locked runtime":
+        case "locked short runtime":
+          heldRuntime = "locked runtime" === mode ? lockFile : await createRuntime(f.short);
+          break;
+        case "read-only runtime directory":
+        case "read-only runtime parent": {
+          const dir = "read-only runtime directory" === mode ? f.runtime : path.dirname(f.runtime);
+          await chmod(dir, 0o500);
+          caseTest.after(() => chmod(dir, 0o700));
+          break;
+        }
+        case "runtime unlink denied":
+        case "runtime rmdir denied": {
+          const unlink = "runtime unlink denied" === mode;
+          if (!unlink) await rm(lockFile);
+          const preload = path.join(f.home, "deny-runtime-delete.mjs");
+          await writeFile(
+            preload,
+            `import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+const name = ${JSON.stringify(unlink ? "unlink" : "rmdir")};
+const file = ${JSON.stringify(unlink ? lockFile : f.runtime)};
+const remove = fs[name];
+fs[name] = async (target, ...args) => {
+  if (target === file) throw Object.assign(new Error("runtime delete denied"), { code: "EACCES" });
+  return remove(target, ...args);
+};
+syncBuiltinESMExports();`,
+          );
+          nodeArgs = ["--import", preload];
           break;
         }
         case "active socket":
@@ -285,12 +409,22 @@ syncBuiltinESMExports();`,
           break;
         }
       }
-      const result = await f.exec(["prune"], nodeArgs);
+      const before = await Promise.all([runtimeContents(f.runtime), runtimeContents(f.short)]);
+      // Reading process.db in the process that owns the transaction can release its file locks.
+      const lock = heldRuntime === undefined ? undefined : new DatabaseSync(heldRuntime);
+      let result;
+      try {
+        lock?.exec("BEGIN IMMEDIATE");
+        result = await f.exec(["prune"], nodeArgs);
+      } finally {
+        lock?.close();
+      }
       assert.equal(result.code, 1, result.stderr);
       assert.equal(result.stdout, "");
       assert.match(result.stderr, cases[mode]);
       assert.equal(await readFile(f.file, "utf8"), "retired data");
-      assert.equal((await readFile(lockFile)).length, 0);
+      if (orphanedSkill !== undefined) assert.match(await readFile(orphanedSkill, "utf8"), /Body of react-perf/u);
+      assert.deepEqual(await Promise.all([runtimeContents(f.runtime), runtimeContents(f.short)]), before);
     });
   }
 });

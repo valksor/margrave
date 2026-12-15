@@ -13,7 +13,17 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { SCHEMA_VERSION } from "../src/catalog.ts";
-import { CLI, copyLegacyStoreFixture, runCli, tmp } from "./helpers.ts";
+import {
+  CLI,
+  catalogRecords,
+  copyLegacyStoreFixture,
+  localSource,
+  mkfifo,
+  releaseFifo,
+  runCli,
+  tmp,
+  writeCatalogRecords,
+} from "./helpers.ts";
 
 const envFor = (home: string, extra: Record<string, string> = {}) =>
   mcpTestEnv({ PATH: process.env["PATH"] ?? "", MARGRAVE_HOME: home, ...extra });
@@ -312,16 +322,24 @@ test("incompatible IPC and catalog versions reject a bridge without receiving se
   }
 });
 
-test("compatible release versions share the listener while both sessions stay active", { timeout: 60_000 }, async (t) => {
+test("pre-redaction explicit-protocol bridges share the listener until the catalog changes", { timeout: 60_000 }, async (t) => {
   const home = await tmp("mg-shared-old-version-");
+  await copyLegacyStoreFixture(home);
+  assert.equal((await runCli(["migrate"], { home })).code, 0);
   const preload = path.join(home, "version.mjs");
   await writeFile(
     preload,
     `import fs from 'node:fs';
+import { Socket } from 'node:net';
 import { syncBuiltinESMExports } from 'node:module';
 const pkg = ${JSON.stringify(new URL("../package.json", import.meta.url).href)};
 const read = fs.readFileSync;
 fs.readFileSync = (file, ...args) => file instanceof URL && file.href === pkg ? '{"version":"0.6.4"}' : read(file, ...args);
+const write = Socket.prototype.write;
+Socket.prototype.write = function(data, ...args) {
+  if (typeof data === 'string' && data.startsWith('{"endpoint":')) data = data.replace('+redacted-sources', '');
+  return write.call(this, data, ...args);
+};
 syncBuiltinESMExports();`,
   );
   await mockedBackend(t, home, preload);
@@ -339,6 +357,235 @@ syncBuiltinESMExports();`,
   const results = await Promise.all([toolList(old), toolList(next)]);
   assert.ok(results.every((result) => JSON.stringify(result).includes("find_skills")));
   assert.equal((await lstat(p.socket)).ino, inode);
+  const records = catalogRecords(home);
+  records[0]!.spec = "https://fixture-user:fixture-password@example.test/repo";
+  writeCatalogRecords(home, records);
+  await assert.rejects(() => next.request("tools/call", { name: "load_skill", arguments: { id: "legacy-upgrade" } }));
+  assert.deepEqual(await next.exited, [1, null]);
+  assert.match(next.stderr(), /store changed while using an older local MCP backend/u);
+  assert.doesNotMatch(next.stderr(), /fixture-user|fixture-password/u);
+});
+
+test("an older reply is withheld after a change to the listener's canonical store", { timeout: 30_000 }, async (t) => {
+  const root = await tmp("mg-shared-redaction-in-flight-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = path.join(root, "actual");
+  const clean = path.join(root, "clean");
+  const alias = path.join(root, "alias");
+  await copyLegacyStoreFixture(home);
+  assert.equal((await runCli(["migrate"], { home })).code, 0);
+  await copyLegacyStoreFixture(clean);
+  assert.equal((await runCli(["migrate"], { home: clean })).code, 0);
+  const spec = "https://fixture-user:fixture-password@example.test/repo";
+  const decoy = catalogRecords(clean);
+  decoy[0]!.spec = spec;
+  writeCatalogRecords(clean, decoy);
+  await symlink(home, alias);
+  const p = await endpoint(home);
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
+  const connected = Promise.withResolvers<Socket>();
+  const sockets = new Set<Socket>();
+  const listener = createServer((socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    connected.resolve(socket);
+  });
+  await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
+  await chmod(p.socket, 0o600);
+  const client = bridge(alias);
+  let stdout = "";
+  client.child.stdout.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString();
+  });
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await client.close();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+  });
+  const wire = await Promise.race([
+    connected.promise,
+    client.exited.then(() => {
+      throw new Error(client.stderr());
+    }),
+  ]);
+  // The bridge selected the listener through the old alias before readiness was sent.
+  await rm(alias);
+  await symlink(clean, alias);
+  const lines = createInterface({ input: wire })[Symbol.asyncIterator]();
+  wire.write(`${JSON.stringify({ endpoint: p.endpoint, version: "0.7.0", protocol: `1:${SCHEMA_VERSION}` })}\n{}\n`);
+  assert.equal((await lines.next()).done, false);
+  wire.write('{"ok":true}\n');
+  const initialized = client.initialize();
+  const initLine = (await lines.next()).value;
+  assert.ok(initLine);
+  const init = JSON.parse(initLine) as { id: number };
+  wire.write(`${JSON.stringify({ jsonrpc: "2.0", id: init.id, result: { serverInfo: { version: "0.7.0" } } })}\n`);
+  await initialized;
+  assert.equal((await lines.next()).done, false);
+  const replyRejected = assert.rejects(() => client.request("tools/call", { name: "load_skill", arguments: { id: "sample" } }));
+  const callLine = (await lines.next()).value;
+  assert.ok(callLine);
+  const call = JSON.parse(callLine) as { id: number; method: string };
+  assert.equal(call.method, "tools/call");
+  const records = catalogRecords(home);
+  records[0]!.spec = spec;
+  writeCatalogRecords(home, records);
+  wire.write(`${JSON.stringify({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { spec } } })}\n`);
+  await replyRejected;
+  assert.deepEqual(await client.exited, [1, null]);
+  assert.match(client.stderr(), /store changed while using an older local MCP backend/u);
+  assert.doesNotMatch(stdout, /fixture-user|fixture-password|structuredContent/u);
+});
+
+test("an older bridge refuses a FIFO or symlink in place of its catalog", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-special-index-");
+  const p = await endpoint(home);
+  const file = path.join(home, "index.db");
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
+  const listener = createServer((socket) => {
+    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: "0.7.0", protocol: `1:${SCHEMA_VERSION}` })}\n{}\n`);
+  });
+  t.after(async () => {
+    await releaseFifo(file);
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    await rm(home, { recursive: true, force: true });
+  });
+  await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
+  await chmod(p.socket, 0o600);
+  await mkfifo(file);
+  const fifo = bridge(home);
+  assert.deepEqual(await fifo.exited, [1, null]);
+  assert.match(fifo.stderr(), /not a regular catalog file/u);
+  await rm(file);
+  await symlink(path.join(home, "unrelated"), file);
+  const symlinked = bridge(home);
+  assert.deepEqual(await symlinked.exited, [1, null]);
+  assert.match(symlinked.stderr(), /ELOOP/u);
+  await rm(file);
+  assert.equal((await runCli(["reindex"], { home })).code, 0);
+  const preload = path.join(home, "replace-catalog-after-stat.mjs");
+  await writeFile(
+    preload,
+    `import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+const file = ${JSON.stringify(path.join(await realpath(home), "index.db"))};
+const open = fs.open;
+fs.open = async (...args) => {
+  const handle = await open(...args);
+  if (args[0] === file) {
+    const stat = handle.stat.bind(handle);
+    handle.stat = async (...flags) => {
+      const info = await stat(...flags);
+      await fs.rename(file, file + ".original");
+      await fs.symlink(file + ".not-a-catalog", file);
+      return info;
+    };
+  }
+  return handle;
+};
+syncBuiltinESMExports();`,
+  );
+  const replaced = bridge(home, {}, ["--import", preload]);
+  assert.deepEqual(await replaced.exited, [1, null]);
+  assert.match(replaced.stderr(), /store changed while using an older local MCP backend/u);
+});
+
+test("an older bridge refuses a missing or journaled catalog that needs recovery", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-catalog-recovery-");
+  const p = await endpoint(home);
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
+  const listener = createServer((socket) => {
+    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: "0.7.0", protocol: `1:${SCHEMA_VERSION}` })}\n{}\n`);
+  });
+  t.after(async () => {
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    await rm(home, { recursive: true, force: true });
+  });
+  await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
+  await chmod(p.socket, 0o600);
+  for (const [file, diagnostic] of [
+    ["catalog-published", /Restore the complete store backup/u],
+    ["sources.json", /store upgrade required/u],
+  ] as const) {
+    await writeFile(path.join(home, file), "fixture");
+    const client = bridge(home);
+    assert.deepEqual(await client.exited, [1, null]);
+    assert.match(client.stderr(), diagnostic);
+    await rm(path.join(home, file));
+  }
+  assert.equal((await runCli(["reindex"], { home })).code, 0);
+  for (const sidecar of ["index.db-journal", "index.db-wal"]) {
+    await writeFile(path.join(home, sidecar), "fixture");
+    const client = bridge(home);
+    assert.deepEqual(await client.exited, [1, null]);
+    assert.match(client.stderr(), /catalog has a journal/u);
+    await rm(path.join(home, sidecar));
+  }
+});
+
+test("an older bridge closes the catalog pin when its socket closes during open", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-pending-catalog-");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  assert.equal((await runCli(["reindex"], { home })).code, 0);
+  const p = await endpoint(home);
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
+  let connections = 0;
+  const listener = createServer((socket) => {
+    connections++;
+    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: "0.7.0", protocol: `1:${SCHEMA_VERSION}` })}\n`);
+    socket.write("{}\n");
+    if (1 === connections) return;
+    const lines = createInterface({ input: socket });
+    lines.once("line", () => {
+      socket.write('{"ok":true}\n');
+      lines.once("line", (line) => {
+        const { id } = JSON.parse(line) as { id: number };
+        socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: { serverInfo: { version: "0.7.0" } } })}\n`);
+        lines.close();
+        socket.resume();
+      });
+    });
+  });
+  await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
+  await chmod(p.socket, 0o600);
+  const preload = path.join(home, "close-during-open.mjs");
+  const closed = path.join(home, "pin-closed");
+  await writeFile(
+    preload,
+    `import { once } from "node:events";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import net from "node:net";
+const connect = net.createConnection;
+let peer;
+let interrupted = false;
+net.createConnection = (...args) => (peer = connect(...args));
+const open = fs.open;
+fs.open = async (...args) => {
+  const handle = await open(...args);
+  if (!interrupted && args[0] === ${JSON.stringify(path.join(await realpath(home), "index.db"))}) {
+    interrupted = true;
+    const close = handle.close.bind(handle);
+    handle.close = async () => {
+      await close();
+      await fs.writeFile(${JSON.stringify(closed)}, "closed");
+    };
+    const closedSocket = once(peer, "close");
+    peer.destroy();
+    await closedSocket;
+  }
+  return handle;
+};
+syncBuiltinESMExports();`,
+  );
+  const client = bridge(home, {}, ["--import", preload]);
+  t.after(async () => {
+    await client.close();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+  });
+  assert.equal((await client.initialize()).serverInfo.version, "0.7.0");
+  assert.equal(connections, 2);
+  assert.ok((await lstat(closed)).isFile());
 });
 
 test("an untrusted public runtime cannot block the private listener", { timeout: 30_000 }, async (t) => {
@@ -426,6 +673,8 @@ syncBuiltinESMExports();`,
   const clients = [bridge(home, env, ["--import", preload])];
   t.after(async () => {
     await Promise.all(clients.map((client) => client.close()));
+    await until(async () => !(await lstat(socket).catch(() => undefined)));
+    await rm(legacyDir, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
     await rm(accountHome, { recursive: true, force: true });
   });
@@ -439,9 +688,60 @@ syncBuiltinESMExports();`,
   assert.equal((await lstat(socket)).ino, inode);
 });
 
+test("pre-redaction backends cannot receive settings for a credential-bearing store", { timeout: 30_000 }, async (t) => {
+  const home = await tmp("mg-shared-redaction-");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await copyLegacyStoreFixture(home);
+  assert.equal((await runCli(["migrate"], { home })).code, 0);
+  const records = catalogRecords(home);
+  const source = records[0]!;
+  const credentials = "https://fixture-user:fixture-password@example.test/repo";
+  const p = await endpoint(home);
+  await mkdir(p.dir, { mode: 0o700, recursive: true });
+  for (const [version, protocol, fails] of [
+    ["0.6.5"],
+    ["0.6.5-dirty"],
+    ["0.7.0", `1:${SCHEMA_VERSION}`],
+    ["0.7.0", `1:${SCHEMA_VERSION}`, true],
+  ] as const) {
+    writeCatalogRecords(home, [{ ...source, ...("0.6.5" === version ? { spec: credentials } : { url: credentials }) }]);
+    let receivedSettings = false;
+    const listener = createServer((socket) => {
+      socket.on("data", () => {
+        receivedSettings = true;
+      });
+      socket.write(`${JSON.stringify({ endpoint: p.endpoint, version, protocol })}\n`);
+      if (protocol !== undefined) socket.write(`${JSON.stringify(fails ? { error: credentials } : {})}\n`);
+    });
+    await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
+    await chmod(p.socket, 0o600);
+    const client = bridge(home);
+    try {
+      assert.deepEqual(await client.exited, [1, null]);
+      assert.match(
+        client.stderr(),
+        fails ? /older local MCP backend could not open the store/u : /backend cannot protect legacy source credentials/u,
+      );
+      assert.doesNotMatch(client.stderr(), /fixture-user|fixture-password/u);
+      assert.equal(receivedSettings, false);
+    } finally {
+      await client.close();
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+    }
+  }
+  const current = bridge(home);
+  t.after(() => current.close());
+  await current.initialize();
+  assert.ok(JSON.stringify(await toolList(current)).includes("load_skill"));
+});
+
 for (const version of ["0.6.5", "0.6.5-dirty"]) {
   test(`legacy ${version} serves local sessions and rejects hybrid sessions`, { timeout: 30_000 }, async (t) => {
     const home = await tmp("mg-shared-legacy-limit-");
+    const local = await localSource("legacy-local");
+    t.after(() => rm(local.dir, { recursive: true, force: true }));
+    assert.equal((await runCli(["reindex"], { home })).code, 0);
+    writeCatalogRecords(home, [local.record("legacy-local")]);
     const p = await endpoint(home);
     await mkdir(p.dir, { mode: 0o700, recursive: true });
     const listener = createServer((socket) => {

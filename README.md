@@ -456,13 +456,15 @@ The `margrave/hosted` package exports `handleHostedMcp` only; hosted HTTP goes t
 
 If migration reports a conflict, preserve the store and the backup. Restore a known-good backup at the original path and retry. To recover from verified locks, set `MARGRAVE_HOME` to a new empty directory. Run `margrave lock restore <lockfile>` for the locked Git sources. Register local sources from their original directories. Compare source IDs and Git revisions before pointing servers at the new store.
 
+To roll back, stop Margrave readers and writers. Move the upgraded store aside. Create the original store directory and extract `store.tar` there with ownership, modes, ACLs, and extended attributes preserved. Keep the same absolute path so existing links work. Verify find and load with the previous CLI and verify hosted access before you restart the servers.
+
 ### Legacy credential recovery
 
 Margrave keeps installed skills readable when an older source URL contains HTTPS userinfo, but refuses remote checks and updates for that source. Record its ID, tracking ref, installed commit, and skill selection from `margrave list --json`. The listing omits userinfo. Rotate or revoke the old credential: previous output and backups may contain copies. Configure a Git credential helper, or use SSH, with a URL that contains no credentials.
 
-Before replacing the registration, use a disposable `MARGRAVE_HOME` to install the clean URL with the recorded ref and the same `--skill` options. Compare its installed commit with the recorded commit. If the ref has moved, use `margrave lock restore <lockfile>` in a disposable store to verify an existing credential-free lock for the exact commit and selection. Keep the existing registration if neither method verifies the exact commit. Once verified, remove the old registration and install or restore the verified source. Replacement can briefly interrupt skill access.
+Before replacing the registration, use a disposable `MARGRAVE_HOME` to install the clean URL with the recorded ref and the same `--skill` options. If its commit matches, run `margrave lock export --source <id>` in the disposable store and save the output. If the ref has moved, use an existing credential-free lock for the recorded commit and selection. In a separate empty `MARGRAVE_HOME`, run `margrave lock restore <lockfile>` and confirm the commit and selection. Keep the existing registration until that restore succeeds. Remove the old registration and run the same lock restore in the live store. Replacement can briefly interrupt skill access.
 
-To roll back, stop Margrave readers and writers. Move the upgraded store aside. Create the original store directory and extract `store.tar` there with ownership, modes, ACLs, and extended attributes preserved. Keep the same absolute path so existing links work. Verify find and load with the previous CLI and verify hosted access before you restart the servers.
+When upgrading an MCP deployment with legacy credentials, close the clients for that store and wait for its old backend to exit before reconnecting. The current bridge refuses to use an older backend for a store with legacy credentials. If the catalog changes during a session with an older backend, the bridge closes the session before forwarding its next reply. Reconnect to check the new catalog.
 
 ## Exit codes
 
