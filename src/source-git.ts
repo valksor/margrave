@@ -102,30 +102,31 @@ export function parseSpec(spec: string): ParsedSpec {
   };
 }
 
+const INVALID_HTTPS_URL = "[invalid HTTPS URL]";
+
 export function sanitizeSourceUrl(value: string): string {
-  if (!/^https:\/\//iu.test(value)) return value;
+  const prefix = /^\s*https:/iu.exec(value);
+  if (null === prefix) return value;
   try {
     const url = new URL(value);
-    if (
-      !url.username &&
-      !url.password &&
-      !value
-        .slice(8)
-        .split(/[/?#\\]/u, 1)[0]!
-        .includes("@")
-    )
-      return value;
+    const authority = value
+      .slice(prefix[0].length)
+      .replace(/^[\\/]+/u, "")
+      .split(/[/?#\\]/u, 1)[0]!;
+    if (!url.username && !url.password && !authority.includes("@")) return /^https:\/\//iu.test(value) ? value : INVALID_HTTPS_URL;
     url.username = "";
     url.password = "";
     return url.toString();
   } catch {
-    return "[invalid HTTPS URL]";
+    return INVALID_HTTPS_URL;
   }
 }
 
 export function rejectSourceCredentials(value: string, legacy = false): void {
-  if (sanitizeSourceUrl(value) !== value) {
+  const safe = sanitizeSourceUrl(value);
+  if (safe !== value) {
     if (legacy) throw new MargraveError("legacy source contains HTTPS userinfo; see Legacy credential recovery in the README");
+    if (INVALID_HTTPS_URL === safe) throw new UsageError("cannot parse HTTPS git URL");
     throw new UsageError("HTTPS source URLs must not contain userinfo; use a Git credential helper or SSH");
   }
 }

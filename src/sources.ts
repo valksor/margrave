@@ -40,7 +40,7 @@ import type { NewEntry, SourceRecord } from "./store-files.ts";
 import { MargraveError, SNAPSHOT_KEY, UsageError, ensureDirs, home, lstatOrMissing } from "./store-files.ts";
 import { deleteSourceSkills, insertSkills, readSources, skillHashes } from "./catalog.ts";
 export type { Ctx } from "./source-files.ts";
-export { checkId, validateUpdateRefSyntax } from "./source-git.ts";
+export { checkId } from "./source-git.ts";
 
 interface InstallResult {
   id: string;
