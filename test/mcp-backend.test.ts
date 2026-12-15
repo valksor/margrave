@@ -439,40 +439,49 @@ syncBuiltinESMExports();`,
   assert.equal((await lstat(socket)).ino, inode);
 });
 
-test("a bridge closes when a legacy listener cannot close its oversized input", { timeout: 30_000 }, async (t) => {
-  const home = await tmp("mg-shared-legacy-limit-");
-  const p = await endpoint(home);
-  await mkdir(p.dir, { mode: 0o700, recursive: true });
-  const listener = createServer((socket) => {
-    socket.pause();
-    socket.write(`${JSON.stringify({ endpoint: p.endpoint, version: "0.6.5" })}\n`);
-    const lines = createInterface({ input: socket });
-    lines.once("line", () => {
-      socket.write('{"ok":true}\n');
-      lines.close();
-      socket.on("data", () => {});
+for (const version of ["0.6.5", "0.6.5-dirty"]) {
+  test(`legacy ${version} serves local sessions and rejects hybrid sessions`, { timeout: 30_000 }, async (t) => {
+    const home = await tmp("mg-shared-legacy-limit-");
+    const p = await endpoint(home);
+    await mkdir(p.dir, { mode: 0o700, recursive: true });
+    const listener = createServer((socket) => {
+      socket.pause();
+      socket.write(`${JSON.stringify({ endpoint: p.endpoint, version })}\n`);
+      const lines = createInterface({ input: socket });
+      lines.once("line", () => {
+        socket.write('{"ok":true}\n');
+        lines.once("line", (line) => {
+          const { id, method } = JSON.parse(line) as { id: number; method: string };
+          assert.equal(method, "initialize");
+          const result = { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "margrave", version } };
+          socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+          lines.close();
+          socket.on("data", () => {});
+          socket.resume();
+        });
+      });
       socket.resume();
     });
-    socket.resume();
+    await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
+    await chmod(p.socket, 0o600);
+    const hosted = bridge(home, {}, [], ["--hosted-url", "https://example.test/mcp"]);
+    const first = bridge(home);
+    t.after(async () => {
+      await Promise.all([hosted.close(), first.close()]);
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+      await rm(p.dir, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    });
+    await hosted.exited;
+    assert.match(hosted.stderr(), /backend is incompatible/u);
+    assert.equal((await first.initialize()).serverInfo.version, version);
+    first.child.stdin.once("error", (error: NodeJS.ErrnoException) => assert.equal(error.code, "EPIPE"));
+    first.child.stdin.write(Buffer.alloc(11 * 1024 * 1024, "x"));
+    await first.exited;
+    assert.equal(first.child.stdin.writableEnded, false);
+    assert.equal(first.child.exitCode, 0, first.stderr());
   });
-  await new Promise<void>((resolve) => listener.listen(p.socket, resolve));
-  await chmod(p.socket, 0o600);
-  const hosted = bridge(home, {}, [], ["--hosted-url", "https://example.test/mcp"]);
-  const first = bridge(home);
-  t.after(async () => {
-    await Promise.all([hosted.close(), first.close()]);
-    await new Promise<void>((resolve) => listener.close(() => resolve()));
-    await rm(p.dir, { recursive: true, force: true });
-    await rm(home, { recursive: true, force: true });
-  });
-  await hosted.exited;
-  assert.match(hosted.stderr(), /backend is incompatible/u);
-  first.child.stdin.once("error", (error: NodeJS.ErrnoException) => assert.equal(error.code, "EPIPE"));
-  first.child.stdin.write(Buffer.alloc(11 * 1024 * 1024, "x"));
-  await first.exited;
-  assert.equal(first.child.stdin.writableEnded, false);
-  assert.equal(first.child.exitCode, 0, first.stderr());
-});
+}
 
 test("an oversized MCP input closes only that bridge even if stdin remains open", { timeout: 30_000 }, async (t) => {
   const home = await tmp("mg-shared-message-limit-");

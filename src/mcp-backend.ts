@@ -301,7 +301,8 @@ async function connectBackend(p: Paths, hybrid: boolean): Promise<{ socket: Sock
     try {
       const greeting = greetingSchema.parse(JSON.parse(await readLine(candidate)));
       if (greeting.endpoint !== p.endpoint) throw new Error("local MCP backend endpoint does not match this store");
-      // The first shared backend identified its local-only contract by package version.
+      // 51db05e introduced this version-only greeting after the v0.6.5 tag and before v0.7.0.
+      // Keep local bridges compatible while those interim backends can still be running.
       const protocol = greeting.protocol ?? (!hybrid && /^0\.6\.5(?:-dirty)?$/.test(greeting.version) ? "1:4" : undefined);
       if (protocol !== IPC_PROTOCOL)
         throw new Error(
