@@ -94,6 +94,8 @@ test("every pushed commit is checked as it holds its files, not as the working t
     second.lines.some((found) => /^since \S+, 2 commit\(s\) add no changelog fragment/u.test(found)),
     second.lines.join("\n"),
   );
+  // The report ends with what to do about it.
+  assert.equal(second.lines.at(-1), DOCUMENT(head), second.lines.join("\n"));
   // The same push when the remote already has the first commit.
   const known = `refs/heads/master ${head} refs/heads/master ${r.start}\n`;
   assert.deepEqual(await checkPush(r.dir, known), second);
@@ -129,9 +131,11 @@ test("a commit that deletes a file and changes another is read by what it holds,
   );
 });
 
-/** The last line of a report that names a commit below the tip. */
-const REWRITE = (tip: string) =>
-  `A commit below the tip of ${tip.slice(0, 10)} holds it. To change what that commit holds, rewrite it before the push. LEFTHOOK_EXCLUDE=push git push sends it as it is.`;
+/** The last line of a report that names a commit below the tip, for a secret and for a document. */
+const SECRET = (tip: string) =>
+  `A commit below the tip of ${tip.slice(0, 10)} holds a secret. To leave it out of the push, rewrite that commit before you push, and rotate the secret if that commit ever left this machine. LEFTHOOK_EXCLUDE=push git push would publish it.`;
+const DOCUMENT = (tip: string) =>
+  `A commit below the tip of ${tip.slice(0, 10)} holds a document that directs agents. To change what that commit holds, rewrite it before the push. LEFTHOOK_EXCLUDE=push git push sends it as it is.`;
 
 test("a secret in a fragment that a later commit repairs is still found, in the commit that holds it", async (t) => {
   const r = await repository(t);
@@ -146,18 +150,31 @@ test("a secret in a fragment that a later commit repairs is still found, in the 
   assert.deepEqual(report.lines, [
     `markdown scan: nothing found in 3 file(s).`,
     `${name}:5: a token or key is not published in the changelog, at ${leaked.slice(0, 10)}`,
-    REWRITE(repaired),
+    SECRET(repaired),
   ]);
 });
 
-test("a wrong file name that the next commit repairs by a rename does not stop the push", async (t) => {
-  const r = await repository(t);
-  const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
-  await r.commit("add a fragment with a wrong name", { "changelog/wrong-name.md": text("A fix.") });
-  rmSync(join(r.dir, "changelog/wrong-name.md"));
-  const repaired = await r.commit("rename the fragment", { "changelog/2026-12-16-a-fix.md": text("A fix.") });
-  assert.deepEqual(await checkPush(r.dir, line("master", repaired)), { lines: ["markdown scan: nothing found in 3 file(s)."], ok: true });
-});
+const FRAGMENT = "---\ntype: fix\n---\n\nA fix.\n";
+
+// Both documents promise all three: below the tip a repaired name, shape or link does not stop the push.
+for (const [what, wrong, repair, remove] of [
+  ["a wrong file name", { "changelog/wrong-name.md": FRAGMENT }, { "changelog/2026-12-16-a-fix.md": FRAGMENT }, "wrong-name.md"],
+  ["a wrong shape", { "changelog/2026-12-16-a-fix.md": "A fix.\n" }, { "changelog/2026-12-16-a-fix.md": FRAGMENT }, undefined],
+  [
+    "a link",
+    { "changelog/2026-12-16-a-fix.md": "---\ntype: fix\n---\n\nA fix. Read more at https://example.org/fix.\n" },
+    { "changelog/2026-12-16-a-fix.md": FRAGMENT },
+    undefined,
+  ],
+] as const) {
+  test(`${what} that the next commit repairs does not stop the push`, async (t) => {
+    const r = await repository(t);
+    await r.commit("add a fragment", wrong);
+    if (remove) rmSync(join(r.dir, "changelog", remove));
+    const repaired = await r.commit("repair the fragment", repair);
+    assert.deepEqual(await checkPush(r.dir, line("master", repaired)), { lines: ["markdown scan: nothing found in 3 file(s)."], ok: true });
+  });
+}
 
 test("a secret in CHANGELOG.md that a later commit repairs is still found, in the commit that holds it", async (t) => {
   const r = await repository(t);
@@ -173,7 +190,7 @@ test("a secret in CHANGELOG.md that a later commit repairs is still found, in th
   assert.deepEqual(report.lines, [
     `markdown scan: nothing found in 4 file(s).`,
     `CHANGELOG.md:4: a token or key is not published in the changelog, at ${leaked.slice(0, 10)}`,
-    REWRITE(repaired),
+    SECRET(repaired),
   ]);
 });
 

@@ -233,6 +233,17 @@ test("a quoted name and a name after a hyphen are assigned secrets too, and a wo
   assert.equal(found.output.includes(value), false, found.output);
 });
 
+test("a hyphenated word that ends in a key's name and reads like an assignment is refused too, on purpose", async (t) => {
+  const r = await repository(t);
+  // The rule cannot tell "X-Api-Key: <value>" from this sentence, so it refuses both. The README says how to write around it.
+  await r.commit("add a fragment", {
+    "changelog/2026-12-16-sort.md": "---\ntype: improvement\n---\n\nThe sort-key: alphabetical-ordering is now the default.\n",
+  });
+  const found = check(r.dir, r.first);
+  assert.equal(found.status, 1);
+  assert.ok(found.output.includes("changelog/2026-12-16-sort.md:5: an assigned secret is not published"), found.output);
+});
+
 test("with CHANGELOG_AT the files are read as that commit holds them, not as the working tree has them", async (t) => {
   const r = await repository(t);
   const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;

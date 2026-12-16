@@ -43,8 +43,8 @@ const below = (repo, commit, remote) =>
 
 /**
  * What one commit below a tip holds that must not be pushed: a finding in a file agents read, or a secret in a changelog
- * file. `reported` holds the reasons why nothing could be scanned that were reported already: without the vendored
- * ripwire every commit would say the same.
+ * file. `secret` says whether a secret is among them. `reported` holds the reasons why nothing could be scanned that
+ * were reported already: without the vendored ripwire every commit would say the same.
  */
 const belowFindings = async (repo, sha, reported) => {
   const label = sha.slice(0, 10);
@@ -56,10 +56,19 @@ const belowFindings = async (repo, sha, reported) => {
     if (!reason || !reported.has(reason)) lines.push(...(reason ? [`markdown scan: ${reason}`] : findings));
     if (reason) reported.add(reason);
   }
-  const changelog = touched.filter(isChangelogFile);
-  lines.push(...secretFindings(repo, sha, changelog).map((found) => `${found}, at ${label}`));
-  return lines;
+  const secrets = secretFindings(repo, sha, touched.filter(isChangelogFile));
+  lines.push(...secrets.map((found) => `${found}, at ${label}`));
+  return { lines, secret: 0 < secrets.length };
 };
+
+/**
+ * What to do about a commit below a tip that must not be pushed. A rewrite changes what the push sends. A secret may
+ * have to be rotated as well, and the way out of the checks would publish it.
+ */
+const wayForward = (tip, secret) =>
+  secret
+    ? `A commit below the tip of ${tip.slice(0, 10)} holds a secret. To leave it out of the push, rewrite that commit before you push, and rotate the secret if that commit ever left this machine. LEFTHOOK_EXCLUDE=push git push would publish it.`
+    : `A commit below the tip of ${tip.slice(0, 10)} holds a document that directs agents. To change what that commit holds, rewrite it before the push. LEFTHOOK_EXCLUDE=push git push sends it as it is.`;
 
 /** What one pushed tip fails, as lines to print: the changelog check up to the tip, the scan of the tip, and what the commits below it hold. */
 const tipFindings = async (repo, commit, remote) => {
@@ -76,18 +85,16 @@ const tipFindings = async (repo, commit, remote) => {
   // A reason the tip's scan reported is not repeated for a commit below it.
   const reported = new Set(tip.reason ? [tip.reason] : []);
   let held = 0;
+  let secret = false;
   for (const sha of below(repo, commit, remote)) {
     const found = await belowFindings(repo, sha, reported);
-    if (0 < found.length) {
-      lines.push(...found);
+    if (0 < found.lines.length) {
+      lines.push(...found.lines);
       held += 1;
+      secret ||= found.secret;
     }
   }
-  if (0 < held) {
-    lines.push(
-      `A commit below the tip of ${commit.slice(0, 10)} holds it. To change what that commit holds, rewrite it before the push. LEFTHOOK_EXCLUDE=push git push sends it as it is.`,
-    );
-  }
+  if (0 < held) lines.push(wayForward(commit, secret));
   return { lines, ok: 0 === checked.status && tip.ok && 0 === held };
 };
 

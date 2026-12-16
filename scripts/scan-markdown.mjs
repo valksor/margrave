@@ -124,7 +124,6 @@ export async function scanMarkdown(repo, { binary = join(repo, "vendor", "ripwir
   return { findings, files: list.length };
 }
 
-/** `scanMarkdown` as lines to print, and whether the scan passed. */
 /** `scanMarkdown` as lines to print, whether the scan passed, and the reason nothing could be scanned, when there is one. */
 export async function scanReport(repo, options) {
   const { findings, reason, files } = await scanMarkdown(repo, options);

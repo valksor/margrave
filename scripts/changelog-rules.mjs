@@ -6,8 +6,8 @@ import { filesAt } from "./files-at.mjs";
 /**
  * The rules of the changelog's text: the name and the shape a fragment has, and what a fragment and `CHANGELOG.md` must
  * not hold. `pnpm lint` applies them to the working tree through `scripts/check-changelog.mjs`, and the pre-push hook
- * applies them to each commit it sends through `scripts/check-push.mjs`. The README of the `changelog/` folder says the
- * same in words.
+ * applies them to each tip it pushes through `scripts/check-push.mjs`. Below a tip the hook applies the secret rules
+ * only. The README of the `changelog/` folder says the same in words.
  */
 
 export const FOLDER = "changelog";
@@ -33,10 +33,10 @@ const SECRETS = [
   ["a web token", /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/u],
   ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/u],
   ["a password in a URL", /[^\s/:@]+:[^\s/@]+@/u],
-  // A name in any case, at the start of a word, after a prefix such as DB_, or after a hyphen as in X-Api-Key, quoted
-  // or not, then `=` or `:` and a value of twelve characters without a space. A word that merely ends in "key" is no
-  // name: the name has to begin the word.
-  ["an assigned secret", /(?:^|[^\w]|(?<=-))(?:[A-Z0-9]+_)*(?:KEY|TOKEN|SECRET|PASSWORD)["']?\s*[=:]\s*["']?\S{12,}/iu],
+  // A name in any case, where a word begins: at the start of a word, after a prefix such as DB_, or right after a
+  // hyphen, as in X-Api-Key, because a hyphen is no word character. Quoted or not, then `=` or `:` and a value of twelve
+  // characters without a space. A word that merely ends in "key" is no name.
+  ["an assigned secret", /(?:^|[^\w])(?:[A-Z0-9]+_)*(?:KEY|TOKEN|SECRET|PASSWORD)["']?\s*[=:]\s*["']?\S{12,}/iu],
   ["a home-directory path", /\/(?:Users|home)\/[A-Za-z0-9._-]+|[A-Z]:\\Users\\[A-Za-z0-9._-]+/u],
 ];
 
@@ -112,9 +112,9 @@ export const formatFindings = (repo, commit) =>
 /**
  * The secrets in the changelog files at `paths`, as `commit` holds them. The pre-push hook reads each commit below a tip
  * this way: a wrong name, a wrong shape or a link that a later commit repaired is no reason to stop a push, and a secret
- * is, because it stays in the history that is pushed.
+ * is, because it stays in the history that is pushed. Only `paths` are read, and most commits touch none.
  */
-export const secretFindings = (repo, commit, paths) =>
-  changelogFiles(repo, commit)
-    .filter(({ path }) => paths.includes(path))
-    .flatMap(({ path, text }) => secretLines(path, text));
+export const secretFindings = (repo, commit, paths) => {
+  if (0 === paths.length) return [];
+  return filesAt(repo, commit, [...paths]).flatMap((file, index) => secretLines(paths[index], file.toString("utf8")));
+};
