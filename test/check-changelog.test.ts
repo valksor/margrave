@@ -85,10 +85,22 @@ test("text with a mention, an issue reference, a link in any form, or HTML is na
     "changelog/2026-12-16-reference.md": text("See [the guide][1].\n\n[1]: https://example.org"),
     "changelog/2026-12-16-address.md": text("Read https://example.org/guide."),
     "changelog/2026-12-16-html.md": text("Now <b>faster</b>."),
+    "changelog/2026-12-16-bracket.md": text("Broken <> markup."),
+    "changelog/2026-12-16-spaced.md": text("Tag < b> shapes."),
   });
   const found = check(r.dir, r.first);
   assert.equal(found.status, 1);
-  for (const name of ["mention.md", "issue.md", "cross.md", "link.md", "reference.md", "address.md", "html.md"]) {
+  for (const name of [
+    "mention.md",
+    "issue.md",
+    "cross.md",
+    "link.md",
+    "reference.md",
+    "address.md",
+    "html.md",
+    "bracket.md",
+    "spaced.md",
+  ]) {
     assert.ok(found.output.includes(`changelog/2026-12-16-${name}: the release notes publish the text as written`), found.output);
   }
   // The message names what matched, so the author of a longer fragment need not search for it.
