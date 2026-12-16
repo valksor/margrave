@@ -1,0 +1,111 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+
+/**
+ * `node scripts/check-changelog.mjs`, the last step of `pnpm lint`. Each change adds a fragment to the `changelog/`
+ * folder (see its README). The check names a fragment with a wrong name or format, and commits that change the
+ * repository and add no fragment: the commits of a push to `master` (the workflow sets CHANGELOG_SINCE to where the
+ * push started), or the commits of the branch that are not on `origin/master` yet.
+ */
+
+const FOLDER = "changelog";
+const NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u;
+const TEXT = /^---\ntype: (?:feature|improvement|fix|security|chore)\n---\n\n\S[^\n]*\n(?:\n\S[^\n]*\n)*$/u;
+/** Dependabot's commits carry no fragment. The full identity is matched, so a commit that merely shares the name is not exempt. */
+const DEPENDABOT = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>";
+
+const git = (repo, args) => {
+  const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  if (result.error || 0 !== result.status) {
+    throw new Error(`git ${args.join(" ")}: ${(result.stderr || result.error?.message || "").trim()}`);
+  }
+  return result.stdout;
+};
+const lines = (text) => text.split("\n").filter((line) => "" !== line);
+
+/** What is wrong with the fragment `name` that holds `text`, or nothing. */
+const fragmentFindings = (name, text) => {
+  if (!NAME.test(name)) return [`changelog/${name}: name it YYYY-MM-DD-<slug>.md`];
+  if (!TEXT.test(text)) return [`changelog/${name}: write the type block, one empty line, then the text`];
+  return [];
+};
+
+/** Every fragment the repository tracks. `git ls-files` lists what CI sees: a stray local file such as .DS_Store is not one. */
+const formatFindings = (repo) =>
+  lines(git(repo, ["ls-files", "--", `${FOLDER}/`]))
+    .filter((path) => `${FOLDER}/README.md` !== path)
+    .flatMap((path) => fragmentFindings(basename(path), readFileSync(join(repo, path), "utf8")));
+
+/** Where the checked commits start: the workflow's CHANGELOG_SINCE, or the tip of master on the remote. */
+const base = (repo) => {
+  const since = process.env.CHANGELOG_SINCE;
+  if (!since) {
+    const known = spawnSync("git", ["rev-parse", "--verify", "--quiet", "origin/master^{commit}"], { cwd: repo });
+    if (0 !== known.status) {
+      throw new Error(
+        "origin/master is not available here, so there is nothing to compare the commits with. Fetch master, or set CHANGELOG_SINCE to the commit the push started from.",
+      );
+    }
+    return { name: "origin/master", revision: "origin/master" };
+  }
+  // Only a full commit name goes on to the other git calls, so a value that starts with `-` is never read as an option.
+  // There is no fallback on purpose: on master the fallback range is empty and would pass a push without a fragment.
+  const unusable = () =>
+    `CHANGELOG_SINCE (${since}) is not a commit before HEAD. The workflow sets it to where a push to master started; it is not something a fragment can fix.`;
+  let revision;
+  try {
+    revision = git(repo, ["rev-parse", "--verify", "--end-of-options", `${since}^{commit}`]).trim();
+  } catch {
+    throw new Error(unusable());
+  }
+  // A commit that shares no ancestor with HEAD, or none that is an ancestor of it, is not where a push to master started.
+  const before = spawnSync("git", ["merge-base", revision, "HEAD"], { cwd: repo, encoding: "utf8" });
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(revision) || 0 !== before.status || revision !== before.stdout.trim()) {
+    throw new Error(unusable());
+  }
+  return { name: revision.slice(0, 10), revision };
+};
+
+/** The commits since the base that change the repository and add no fragment, as findings. Dependabot's commits are left out. */
+const rangeFindings = (repo, { name, revision }) => {
+  const commits = lines(git(repo, ["log", "--no-merges", "--format=%H%x09%an <%ae>%x09%s", `${revision}..HEAD`])).map((line) => {
+    const [sha, author, subject] = line.split("\t");
+    return { sha, author, subject };
+  });
+  const ours = commits.filter((commit) => DEPENDABOT !== commit.author);
+  if (0 === ours.length) return [];
+
+  const folder = (filter) =>
+    lines(git(repo, ["diff", "--name-only", "--no-renames", filter, `${revision}...HEAD`, "--", `${FOLDER}/`])).map((path) =>
+      basename(path),
+    );
+  const everywhere = () => lines(git(repo, ["diff", "--name-only", "--no-renames", `${revision}...HEAD`]));
+
+  // With --no-renames a rename shows as a removal and an addition, which is how a wrong file name is repaired.
+  if (0 < folder("--diff-filter=A").filter((path) => NAME.test(path)).length) return [];
+  // This rule relies on the format check above: only because every file under changelog/ is a well-formed fragment can
+  // a change there count. A push that only removes fragments fails, and so does a change outside changelog/ that only
+  // edits an old fragment.
+  if (everywhere().every((path) => path.startsWith(`${FOLDER}/`)) && 0 < folder("--diff-filter=AM").length) return [];
+
+  const edited = 0 < folder("--diff-filter=M").length;
+  const list = ours.map((commit) => `${commit.sha.slice(0, 10)} "${commit.subject}"`).join(", ");
+  const why = edited ? " They edit a fragment but add none, and the release notes list only fragments a release adds." : "";
+  return [
+    `since ${name}, ${ours.length} commit(s) add no changelog fragment: ${list}.${why} Add changelog/YYYY-MM-DD-<slug>.md; the format is in changelog/README.md.`,
+  ];
+};
+
+let findings = [];
+try {
+  const repo = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
+  findings = [...formatFindings(repo), ...rangeFindings(repo, base(repo))];
+} catch (error) {
+  findings = [error.message];
+}
+for (const finding of findings) console.error(finding);
+if (0 < findings.length) {
+  console.error(`The changelog check reported ${findings.length} finding(s).`);
+  process.exitCode = 1;
+}

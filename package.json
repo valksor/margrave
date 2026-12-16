@@ -38,7 +38,7 @@
     "test:unit": "c8 --check-coverage --100 --all --src src --include 'src/**/*.ts' --reporter=text --reporter=lcov node --import ./test/isolate-store.ts --import ./test/no-vendored-ripwire.ts --test test/",
     "test:codeql": "node scripts/test-codeql.mjs",
     "test:mutation": "node scripts/test-mutation.mjs",
-    "lint": "oxlint --type-aware --type-check",
+    "lint": "oxlint --type-aware --type-check && node scripts/check-changelog.mjs",
     "lint:fix": "oxlint --type-aware --fix",
     "format": "prettier --write . --no-cache",
     "format:check": "prettier --check . --no-cache",

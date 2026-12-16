@@ -36,7 +36,7 @@ Contributions to margrave are welcome.
 - `pnpm test` - Run the coverage tests and the local CodeQL scan
 - `pnpm test:unit` - Run the tests under c8 (`node --test test/`; no network, temporary `MARGRAVE_HOME`). It fails when line, branch, function, or statement coverage of `src/` is below 100%. The coverage gate needs a non-root user, because the tests that need unreadable files skip as root. The run also writes `coverage/lcov.info`, which CI uploads to Coveralls
 - `pnpm test:codeql` - Scan JavaScript, TypeScript, and GitHub Actions with CodeQL. Each finding prints as an error and fails the command
-- `pnpm lint` - Check the code with oxlint, including type-aware rules and type errors in the linted files (via tsrs-lint)
+- `pnpm lint` - Check the code with oxlint, including type-aware rules and type errors in the linted files (via tsrs-lint), then run the changelog check, `node scripts/check-changelog.mjs`
 - `pnpm lint:fix` - Apply oxlint's automatic fixes
 - `pnpm format` - Format all files with prettier
 - `pnpm format:check` - Check formatting without writing
@@ -67,17 +67,25 @@ Keep the cache disabled for `pnpm test:unit` because cached code can reduce [V8 
 ```
 src/          # TypeScript sources (cli.ts is the entry point)
 test/         # node:test tests; helpers.ts holds a fake ripwire for scan tests
-scripts/      # ensure-ripwire.mjs: fetches the pinned ripwire; build-sea.mjs: builds the standalone executable
+scripts/      # ensure-ripwire.mjs: fetches the pinned ripwire; build-sea.mjs: builds the standalone executable; check-changelog.mjs: the changelog check
+changelog/    # one fragment per change; README.md has the format
 ```
 
 Tests use a fake ripwire, so they do not depend on the ripwire you have installed.
 
+## Changelog
+
+Each feature adds one fragment, `changelog/YYYY-MM-DD-<slug>.md`, in the push that lands it, including a fix, a security fix, and a tooling change. A push that lands several features adds several. The format and the types are in [changelog/README.md](changelog/README.md).
+
+The changelog check runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, and on a push to `master` or a pull request that changes the repository and adds no fragment. Commits by Dependabot need none. When a push to `master` fails the check, add the fragment in a new commit and push again: the next release ships with its notes. The check sees that a fragment was added. Whether each feature has its own fragment is checked in review.
+
 ## Pull requests
 
 1. Branch from `master` and keep each pull request to one change.
-2. Add or update tests for the behavior you change.
-3. Make sure `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`, and `pnpm knip` pass.
-4. Fill in the pull request template.
+2. Add a changelog fragment for the change.
+3. Add or update tests for the behavior you change.
+4. Make sure `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`, and `pnpm knip` pass.
+5. Fill in the pull request template.
 
 By contributing you agree that your contribution is licensed under the project's [BSD-3-Clause license](LICENSE).
 

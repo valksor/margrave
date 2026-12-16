@@ -27,6 +27,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # The changelog check compares the pushed commits with the history and with master.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Lint GitHub Actions workflows
@@ -46,7 +48,13 @@ jobs:
         continue-on-error: true
         run: pnpm audit --audit-level=high
 
+      # The changelog check at the end of pnpm lint reads CHANGELOG_SINCE, the commit a push to
+      # master started from. A pull request or a push to a feature branch leaves it empty, and
+      # the check compares the commits with master instead. The value goes through the
+      # environment, never through ${{ }} inside the script.
       - name: Run linter
+        env:
+          CHANGELOG_SINCE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.before || '' }}
         run: pnpm lint
 
       - name: Check formatting

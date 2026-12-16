@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { git, tmp } from "./helpers.ts";
+
+const SCRIPT = fileURLToPath(new URL("../scripts/check-changelog.mjs", import.meta.url));
+const DEPENDABOT = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>";
+const FRAGMENT = "---\ntype: fix\n---\n\nThe archive retries a failed upload.\n";
+const FRAGMENT_FILE = "changelog/2026-12-16-archive.md";
+const CODE = (line: number) => `export const a = ${line};\n`;
+
+type Files = Record<string, string | null>;
+
+/** The check, run in `repo` the way CI has it: `since` is the workflow's CHANGELOG_SINCE, or the variable is absent. */
+function check(repo: string, since?: string): { status: number | null; output: string } {
+  // The script ignores the global and system git configuration, as the `git` wrapper of the tests does, and reads no GITHUB_* variable.
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  for (const key of Object.keys(env)) if (key.startsWith("GITHUB_")) delete env[key];
+  delete env.CHANGELOG_SINCE;
+  if (undefined !== since) env.CHANGELOG_SINCE = since;
+  const result = spawnSync(process.execPath, [SCRIPT], { cwd: repo, env, encoding: "utf8" });
+  return { status: result.status, output: result.stderr };
+}
+
+/** A repository on `master` whose `origin/master` is its first commit. `commit` returns the new HEAD. */
+async function repository(t: TestContext) {
+  const dir = await tmp("margrave-changelog-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await git(dir, "init", "-q", "-b", "master");
+  const put = (files: Files) => {
+    for (const [file, content] of Object.entries(files)) {
+      const at = join(dir, file);
+      if (null === content) rmSync(at);
+      else {
+        mkdirSync(dirname(at), { recursive: true });
+        writeFileSync(at, content);
+      }
+    }
+  };
+  const head = async () => (await git(dir, "rev-parse", "HEAD")).trim();
+  const commit = async (subject: string, files: Files = {}, author?: string) => {
+    put(files);
+    await git(dir, "add", "-A");
+    await git(dir, "commit", "-q", ...(author ? ["--author", author] : []), "-m", subject);
+    return head();
+  };
+  /** What the remote holds for `master`: `HEAD` of the current checkout unless another commit is named. */
+  const origin = (at = "HEAD") => git(dir, "update-ref", "refs/remotes/origin/master", at);
+  const first = await commit("start", { "changelog/README.md": "# Changelog fragments\n", "src/a.ts": CODE(1) });
+  await origin();
+  return { dir, first, head, commit, origin };
+}
+
+test("the format check names a fragment with a wrong name, type, or text and ignores what git does not track", async (t) => {
+  const r = await repository(t);
+  await r.commit("add fragments", {
+    [FRAGMENT_FILE]: FRAGMENT,
+    "changelog/bad.md": FRAGMENT,
+    "changelog/2026-12-16-hotfix.md": FRAGMENT.replace("fix", "hotfix"),
+    "changelog/2026-12-16-empty.md": "---\ntype: fix\n---\n\n",
+  });
+  // Files that git does not track are not fragments, and README.md is not one either.
+  writeFileSync(join(r.dir, "changelog", ".DS_Store"), "stray\n");
+  writeFileSync(join(r.dir, "changelog", "notes.txt"), "stray\n");
+  const found = check(r.dir, r.first);
+  assert.equal(found.status, 1);
+  for (const naming of ["changelog/bad.md: name it", "hotfix.md: write", "empty.md: write"]) {
+    assert.ok(found.output.includes(naming), found.output);
+  }
+  assert.doesNotMatch(found.output, /archive\.md|README/u);
+});
+
+test("a push to master that changes the repository passes with a fragment and is named without one", async (t) => {
+  const r = await repository(t);
+  const added = await r.commit("add a fragment", { "src/a.ts": CODE(2), [FRAGMENT_FILE]: FRAGMENT });
+  assert.equal(check(r.dir, r.first).status, 0);
+  await r.commit("change code", { "src/a.ts": CODE(3) });
+  const found = check(r.dir, added);
+  assert.equal(found.status, 1);
+  assert.match(found.output, /since \w+, 1 commit\(s\) add no changelog fragment: \w+ "change code"\. Add changelog/u);
+});
+
+test("a push that only repairs fragments passes: it edits one, edits the README, or repairs a wrong name", async (t) => {
+  const r = await repository(t);
+  let previous = await r.commit("add a fragment", { "src/a.ts": CODE(2), [FRAGMENT_FILE]: FRAGMENT });
+  await r.commit("repair the text", { [FRAGMENT_FILE]: FRAGMENT.replace("retries", "resumes") });
+  assert.equal(check(r.dir, previous).status, 0);
+  previous = await r.commit("document the format", { "changelog/README.md": "# Changelog fragments\n\nMore.\n" });
+  assert.equal(check(r.dir, previous).status, 0);
+  previous = await r.commit("wrong name", { [FRAGMENT_FILE]: null, "changelog/renamed.md": FRAGMENT });
+  await r.commit("repair the name", { "changelog/renamed.md": null, "changelog/2026-12-16-renamed.md": FRAGMENT });
+  assert.equal(check(r.dir, previous).status, 0);
+});
+
+test("a change outside changelog/ that only edits an old fragment fails and says that a new fragment is needed", async (t) => {
+  const r = await repository(t);
+  const previous = await r.commit("add a fragment", { "src/a.ts": CODE(2), [FRAGMENT_FILE]: FRAGMENT });
+  await r.commit("change code", { "src/a.ts": CODE(3), [FRAGMENT_FILE]: FRAGMENT.replace("retries", "resumes") });
+  const found = check(r.dir, previous);
+  assert.equal(found.status, 1);
+  assert.match(found.output, /They edit a fragment but add none/u);
+});
+
+test("a push that only removes fragments fails, also when it changes code outside changelog/", async (t) => {
+  const r = await repository(t);
+  let previous = await r.commit("add a fragment", { "src/a.ts": CODE(2), [FRAGMENT_FILE]: FRAGMENT });
+  await r.commit("remove it", { [FRAGMENT_FILE]: null });
+  assert.equal(check(r.dir, previous).status, 1);
+  previous = await r.commit("add it again", { [FRAGMENT_FILE]: FRAGMENT });
+  await r.commit("remove it and change code", { [FRAGMENT_FILE]: null, "src/a.ts": CODE(3) });
+  assert.equal(check(r.dir, previous).status, 1);
+});
+
+test("a fragment that a range adds and deletes again does not count, and a range with no commits passes", async (t) => {
+  const r = await repository(t);
+  await r.commit("add a fragment", { "src/a.ts": CODE(2), [FRAGMENT_FILE]: FRAGMENT });
+  const removed = await r.commit("remove it", { [FRAGMENT_FILE]: null });
+  assert.equal(check(r.dir, r.first).status, 1);
+  assert.equal(check(r.dir, removed).status, 0);
+});
+
+test("without origin/master and without CHANGELOG_SINCE the check says so in its own words", async (t) => {
+  const r = await repository(t);
+  await git(r.dir, "update-ref", "-d", "refs/remotes/origin/master");
+  const found = check(r.dir);
+  assert.equal(found.status, 1);
+  assert.match(found.output, /origin\/master is not available here/u);
+});
+
+test("Dependabot's commits pass alone, its name with another email does not, and a mixed push names only the human commit", async (t) => {
+  const r = await repository(t);
+  const bot = await r.commit("Bump the actions group", { "package.json": "{}\n" }, DEPENDABOT);
+  assert.equal(check(r.dir, r.first).status, 0);
+  const named = await r.commit("Bump the lockfile", { "package.json": '{ "v": 2 }\n' }, "dependabot[bot] <nobody@example.org>");
+  assert.equal(check(r.dir, bot).status, 1);
+  await r.commit("Bump the dev dependencies", { "package.json": '{ "v": 3 }\n' }, DEPENDABOT);
+  await r.commit("change code", { "src/a.ts": CODE(2) });
+  const mixed = check(r.dir, named);
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.output, /since \w+, 1 commit\(s\) add no changelog fragment: \w+ "change code"\./u);
+  assert.doesNotMatch(mixed.output, /Bump/u);
+});
+
+test("CHANGELOG_SINCE that is not a commit before HEAD fails in its own words", async (t) => {
+  const r = await repository(t);
+  await git(r.dir, "checkout", "-q", "--orphan", "elsewhere");
+  await r.commit("on another root", { "other.txt": "x\n" });
+  const outside = await r.head();
+  await git(r.dir, "checkout", "-q", "master");
+  for (const value of ["0".repeat(40), "--upload-pack=x", outside]) {
+    const found = check(r.dir, value);
+    assert.equal(found.status, 1);
+    assert.match(found.output, /CHANGELOG_SINCE \(.+\) is not a commit before HEAD\. The workflow sets it/u);
+  }
+});
+
+test("a pull request checkout is flagged without a fragment and passes with one, also after master moved on", async (t) => {
+  const r = await repository(t);
+  await git(r.dir, "checkout", "-q", "-b", "feature/pr");
+  await r.commit("pull request work", { "src/a.ts": CODE(2) });
+  const merge = async () => {
+    await git(r.dir, "checkout", "-q", "--detach", "origin/master");
+    await git(r.dir, "merge", "-q", "--no-ff", "-m", "Merge pull request #9 from feature/pr", "feature/pr");
+    return r.head();
+  };
+  // A pull request leaves CHANGELOG_SINCE empty: the check compares with origin/master.
+  assert.equal(check(r.dir, "").status, 1);
+  await git(r.dir, "checkout", "-q", "feature/pr");
+  await r.commit("add a fragment", { [FRAGMENT_FILE]: FRAGMENT });
+  const merged = await merge();
+  assert.equal(check(r.dir, "").status, 0);
+  await git(r.dir, "checkout", "-q", "master");
+  await r.commit("master moved on", { "src/a.ts": CODE(3) });
+  await r.origin();
+  await git(r.dir, "checkout", "-q", "--detach", merged);
+  assert.equal(check(r.dir, "").status, 0);
+});
+
+test("a feature branch is flagged without a fragment on its push and in a local run", async (t) => {
+  const r = await repository(t);
+  await git(r.dir, "checkout", "-q", "-b", "feature/work");
+  await r.commit("feature work", { "src/a.ts": CODE(2) });
+  // A push to a feature branch leaves CHANGELOG_SINCE empty; a local run has no such variable.
+  assert.equal(check(r.dir, "").status, 1);
+  assert.equal(check(r.dir).status, 1);
+  await r.commit("add a fragment", { [FRAGMENT_FILE]: FRAGMENT });
+  assert.equal(check(r.dir, "").status, 0);
+  assert.equal(check(r.dir).status, 0);
+});
+
+test("a branch without a fragment that is merged locally is flagged with its own commit", async (t) => {
+  const r = await repository(t);
+  await git(r.dir, "checkout", "-q", "-b", "feature/merged");
+  await r.commit("merged work", { "src/a.ts": CODE(2) });
+  await git(r.dir, "checkout", "-q", "master");
+  await git(r.dir, "merge", "-q", "--no-ff", "-m", "Merge branch 'feature/merged'", "feature/merged");
+  const found = check(r.dir, r.first);
+  assert.equal(found.status, 1);
+  assert.match(found.output, /since \w+, 1 commit\(s\) add no changelog fragment: \w+ "merged work"/u);
+});
