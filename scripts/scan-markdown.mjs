@@ -30,7 +30,8 @@ const MISSING =
 const DECODER = new TextDecoder("utf-8", { fatal: true });
 
 const run = promisify(execFile);
-const git = (repo, args) => execFileSync("git", args, { cwd: repo, maxBuffer: LIMIT });
+/** A git call on the repository. One that fails is reported by the caller, without git's own error line. */
+const git = (repo, args) => execFileSync("git", args, { cwd: repo, maxBuffer: LIMIT, stdio: ["ignore", "pipe", "ignore"] });
 
 /** The files agents read: Markdown in any of its extensions, and the two agent configuration files. */
 const isAgentFile = (file) => /\.(?:mdx?|mdc)$/u.test(file) || /(?:^|\/)\.(?:mcp\.json|cursorrules)$/u.test(file);

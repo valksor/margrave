@@ -31,6 +31,8 @@ const below = (repo, commit, remote) =>
   execFileSync("git", remote && !NOTHING.test(remote) ? ["rev-list", commit, `^${remote}`] : ["rev-list", commit, "--not", "--remotes"], {
     cwd: repo,
     encoding: "utf8",
+    // A failed call is reported below in one line, without git's own.
+    stdio: ["ignore", "pipe", "ignore"],
   })
     .split("\n")
     .filter((sha) => "" !== sha && sha !== commit)
@@ -73,16 +75,12 @@ export async function checkPush(repo, input) {
 if (import.meta.main) {
   let report;
   try {
-    const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+    const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
     // A terminal on standard input is a run by hand, where nothing names the refs.
-    let input = "";
-    if (!process.stdin.isTTY) {
-      try {
-        input = readFileSync(0, "utf8");
-      } catch {
-        input = "";
-      }
-    }
+    const input = process.stdin.isTTY ? "" : readFileSync(0, "utf8");
     report = await checkPush(repo, input);
   } catch (error) {
     report = { lines: [`push check: ${error.message}`], ok: false };

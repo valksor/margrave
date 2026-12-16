@@ -139,4 +139,10 @@ test("the command reads the pushed refs from standard input and exits 1 when a c
   const head = run("");
   assert.equal(head.status, 1);
   assert.ok(head.stderr.includes("docs/agents.md:2: INJECTION:ignore-prev (critical)"), head.stderr);
+  // Outside a repository there is nothing to check, and the command says so in one line.
+  const elsewhere = mkdtempSync(join(tmpdir(), "margrave-check-push-outside-"));
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }));
+  const outside = spawnSync(process.execPath, [SCRIPT], { cwd: elsewhere, input: "", encoding: "utf8" });
+  assert.equal(outside.status, 1);
+  assert.ok(outside.stderr.startsWith("push check: "), outside.stderr);
 });
