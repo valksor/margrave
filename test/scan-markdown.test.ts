@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { filesAt } from "../scripts/files-at.mjs";
 import { scanMarkdown } from "../scripts/scan-markdown.mjs";
 import { git } from "./helpers.ts";
 
@@ -143,6 +144,14 @@ test("with a commit, the files are read as that commit holds them, not as the wo
   assert.deepEqual((await scanMarkdown(r.dir, { at: committed.slice(0, 7) })).findings, at.findings);
 });
 
+test("a path the commit does not hold stops the reading, so no file is read as another's content", async (t) => {
+  const r = await repository(t);
+  // Git answers such a path with `missing` and no size. Reading on would give every later path the wrong content.
+  const missing = /holds no file no-such-file\.md: git answered \S+:no-such-file\.md missing/u;
+  assert.throws(() => filesAt(r.dir, r.start, ["README.md", "no-such-file.md", "docs/clean.md"]), missing);
+  await assert.rejects(scanMarkdown(r.dir, { at: r.start, files: ["no-such-file.md", "docs/clean.md"] }), missing);
+});
+
 test("the command prints each finding and exits 1, and says so for a clean repository", async (t) => {
   const r = await repository(t);
   const run = (args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: r.dir, encoding: "utf8" });
@@ -170,5 +179,6 @@ test("the command prints each finding and exits 1, and says so for a clean repos
   assert.equal(run(["--at", committed]).status, 1);
   const refused = run(["--at", "not-a-commit"]);
   assert.equal(refused.status, 1);
-  assert.ok(refused.stderr.includes("rev-parse"), refused.stderr);
+  // The message carries git's own reason, not only the name of the call.
+  assert.match(refused.stderr, /^markdown scan: fatal: Needed a single revision/u);
 });

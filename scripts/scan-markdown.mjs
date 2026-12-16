@@ -9,8 +9,8 @@ import { filesAt } from "./files-at.mjs";
  * `node scripts/scan-markdown.mjs [--at <commit>] [file …]` runs the vendored ripwire over the files agents read and
  * fails on any finding, a warning or a critical one: injected instructions, exfiltration commands, and frontmatter
  * overrides. CI runs it on the checked-out tree; the pre-push hook runs it on the commits being pushed. With no file it
- * takes every Markdown file git tracks, plus `.mcp.json` and `.cursorrules`, except `test/fixtures/`, which holds the
- * inputs of the scanner's own tests.
+ * takes every such file git tracks, `.md`, `.mdx`, `.mdc`, `.mcp.json` and `.cursorrules`, except `test/fixtures/`,
+ * which holds the inputs of the scanner's own tests.
  *
  * It fails closed. Without the pinned vendored binary nothing is scanned and it fails. A file that is not UTF-8 text
  * fails too, because ripwire reads such a file as clean without scanning it. It uses Node built-ins only, and git by
@@ -30,11 +30,15 @@ const MISSING =
 const DECODER = new TextDecoder("utf-8", { fatal: true });
 
 const run = promisify(execFile);
-/** A git call on the repository. One that fails is reported by the caller, without git's own error line. */
-const git = (repo, args) => execFileSync("git", args, { cwd: repo, maxBuffer: LIMIT, stdio: ["ignore", "pipe", "ignore"] });
+/** A git call on the repository. Its error output is captured, so a failure is reported in one line with git's reason. */
+const git = (repo, args) => execFileSync("git", args, { cwd: repo, maxBuffer: LIMIT, stdio: ["inherit", "pipe", "pipe"] });
+/** Why a git call failed, in git's own words, or else the message of the error. */
+const cause = (error) => error.stderr?.toString("utf8").trim() || error.message;
 
 /** The files agents read: Markdown in any of its extensions, and the two agent configuration files. */
 const isAgentFile = (file) => /\.(?:mdx?|mdc)$/u.test(file) || /(?:^|\/)\.(?:mcp\.json|cursorrules)$/u.test(file);
+/** Of the `paths`, the ones that are files agents read. The inputs of the scanner's own tests hold unsafe text on purpose. */
+export const agentFiles = (paths) => paths.filter((file) => isAgentFile(file) && !file.startsWith("test/fixtures/"));
 /** Ripwire reads a file that is not UTF-8 text as clean without scanning it. */
 const isPlainText = (bytes) => {
   if (bytes.includes(0)) return false;
@@ -61,20 +65,13 @@ const scanFile = async (binary, path, shown) => {
   }
 };
 
-/** The agent files a commit touched, as its first parent did not hold them. */
-const touchedFiles = (repo, commit) =>
-  git(repo, ["diff-tree", "--root", "-m", "--first-parent", "-r", "--name-only", "-z", "--no-commit-id", commit])
-    .toString("utf8")
-    .split("\0")
-    .filter((file) => "" !== file && isAgentFile(file) && !file.startsWith("test/fixtures/"));
-
 /**
  * Scan the files agents read in `repo` with the vendored ripwire. Without `files` it scans every such file git tracks,
- * except `test/fixtures/`. With `at`, a commit, it scans what that commit holds instead of the working tree, and with
- * `touched` only the files that commit touched. `label` names the commit in each finding. `findings` has one line per
- * finding. `reason` is set when nothing could be scanned, which fails the caller the same way.
+ * except `test/fixtures/`. With `at`, a commit, it scans what that commit holds instead of the working tree. `label`
+ * names the commit in each finding. `findings` has one line per finding. `reason` is set when nothing could be
+ * scanned, which fails the caller the same way.
  */
-export async function scanMarkdown(repo, { binary = join(repo, "vendor", "ripwire", "ripwire"), files, at, touched, label } = {}) {
+export async function scanMarkdown(repo, { binary = join(repo, "vendor", "ripwire", "ripwire"), files, at, label } = {}) {
   if (!existsSync(binary)) {
     return { findings: [], reason: `the vendored ripwire ${relative(repo, binary)} is missing. ${MISSING}` };
   }
@@ -94,15 +91,14 @@ export async function scanMarkdown(repo, { binary = join(repo, "vendor", "ripwir
     : undefined;
   if (commit && !COMMIT.test(commit)) throw new Error(`${at} is not a commit`);
 
-  // The inputs of the scanner's own tests hold unsafe text on purpose.
   const list =
     files ??
-    (commit && touched
-      ? touchedFiles(repo, commit)
-      : git(repo, commit ? ["ls-tree", "-r", "--name-only", "-z", commit] : ["ls-files", "-z"])
-          .toString("utf8")
-          .split("\0")
-    ).filter((file) => "" !== file && isAgentFile(file) && !file.startsWith("test/fixtures/"));
+    agentFiles(
+      git(repo, commit ? ["ls-tree", "-r", "--name-only", "-z", commit] : ["ls-files", "-z"])
+        .toString("utf8")
+        .split("\0")
+        .filter((file) => "" !== file),
+    );
   const findings = [];
   // What a commit holds is read with one git call and written out for ripwire.
   const held = commit ? filesAt(repo, commit, list) : undefined;
@@ -150,7 +146,7 @@ if (import.meta.main) {
     for (const line of report.lines) console[report.ok ? "log" : "error"](line);
     if (!report.ok) process.exitCode = 1;
   } catch (error) {
-    console.error(`markdown scan: ${error.message}`);
+    console.error(`markdown scan: ${cause(error)}`);
     process.exitCode = 1;
   }
 }
