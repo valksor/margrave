@@ -56,9 +56,10 @@ type Finding = {
   line: number;
   rule: string;
   sev: Row["sev"];
-} &
-  (/** Key contains the relative path, rule, severity, and hash of the trimmed line. */
-  { key: string; fileHash: string } | { key: null; fileHash: null });
+} /** Key contains the relative path, rule, severity, and hash of the trimmed line. */ & (
+  | { key: string; fileHash: string }
+  | { key: null; fileHash: null }
+);
 
 type ScanResult = (
   | { status: "clean" }

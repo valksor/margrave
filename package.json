@@ -40,8 +40,8 @@
     "test:mutation": "node scripts/test-mutation.mjs",
     "lint": "oxlint --type-aware --type-check",
     "lint:fix": "oxlint --type-aware --fix",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "prettier --write . --no-cache",
+    "format:check": "prettier --check . --no-cache",
     "typecheck": "tsrs --noEmit",
     "build:sea": "pnpm run build && node scripts/build-sea.mjs --dev",
     "knip": "knip"
