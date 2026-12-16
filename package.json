@@ -40,6 +40,7 @@
     "test:mutation": "node scripts/test-mutation.mjs",
     "lint": "oxlint --type-aware --type-check && node scripts/check-changelog.mjs",
     "lint:fix": "oxlint --type-aware --fix",
+    "scan:docs": "node scripts/scan-markdown.mjs",
     "format": "prettier --write . --no-cache",
     "format:check": "prettier --check . --no-cache",
     "typecheck": "tsrs --noEmit",

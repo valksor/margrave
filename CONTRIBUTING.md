@@ -38,6 +38,7 @@ Contributions to margrave are welcome.
 - `pnpm test:codeql` - Scan JavaScript, TypeScript, and GitHub Actions with CodeQL. Each finding prints as an error and fails the command
 - `pnpm lint` - Check the code with oxlint, including type-aware rules and type errors in the linted files (via tsrs-lint), then run the changelog check, `node scripts/check-changelog.mjs`
 - `pnpm lint:fix` - Apply oxlint's automatic fixes
+- `pnpm scan:docs` - Run the vendored ripwire over every Markdown file git tracks, except `test/fixtures/`, and fail on injected instructions, exfiltration commands, and frontmatter overrides. It needs the vendored ripwire, which `pnpm build` fetches
 - `pnpm format` - Format all files with prettier
 - `pnpm format:check` - Check formatting without writing
 - `pnpm typecheck` - Type-check with `tsrs --noEmit`
@@ -45,7 +46,9 @@ Contributions to margrave are welcome.
 
 `pnpm install` also sets up a lefthook pre-commit hook. The hook runs oxlint `--fix` and prettier on the staged files and stages the fixed files again. If you stage only some changes of a file, the commit holds only those changes, with the fixes applied. The other changes stay unstaged in your working tree. After an install with `--ignore-scripts`, run `pnpm run prepare` to set up the hook. Do not run `lefthook install` directly: it reads a global `core.hooksPath`.
 
-CI runs the audit of production dependencies, lint, format check, typecheck, tests, and knip on every push and pull request. Run them locally before you open a pull request.
+A pre-push hook runs the changelog check over the commits that are not on `origin/master`, then `pnpm scan:docs`. Both stop the push when they fail. The scan needs the vendored ripwire, which `pnpm build` fetches, and it stops the push without it. On a platform without a prebuilt ripwire, `LEFTHOOK_EXCLUDE=ripwire git push` skips the scan for that one push. CI scans the push anyway.
+
+CI runs the audit of production dependencies, lint, format check, typecheck, tests, knip, and the ripwire scan of the Markdown files on every push and pull request. Run them locally before you open a pull request.
 
 CI also runs actionlint. To update its pin in `.github/scripts/lint-workflows.sh`, download the Linux x86-64 archive for the new release and verify its [signed build attestation](https://cli.github.com/manual/gh_attestation_verify) before extraction. Use `gh attestation verify` with `--repo rhysd/actionlint`, `--signer-workflow rhysd/actionlint/.github/workflows/release.yaml`, `--source-ref refs/tags/v<version>`, `--source-digest <reviewed-commit>`, `--deny-self-hosted-runners` and `--format json`. Update the version and the SHA-256 from the verified statement's subject for that archive together.
 
@@ -78,7 +81,7 @@ Tests use a fake ripwire, so they do not depend on the ripwire you have installe
 
 Each feature adds one fragment, `changelog/YYYY-MM-DD-<slug>.md`, in the push that lands it, including a fix, a security fix, and a tooling change. A push that lands several features adds several. The format and the types are in [changelog/README.md](changelog/README.md).
 
-The changelog check runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, and on a push to `master` or a pull request that changes the repository and adds no fragment. Commits by Dependabot need none. When a push to `master` fails the check, add the fragment in a new commit and push again: the next release ships with its notes. The check sees that a fragment was added. Whether each feature has its own fragment is checked in review. The release notes of a release start with the fragments it adds, grouped by type. The release workflow also puts that section into `CHANGELOG.md`, in the commit that bumps the version. The file lists every release so far, so do not edit it by hand.
+The changelog check runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, on a secret or a link in a fragment or in `CHANGELOG.md`, and on a push to `master` or a pull request that changes the repository and adds no fragment. Commits by Dependabot need none. When a push to `master` fails the check, add the fragment in a new commit and push again: the next release ships with its notes. The check sees that a fragment was added. Whether each feature has its own fragment is checked in review. The release notes of a release start with the fragments it adds, grouped by type. The release workflow also puts that section into `CHANGELOG.md`, in the commit that bumps the version. The file lists every release so far, so do not edit it by hand.
 
 ## Pull requests
 

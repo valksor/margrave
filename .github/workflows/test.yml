@@ -37,6 +37,14 @@ jobs:
       - name: Setup build environment
         uses: ./.github/actions/setup-build
 
+      # The pinned ripwire with the SHA-256 check that the bundle job already does. The scan runs
+      # only this vendored copy, over every Markdown file git tracks.
+      - name: Fetch the pinned ripwire
+        run: node scripts/ensure-ripwire.mjs
+
+      - name: Scan Markdown with ripwire
+        run: pnpm scan:docs
+
       - name: Audit dependencies
         # --prod scopes the gate to the runtime deps that ship to users, so an
         # unfixable advisory in a dev-only tool can't block unrelated PRs.

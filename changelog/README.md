@@ -57,6 +57,10 @@ What the check leaves to review:
 - The wording of a `security` fragment. The check cannot tell what is fixed from what was exposed.
 - A secret of a kind the rule does not list, and a private detail that is not a home path. The list is short on purpose, so read the entry once more before you push.
 
+## Scan
+
+`pnpm scan:docs` runs the vendored ripwire over every Markdown file git tracks, this folder and `CHANGELOG.md` included. It fails on injected instructions, exfiltration commands, and frontmatter overrides, so a document that tries to direct an agent never leaves the repository: the pre-push hook and CI both run it. It does not detect a secret or a write-up of a vulnerability. The rules above cover those in the changelog.
+
 ## Read
 
 The file names sort by date, so `ls changelog/2*` lists the changes oldest first and `ls -r changelog/2* | head -20` gives the newest twenty. Read the fragments whose slugs relate to the work at hand before starting a change.
