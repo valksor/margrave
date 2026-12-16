@@ -2,4 +2,4 @@
 type: security
 ---
 
-The notarize workflow runs only for the build workflow, so only that workflow's artifact can reach the API key.
+The notarize workflow runs only for the build workflow, and the release notes say that a release Apple rejects stays a pre-release.

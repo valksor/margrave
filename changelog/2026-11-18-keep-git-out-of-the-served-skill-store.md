@@ -2,4 +2,4 @@
 type: security
 ---
 
-A skill that sits at the root of a git source no longer gives access to the clone's git metadata, which held the install URL with any embedded token and the operator's git name and email.
+Hosted MCP no longer serves the git metadata of a git source.

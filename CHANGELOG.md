@@ -6,13 +6,13 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Security
 
-- New HTTPS source URLs with user information are refused, and remote operations on old records that carry credentials are blocked while their installed skills stay readable. User information is hidden in public source metadata.
-- Errors about invalid legacy source records are fixed texts or an array position, never the input or the message of the parser.
-- Malformed HTTPS spellings are rejected before the submitted source is reported, and a schema 2 migration error no longer shows parser details in CLI and MCP diagnostics.
-- The server log holds the catalog diagnostic while the client gets a generic response, so malformed records cannot leak credentials or control characters.
+- Source URLs with embedded user information are refused, and Margrave's output and its public source metadata never show that information.
+- Errors about invalid legacy source records are fixed texts or an array position.
+- Diagnostics for a malformed HTTPS source and for a schema 2 migration error show no parser details and not the submitted source.
+- The server log holds the catalog diagnostic while the client gets a generic response.
 - Maintenance keeps live snapshot references, refuses inconsistent catalogs, and stops an older MCP session from forwarding after a new catalog is published.
-- A malformed HTTPS source input still gets an actionable error, but the submitted value is no longer printed.
-- An invalid catalog row is reported by its position and a fixed reason, never with the contents of the record.
+- A malformed HTTPS source input gets an actionable error, and the submitted value is not printed.
+- An invalid catalog row is reported by its position and a fixed reason.
 
 ### Features
 
@@ -140,7 +140,7 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Security
 
-- Install, update, and lock restore refuse a source that holds a directory or a file which exists but cannot be read, and the tree hash brackets the whole scan.
+- Install, update, and lock restore refuse a source that holds a directory or a file which cannot be read, and the tree hash brackets the whole scan.
 
 ### Improvements
 
@@ -209,7 +209,7 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Security
 
-- CI logs of the macOS signing job no longer show the local account path.
+- CI logs of the macOS signing job hide local account paths.
 
 ### Features
 
@@ -224,7 +224,7 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Security
 
-- The hosted handler reads its source allowlist directly, so inherited and non-enumerable allowlists keep their scope.
+- The hosted handler reads its source allowlist directly.
 
 ### Features
 
@@ -240,7 +240,7 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Security
 
-- The ripwire installer no longer writes the downloaded archive to a temporary file. It feeds the archive to tar after its pinned SHA-256 digest passes.
+- The ripwire installer feeds the downloaded archive to tar on standard input after its pinned SHA-256 digest passes.
 
 ### Fixes
 
@@ -401,12 +401,12 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Security
 
-- The macOS signing job refuses a bundle whose ripwire is a symlink or not a regular file, and its errors name an expired, revoked, or untrusted certificate as causes.
-- The ripwire in the macOS bundle is signed with a Developer ID and notarized by Apple, so a browser download no longer trips Gatekeeper.
-- The notarize workflow requires the exact path of the build workflow, not a path that merely starts with it.
+- The macOS signing job accepts only a bundle whose ripwire is a regular file, and its errors name an expired, revoked, or untrusted certificate as causes.
+- The ripwire in the macOS bundle is signed with a Developer ID and notarized by Apple.
+- The notarize workflow requires the exact path of the build workflow.
 - The macOS signing job runs on a dedicated self-hosted runner with a system-only PATH, and it holds the key material for less time.
-- The signing job calls notarytool by its root-owned path instead of through xcrun, and the docs say that the smoke test runs the signed binaries on the signing machine as its user.
-- The notarize workflow runs only for the build workflow, so only that workflow's artifact can reach the API key.
+- The signing job calls notarytool by its root-owned path, and the docs say that the smoke test runs the signed binaries on the signing machine as its user.
+- The notarize workflow runs only for the build workflow, and the release notes say that a release Apple rejects stays a pre-release.
 
 ### Features
 
@@ -424,7 +424,7 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Chores
 
-- The macOS binary carries only the two entitlements that its JavaScript engine needs under the hardened runtime. The ones that allow library injection are left out on purpose.
+- The macOS binary carries only the two entitlements that its JavaScript engine needs under the hardened runtime.
 - The README example for margrave wrap shows the real location of the release binary.
 - The README says that the release bundles and the Homebrew install need no Node, that the npm package needs Node 24 or newer, and how to upgrade from an earlier 0.1 install.
 - The upgrade note names the real boundary, covers Homebrew installs, and gives its steps in a working order. The bundle smoke test checks more of the release.
@@ -439,7 +439,7 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Security
 
-- Files are checked and read through one file handle that never follows a symlink, so a path cannot be swapped between the check and the read.
+- Files are checked and read through one file handle that never follows a symlink.
 - An index file written by another program is refused and left unchanged, and SQLite errors are named, corrupt files included.
 - The CLI removes terminal control sequences from everything it writes to stderr, including raw errors and git output.
 
@@ -460,12 +460,12 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 
 ### Security
 
-- The pre-commit hook ends the tools' options before the staged file list, so a staged file whose name starts with a dash is not read as an option.
-- Scan warnings escape control characters that come from a skill publisher's paths and names, so a crafted name cannot send escape sequences to the terminal.
-- A skill that sits at the root of a git source no longer gives access to the clone's git metadata, which held the install URL with any embedded token and the operator's git name and email.
-- Two dependencies of the coverage tool are moved to the versions that fix their published advisories.
-- The scan runs the vendored, SHA-pinned ripwire whenever it exists, so an older ripwire on the PATH no longer gates installs.
-- The ripwire version checks are harder to fool: a banner with another version number no longer passes, a pre-release counts as older, and the vendored binary runs only with its version stamp.
+- The pre-commit hook ends the tools' options before the staged file list.
+- Scan warnings escape control characters that come from a skill publisher's paths and names.
+- Hosted MCP no longer serves the git metadata of a git source.
+- Two dependencies of the coverage tool are updated to their fixed major versions.
+- The scan runs the vendored, SHA-pinned ripwire whenever it exists.
+- The ripwire version checks are stricter: a pre-release counts as older, and the vendored binary runs only with its version stamp.
 
 ### Features
 
@@ -509,5 +509,5 @@ Every release of margrave, newest first. Each section holds the changelog fragme
 - The formatter skips the coverage directory.
 - npm stops with an error inside the repository instead of installing it, so that only pnpm is used here.
 - The linter runs type-aware rules and type checks over the source and the tests.
-- Tests cover that git metadata is not served for a source whose skill sits at the repository root, and that an update removes it from an older install.
+- Tests cover that git metadata is not served for a git source, and that an update removes it from an older install.
 - CI uploads the test coverage to Coveralls, and the README shows the badge.

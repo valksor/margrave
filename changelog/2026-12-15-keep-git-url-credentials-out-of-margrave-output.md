@@ -2,4 +2,4 @@
 type: security
 ---
 
-New HTTPS source URLs with user information are refused, and remote operations on old records that carry credentials are blocked while their installed skills stay readable. User information is hidden in public source metadata.
+Source URLs with embedded user information are refused, and Margrave's output and its public source metadata never show that information.

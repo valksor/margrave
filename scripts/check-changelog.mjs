@@ -4,19 +4,37 @@ import { basename, join } from "node:path";
 
 /**
  * `node scripts/check-changelog.mjs`, the last step of `pnpm lint`. Each change adds a fragment to the `changelog/`
- * folder (see its README). The check names a fragment with a wrong name or format, and commits that change the
- * repository and add no fragment: the commits of a push to `master` (the workflow sets CHANGELOG_SINCE to where the
- * push started), or the commits of the branch that are not on `origin/master` yet.
+ * folder (see its README). The check names a fragment with a wrong name or format, a secret or a link in a fragment or
+ * in `CHANGELOG.md`, and commits that change the repository and add no fragment: the commits of a push to `master`
+ * (the workflow sets CHANGELOG_SINCE to where the push started), or the commits of the branch that are not on
+ * `origin/master` yet.
  */
 
 const FOLDER = "changelog";
+const FILE = "CHANGELOG.md";
 const NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u;
 const TEXT = /^---\ntype: (?:feature|improvement|fix|security|chore)\n---\n\n\S[^\n]*\n(?:\n\S[^\n]*\n)*$/u;
 /**
  * The release notes publish a fragment's text as written, so it holds nothing that notifies, links, or renders as HTML:
  * a mention, an issue reference (`#12`, `GH-12` or `gh-12`), a link in any Markdown form or as a bare address, or a tag.
+ * It is matched line by line.
  */
-const UNSAFE = /@[\w-]+|(?:#|\b[gG][hH]-)[0-9]+|\]\(|\]\[|^\[[^\]]+\]:|:\/\/|www\.|<[^>\s]*>?/gmu;
+const UNSAFE = /@[\w-]+|(?:#|\b[gG][hH]-)[0-9]+|\]\(|\]\[|^\[[^\]]+\]:|:\/\/|www\.|<[^>\s]*>?/gu;
+/**
+ * Kinds of secret and private detail that the changelog never publishes. A finding names the kind and the line, never
+ * the value. Each pattern starts at a word boundary, so a word such as "task-management" is not a key.
+ */
+const SECRETS = [
+  [
+    "a token or key",
+    /(?<![\w-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,})/u,
+  ],
+  ["a web token", /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/u],
+  ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/u],
+  ["a password in a URL", /:\/\/[^/\s:@]+:[^/\s@]+@/u],
+  ["an assigned secret", /\b(?:KEY|TOKEN|SECRET|PASSWORD)=\S{12,}/u],
+  ["a home-directory path", /\/(?:Users|home)\/[A-Za-z0-9._-]+|[A-Z]:\\Users\\[A-Za-z0-9._-]+/u],
+];
 /** Dependabot's commits carry no fragment. The full identity is matched, so a commit that merely shares the name is not exempt. */
 const DEPENDABOT = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>";
 
@@ -29,25 +47,44 @@ const git = (repo, args) => {
 };
 const lines = (text) => text.split("\n").filter((line) => "" !== line);
 
-/** What is wrong with the fragment `name` that holds `text`, or nothing. */
+/** What is wrong with the name or the shape of the fragment `name` that holds `text`, or nothing. */
 const fragmentFindings = (name, text) => {
   if (!NAME.test(name)) return [`changelog/${name}: name it YYYY-MM-DD-<slug>.md`];
   if (!TEXT.test(text)) return [`changelog/${name}: write the type block, one empty line, then the text`];
-  // The matched text is shown so that the author of a longer fragment need not search for it.
-  const unsafe = text.match(UNSAFE);
-  if (unsafe) {
-    return [
-      `changelog/${name}: the release notes publish the text as written, so it has no mention, issue reference, link, or HTML; found "${unsafe[0]}"`,
-    ];
-  }
   return [];
 };
 
-/** Every fragment the repository tracks. `git ls-files` lists what CI sees: a stray local file such as .DS_Store is not one. */
+/** What the changelog file at `path` must not hold, line by line: a secret by its kind and never by its value. */
+const contentFindings = (path, text) => {
+  const findings = [];
+  text.split("\n").forEach((line, index) => {
+    for (const [kind, pattern] of SECRETS) {
+      if (pattern.test(line)) findings.push(`${path}:${index + 1}: ${kind} is not published in the changelog`);
+    }
+    // The matched text is shown so that the author of a longer entry need not search for it.
+    const unsafe = line.match(UNSAFE);
+    if (unsafe) {
+      findings.push(
+        `${path}:${index + 1}: the changelog publishes the text as written, so it has no mention, issue reference, link, or HTML; found "${unsafe[0]}"`,
+      );
+    }
+  });
+  return findings;
+};
+
+/**
+ * Every fragment the repository tracks, and `CHANGELOG.md`. `git ls-files` lists what CI sees: a stray local file such
+ * as .DS_Store is not one. The release workflow writes `CHANGELOG.md` from fragments that passed here, so only what the
+ * file holds is checked, not its shape.
+ */
 const formatFindings = (repo) =>
-  lines(git(repo, ["ls-files", "--", `${FOLDER}/`]))
+  lines(git(repo, ["ls-files", "--", `${FOLDER}/`, FILE]))
     .filter((path) => `${FOLDER}/README.md` !== path)
-    .flatMap((path) => fragmentFindings(basename(path), readFileSync(join(repo, path), "utf8")));
+    .flatMap((path) => {
+      const text = readFileSync(join(repo, path), "utf8");
+      const content = contentFindings(path, text);
+      return FILE === path ? content : [...fragmentFindings(basename(path), text), ...content];
+    });
 
 /** Where the checked commits start: the workflow's CHANGELOG_SINCE, or the tip of master on the remote. */
 const base = (repo) => {

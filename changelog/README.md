@@ -26,9 +26,11 @@ Skill search asks for the frontend framework when installed skills cover competi
 
 The body is one to three plain sentences that say what changed for the person using it, not how. No headings, no lists, no file names. Write one paragraph without a mention, an issue reference, a link, or HTML. The release notes publish the text as written, and GitHub would notify, link, or render each of them, so the check rejects them. If the change grows before you push again, update its fragment. A later change gets a fragment of its own.
 
+A `security` fragment says what is fixed. It never says what was exposed, what an attacker could do with it, or how the attack worked. When the fix cannot be described that way, name only the area: "Security fix in the hosted MCP file reads." No check can tell one wording from the other, so the review reads every `security` fragment for it.
+
 ## Check
 
-`node scripts/check-changelog.mjs` runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, and on a push to `master` or a pull request that changes the repository and adds no fragment. In CI on `master` it checks the commits of the push. On a pull request, on a `feature/*` branch, and locally it checks the commits that are not on `origin/master` yet.
+`node scripts/check-changelog.mjs` runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, on a secret or a link in a fragment or in `CHANGELOG.md`, and on a push to `master` or a pull request that changes the repository and adds no fragment. In CI on `master` it checks the commits of the push. On a pull request, on a `feature/*` branch, and locally it checks the commits that are not on `origin/master` yet.
 
 If a push to `master` fails the check, add the fragment in a new commit and push again. The next release ships with its notes.
 
@@ -37,7 +39,8 @@ What the check enforces:
 - At least one fragment per push or pull request. Whether each change has its own fragment is checked in review.
 - A new fragment. Editing an old one is not enough, because the release notes list only the fragments a release adds.
 - A push that removes a fragment must add one. A rename does that, which is how a wrong file name is repaired.
-- Text that is safe to publish: no mention, issue reference, link, or HTML.
+- Text that is safe to publish, in a fragment and in `CHANGELOG.md`: no mention, issue reference, link, or HTML.
+- No secret in a fragment and in `CHANGELOG.md`: a token or key, a web token, a private key, a password in a URL, an assigned secret, or a home-directory path. The finding names the file, the line and the kind, never the value.
 
 What a push may do without a new fragment:
 
@@ -51,6 +54,8 @@ What the check leaves to review:
 - On a pull request the check runs the pull request's own copy of the workflow and of the script, so its author can change or remove it. The merge review is the gate there.
 - A local run is only as good as its `origin/master`. When that is stale, the range is wider and an earlier fragment can satisfy it. CI is authoritative.
 - Anyone who can push to `master` can change the check, and the Dependabot identity can be copied with `git commit --author`. The check is a convenience, not a trust boundary.
+- The wording of a `security` fragment. The check cannot tell what is fixed from what was exposed.
+- A secret of a kind the rule does not list, and a private detail that is not a home path. The list is short on purpose, so read the entry once more before you push.
 
 ## Read
 

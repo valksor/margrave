@@ -105,12 +105,66 @@ test("text with a mention, an issue reference, a link in any form, or HTML is na
     "bracket.md",
     "spaced.md",
   ]) {
-    assert.ok(found.output.includes(`changelog/2026-12-16-${name}: the release notes publish the text as written`), found.output);
+    assert.ok(found.output.includes(`changelog/2026-12-16-${name}:5: the changelog publishes the text as written`), found.output);
   }
   assert.equal(found.output.includes("plain.md"), false, found.output);
   // The message names what matched, so the author of a longer fragment need not search for it.
   assert.ok(found.output.includes('found "@owner"'), found.output);
   assert.equal(found.output.includes("write the type block"), false, found.output);
+});
+
+test("a secret, a password in a URL, a private key, an assigned secret, and a home path are refused by kind, and the message never shows the value", async (t) => {
+  const r = await repository(t);
+  const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
+  // Each value is put together here, so that no secret shape is written into this file.
+  const cases: [string, string, string][] = [
+    ["token.md", ["gh", "p_0123456789abcdef0123456789abcdef"].join(""), "a token or key"],
+    ["key.md", ["AK", "IA0123456789ABCDEF"].join(""), "a token or key"],
+    [
+      "web.md",
+      ["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJsb2dvIjoxMjM0NTY3ODkwIn0", "eyJzdWIiOiIxMjM0NTY3ODkwIn0"].join("."),
+      "a web token",
+    ],
+    ["block.md", ["-----BEGIN ", "OPENSSH PRIVATE KEY-----"].join(""), "a private key"],
+    ["url.md", ["https://jane:", "s3cretpass@example.org/repo.git"].join(""), "a password in a URL"],
+    ["assigned.md", ["Set SECRET=", "0123456789abcdef0123456789 before the run."].join(""), "an assigned secret"],
+    ["home.md", ["/Users/", "jane.doe/"].join(""), "a home-directory path"],
+  ];
+  await r.commit("add fragments", {
+    ...Object.fromEntries(cases.map(([name, value]) => [`changelog/2026-12-16-${name}`, text(value)])),
+    // The other direction: a word that contains the shape of a key is a word.
+    "changelog/2026-12-16-shape.md": text("The task-management-and-everything-else option stays a word."),
+  });
+  const found = check(r.dir, r.first);
+  assert.equal(found.status, 1);
+  for (const [name, value, kind] of cases) {
+    assert.ok(found.output.includes(`changelog/2026-12-16-${name}:5: ${kind} is not published in the changelog`), found.output);
+    assert.equal(found.output.includes(value), false, found.output);
+  }
+  assert.equal(found.output.includes("shape.md"), false, found.output);
+});
+
+test("CHANGELOG.md is checked like a fragment: a link or a secret in it fails, and a clean file passes", async (t) => {
+  const r = await repository(t);
+  const clean = "# Changelog\n\nEvery release.\n\n## 0.1.0 - 2026-12-16\n\n### Fixes\n\n- A fix.\n";
+  let previous = await r.commit("add the changelog file", { "CHANGELOG.md": clean });
+  assert.equal(check(r.dir, previous).status, 0);
+  previous = await r.commit("add a link", { "CHANGELOG.md": `${clean}See [the guide](https://example.org).\n` });
+  const linked = check(r.dir, previous);
+  assert.equal(linked.status, 1);
+  // The clean file has nine lines, so the added line is the tenth.
+  assert.ok(
+    linked.output.includes(
+      'CHANGELOG.md:10: the changelog publishes the text as written, so it has no mention, issue reference, link, or HTML; found "]("',
+    ),
+    linked.output,
+  );
+  const token = ["gh", "p_0123456789abcdef0123456789abcdef"].join("");
+  await r.commit("add a token", { "CHANGELOG.md": `${clean}The token ${token} was rotated.\n` });
+  const leaked = check(r.dir, previous);
+  assert.equal(leaked.status, 1);
+  assert.ok(leaked.output.includes("CHANGELOG.md:10: a token or key is not published in the changelog"), leaked.output);
+  assert.equal(leaked.output.includes(token), false, leaked.output);
 });
 
 test("a push to master that changes the repository passes with a fragment and is named without one", async (t) => {

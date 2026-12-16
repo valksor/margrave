@@ -2,4 +2,4 @@
 type: security
 ---
 
-CI logs of the macOS signing job no longer show the local account path.
+CI logs of the macOS signing job hide local account paths.

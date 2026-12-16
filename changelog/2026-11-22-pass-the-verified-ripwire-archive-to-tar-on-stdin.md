@@ -2,4 +2,4 @@
 type: security
 ---
 
-The ripwire installer no longer writes the downloaded archive to a temporary file. It feeds the archive to tar after its pinned SHA-256 digest passes.
+The ripwire installer feeds the downloaded archive to tar on standard input after its pinned SHA-256 digest passes.
