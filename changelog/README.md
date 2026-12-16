@@ -53,3 +53,7 @@ What the check does not see:
 The file names sort by date, so `ls changelog/2*` lists the changes oldest first and `ls -r changelog/2* | head -20` gives the newest twenty. Read the fragments whose slugs relate to the work at hand before starting a change.
 
 Fragments dated before 16 December 2026 were written afterwards from the commit history of `master`, one for each change.
+
+## Release notes
+
+The release workflow starts the release notes with the fragments a release adds, grouped by type, before the install notes. A fragment is one bullet there, ordered by its file name inside its type.

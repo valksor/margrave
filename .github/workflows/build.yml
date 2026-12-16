@@ -38,6 +38,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # The commit the bundles were built from, with its history and tags: the
+          # release notes are the changelog fragments added since the previous tag.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup build environment
@@ -80,6 +84,19 @@ jobs:
         with:
           name: bumped-package
           path: package.json
+          retention-days: 1
+
+      # The changelog fragments of this release, for the top of its release notes. This
+      # job has a read-only token, so the release job only receives the result as an
+      # artifact and keeps running no repository code.
+      - name: Generate release notes
+        run: node scripts/release-notes.mjs "$RUNNER_TEMP/release-notes.md"
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
           retention-days: 1
 
   # One release bundle per platform, in a `margrave/` directory: the standalone
@@ -905,29 +922,56 @@ jobs:
           pattern: bundle-*
           path: artifacts
 
+      - name: Download release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes
+
+      # The changelog fragments of this release, then the install notes. The heredoc is
+      # quoted, so the shell expands nothing in the text. The version, the bump type, and
+      # the commit reach the step through the environment, and sed puts them in place, so
+      # the script holds no workflow expression. sed reads only the install notes: the
+      # generated release notes are written as they are.
+      - name: Write the release body
+        env:
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
+          BUMP_TYPE: ${{ needs.version-bump.outputs.bump-type }}
+          BUILT_SHA: ${{ github.sha }}
+        run: |
+          {
+            cat "$RUNNER_TEMP/release-notes/release-notes.md"
+            cat <<'EOF' | sed \
+              -e "s|@VERSION@|$VERSION|g" \
+              -e "s|@BUMP_TYPE@|$BUMP_TYPE|g" \
+              -e "s|@BUILT_SHA@|$BUILT_SHA|g"
+          ## Install
+
+          - **Bundle** (`margrave-v@VERSION@-<platform>.tar.gz`, for linux-x64, linux-arm64, and macos-arm64): margrave as one standalone binary (`bin/margrave`, Node embedded) with ripwire and license files; needs no Node. Linux bundles need glibc; musl/Alpine is not supported, because ripwire has no musl build (use the Docker image there).
+          - **Package** (`margrave-v@VERSION@.tgz`): the npm package without ripwire. Run `node <package dir>/scripts/ensure-ripwire.mjs` to vendor the pinned ripwire. Needs Node 26 or newer.
+          - **Homebrew** (macOS arm64, Linux): `brew install valksor/tap/margrave`; needs no Node.
+
+          Upgrading a bundle or Homebrew install from 0.1.2 or earlier: first, if you symlinked a bundle, point that symlink at `margrave/bin/margrave` (`ln -sf`). Then run `margrave wrap <agent>` again and apply its output, because old agent configs start `node .../dist/cli.js`, which no longer exists. The README section "Upgrading from 0.1.2 or earlier" has the exact commands.
+
+          The macOS bundle's `margrave` and ripwire are signed with a Developer ID. Each release is published as a pre-release first and becomes the latest release once Apple's notarization accepts them (usually minutes, sometimes hours); a release Apple rejects stays a pre-release. Homebrew follows the latest release. Until then macOS blocks a browser download of the macOS bundle; `curl` and `gh release download` are not affected. Offline, see the README.
+
+          ### Build Info
+          - Commit: @BUILT_SHA@
+          - Version: @VERSION@
+          - Version Bump Type: @BUMP_TYPE@
+          - Verify a download (GitHub CLI, signed in): `gh attestation verify <file> --repo valksor/margrave --signer-workflow valksor/margrave/.github/workflows/build.yml`
+          EOF
+          } > "$RUNNER_TEMP/release-body.md"
+
       - name: Create Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: v${{ steps.get_version.outputs.VERSION }}
           target_commitish: ${{ steps.bump_commit.outputs.sha }}
           name: Release v${{ steps.get_version.outputs.VERSION }}
+          # The changelog fragments come first; GitHub's list of merged pull requests follows.
           generate_release_notes: true
-          body: |
-            ## Install
-
-            - **Bundle** (`margrave-v${{ steps.get_version.outputs.VERSION }}-<platform>.tar.gz`, for linux-x64, linux-arm64, and macos-arm64): margrave as one standalone binary (`bin/margrave`, Node embedded) with ripwire and license files; needs no Node. Linux bundles need glibc; musl/Alpine is not supported, because ripwire has no musl build (use the Docker image there).
-            - **Package** (`margrave-v${{ steps.get_version.outputs.VERSION }}.tgz`): the npm package without ripwire. Run `node <package dir>/scripts/ensure-ripwire.mjs` to vendor the pinned ripwire. Needs Node 26 or newer.
-            - **Homebrew** (macOS arm64, Linux): `brew install valksor/tap/margrave`; needs no Node.
-
-            Upgrading a bundle or Homebrew install from 0.1.2 or earlier: first, if you symlinked a bundle, point that symlink at `margrave/bin/margrave` (`ln -sf`). Then run `margrave wrap <agent>` again and apply its output, because old agent configs start `node .../dist/cli.js`, which no longer exists. The README section "Upgrading from 0.1.2 or earlier" has the exact commands.
-
-            The macOS bundle's `margrave` and ripwire are signed with a Developer ID. Each release is published as a pre-release first and becomes the latest release once Apple's notarization accepts them (usually minutes, sometimes hours); a release Apple rejects stays a pre-release. Homebrew follows the latest release. Until then macOS blocks a browser download of the macOS bundle; `curl` and `gh release download` are not affected. Offline, see the README.
-
-            ### Build Info
-            - Commit: ${{ github.sha }}
-            - Version: ${{ steps.get_version.outputs.VERSION }}
-            - Version Bump Type: ${{ needs.version-bump.outputs.bump-type }}
-            - Verify a download (GitHub CLI, signed in): `gh attestation verify <file> --repo valksor/margrave --signer-workflow valksor/margrave/.github/workflows/build.yml`
+          body_path: ${{ runner.temp }}/release-body.md
           draft: false
           prerelease: true
           make_latest: false

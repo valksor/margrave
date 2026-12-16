@@ -67,7 +67,7 @@ Keep the cache disabled for `pnpm test:unit` because cached code can reduce [V8 
 ```
 src/          # TypeScript sources (cli.ts is the entry point)
 test/         # node:test tests; helpers.ts holds a fake ripwire for scan tests
-scripts/      # ensure-ripwire.mjs: fetches the pinned ripwire; build-sea.mjs: builds the standalone executable; check-changelog.mjs: the changelog check
+scripts/      # ensure-ripwire.mjs: fetches the pinned ripwire; build-sea.mjs: builds the standalone executable; check-changelog.mjs: the changelog check; release-notes.mjs: writes the release notes from the fragments
 changelog/    # one fragment per change; README.md has the format
 ```
 
@@ -77,7 +77,7 @@ Tests use a fake ripwire, so they do not depend on the ripwire you have installe
 
 Each feature adds one fragment, `changelog/YYYY-MM-DD-<slug>.md`, in the push that lands it, including a fix, a security fix, and a tooling change. A push that lands several features adds several. The format and the types are in [changelog/README.md](changelog/README.md).
 
-The changelog check runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, and on a push to `master` or a pull request that changes the repository and adds no fragment. Commits by Dependabot need none. When a push to `master` fails the check, add the fragment in a new commit and push again: the next release ships with its notes. The check sees that a fragment was added. Whether each feature has its own fragment is checked in review.
+The changelog check runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, and on a push to `master` or a pull request that changes the repository and adds no fragment. Commits by Dependabot need none. When a push to `master` fails the check, add the fragment in a new commit and push again: the next release ships with its notes. The check sees that a fragment was added. Whether each feature has its own fragment is checked in review. The release notes of a release start with the fragments it adds, grouped by type.
 
 ## Pull requests
 
