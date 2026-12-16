@@ -159,6 +159,28 @@ test("in this repository the --changelog command writes the next release above t
   assert.ok(file.endsWith(committed.slice(committed.indexOf("\n## ") + 1)));
 });
 
+test("in this repository the command writes the release notes of the next release", async (t) => {
+  const tagged = (await git(ROOT, "tag", "--list", "v[0-9]*")).trim();
+  if (!tagged) return t.skip("this checkout has no release tags");
+  const dir = await tmp("margrave-release-notes-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, "notes.md");
+  const written = spawnSync(process.execPath, [SCRIPT, target], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(written.status, 0, written.stderr);
+  assert.equal(readFileSync(target, "utf8"), releaseNotes(ROOT));
+});
+
+test("without a file the command gives the usage line, and outside a repository it says so", async (t) => {
+  const dir = await tmp("margrave-release-notes-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bare = spawnSync(process.execPath, [SCRIPT], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(bare.status, 1);
+  assert.equal(bare.stderr, "release notes: usage: node scripts/release-notes.mjs <file>\n");
+  const outside = spawnSync(process.execPath, [SCRIPT, join(dir, "notes.md")], { cwd: dir, encoding: "utf8" });
+  assert.equal(outside.status, 1);
+  assert.ok(outside.stderr.startsWith("release notes: git rev-parse --show-toplevel: fatal:"), outside.stderr);
+});
+
 test("the changelog file, and the release notes up to their closing empty line, are formatted the way the repository formats Markdown", async (t) => {
   const r = await repository(t);
   await r.commit("add fragments", {

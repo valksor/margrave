@@ -111,10 +111,9 @@ if (import.meta.main) {
     const repo = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
     const [mode, file, version, date] = process.argv.slice(2);
     if ("--changelog" === mode) writeFileSync(file, changelogFile(repo, version, date));
-    else {
-      if (!file) throw new Error("usage: node scripts/release-notes.mjs <file>");
-      writeFileSync(file, releaseNotes(repo));
-    }
+    // Without the flag the first argument is the file.
+    else if (mode) writeFileSync(mode, releaseNotes(repo));
+    else throw new Error("usage: node scripts/release-notes.mjs <file>");
   } catch (error) {
     console.error(`release notes: ${error.message}`);
     process.exitCode = 1;
