@@ -60,4 +60,4 @@ Fragments dated before 16 December 2026 were written afterwards from the commit 
 
 ## Release notes
 
-The release workflow starts the release notes with the fragments a release adds, grouped by type, before the install notes. A fragment is one bullet there, ordered by its file name inside its type.
+The release workflow starts the release notes with the fragments a release adds, grouped by type, before the install notes. A fragment is one bullet there, ordered by its file name inside its type. The same section becomes the release's part of `CHANGELOG.md` in the repository, above the releases before it. The workflow writes that file when it bumps the version, so do not edit it by hand.

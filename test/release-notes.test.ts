@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { releaseNotes } from "../scripts/release-notes.mjs";
+import { fileURLToPath } from "node:url";
+import { check as prettier } from "prettier";
+import { changelogFile, releaseNotes } from "../scripts/release-notes.mjs";
 import { git, tmp } from "./helpers.ts";
 
+const SCRIPT = fileURLToPath(new URL("../scripts/release-notes.mjs", import.meta.url));
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const fragment = (type: string, text: string) => `---\ntype: ${type}\n---\n\n${text}\n`;
 const README = "changelog/README.md";
-const START = { [README]: "# Changelog fragments\n" };
+const INTRO = "# Changelog\n\nEvery release of margrave, newest first.\n";
+const RELEASED = "## 0.1.0 - 2026-12-16\n\n### Fixes\n\n- Shipped long ago.\n";
+const NO_FRAGMENT = "This release ships no changelog fragment. Its merged pull requests are listed on the release page.";
+const START = { [README]: "# Changelog fragments\n", "CHANGELOG.md": `${INTRO}\n${RELEASED}` };
 const FIVE = {
   "changelog/2026-12-10-second.md": fragment("fix", "The second fix."),
   "changelog/2026-12-01-first.md": fragment("fix", "The first fix."),
@@ -92,4 +100,74 @@ test("a fragment with several paragraphs is one bullet, and its characters are p
   const r = await repository(t);
   await r.commit("add a fragment", { "changelog/2026-12-20-two.md": fragment("fix", "First paragraph.\n\nSecond with | and @admin.") });
   assert.equal(releaseNotes(r.dir, r.first), "## Changelog\n\n### Fixes\n\n- First paragraph. Second with | and @admin.\n\n");
+});
+
+test("the changelog file gets the section of the new release above the released sections, which stay as they were", async (t) => {
+  const r = await repository(t);
+  await r.commit("add fragments", FIVE);
+  const file = changelogFile(r.dir, "0.2.0", "2026-12-17", r.first);
+  const section = GROUPED.replace(/^## Changelog\n\n/u, "").trimEnd();
+  assert.equal(file, `${INTRO}\n## 0.2.0 - 2026-12-17\n\n${section}\n\n${RELEASED}`);
+});
+
+test("a release without a fragment gets a section that points to the release page", async (t) => {
+  const r = await repository(t);
+  await r.commit("change code", { "src/a.ts": "export const a = 1;\n" });
+  assert.equal(changelogFile(r.dir, "0.2.0", "2026-12-17", r.first), `${INTRO}\n## 0.2.0 - 2026-12-17\n\n${NO_FRAGMENT}\n\n${RELEASED}`);
+});
+
+test("the changelog file refuses a malformed version or date, a version it already has, and a file without its intro", async (t) => {
+  const r = await repository(t);
+  const usage = /usage: node scripts\/release-notes\.mjs --changelog/u;
+  assert.throws(() => changelogFile(r.dir, "1.2", "2026-12-17", r.first), usage);
+  assert.throws(() => changelogFile(r.dir, "0.2.0", "2026-12", r.first), usage);
+  assert.throws(() => changelogFile(r.dir, "0.1.0", "2026-12-17", r.first), /already has 0\.1\.0/u);
+  writeFileSync(join(r.dir, "CHANGELOG.md"), RELEASED);
+  assert.throws(() => changelogFile(r.dir, "0.2.0", "2026-12-17", r.first), /does not start with its intro/u);
+});
+
+test("a missing or malformed argument of the --changelog command gives the usage line and writes nothing", async (t) => {
+  const target = join((await repository(t)).dir, "next.md");
+  for (const args of [
+    ["--changelog", target, "1.2", "2026-12-17"],
+    ["--changelog", target, "0.2.0"],
+    ["--changelog", target],
+  ]) {
+    const refused = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+    assert.equal(refused.status, 1, args.join(" "));
+    assert.match(refused.stderr, /usage: node scripts\/release-notes\.mjs --changelog/u);
+  }
+  assert.equal(existsSync(target), false);
+});
+
+test("in this repository the --changelog command writes the next release above the committed sections", async (t) => {
+  // Without the release tags a checkout cannot say which fragments the next release adds.
+  const tagged = (await git(ROOT, "tag", "--list", "v[0-9]*")).trim();
+  if (!tagged) return t.skip("this checkout has no release tags");
+  const dir = await tmp("margrave-changelog-file-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, "CHANGELOG.md");
+  const written = spawnSync(process.execPath, [SCRIPT, "--changelog", target, "9.9.9", "2026-12-17"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert.equal(written.status, 0, written.stderr);
+  const file = readFileSync(target, "utf8");
+  assert.equal(file, changelogFile(ROOT, "9.9.9", "2026-12-17"));
+  // Everything after the new section is the committed file, byte for byte.
+  const committed = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+  assert.ok(file.endsWith(committed.slice(committed.indexOf("\n## ") + 1)));
+});
+
+test("the changelog file, and the release notes up to their closing empty line, are formatted the way the repository formats Markdown", async (t) => {
+  const r = await repository(t);
+  await r.commit("add fragments", {
+    ...FIVE,
+    "changelog/2026-12-11-two.md": fragment("fix", "First paragraph.\n\nSecond paragraph."),
+  });
+  const options = { filepath: join(ROOT, "CHANGELOG.md") };
+  const notes = releaseNotes(r.dir, r.first);
+  const file = changelogFile(r.dir, "0.2.0", "2026-12-17", r.first);
+  assert.ok(await prettier(`${notes.trimEnd()}\n`, options), notes);
+  assert.ok(await prettier(file, options), file);
 });

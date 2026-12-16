@@ -4,8 +4,10 @@ import { basename, join } from "node:path";
 
 /**
  * `node scripts/release-notes.mjs <file>` writes the changelog fragments a release adds, grouped by type, for the top of
- * its release notes. A release adds the fragments committed after the previous release's tag. The `version-bump` job of
- * the release workflow runs it, where no node_modules exists, so it uses Node built-ins only.
+ * its release notes. `node scripts/release-notes.mjs --changelog <file> <version> <date>` writes `CHANGELOG.md` with the
+ * section of that release above the released ones. A release adds the fragments committed after the previous release's
+ * tag. The `version-bump` job of the release workflow runs both, where no node_modules exists, so it uses Node built-ins
+ * only.
  */
 
 /**
@@ -14,8 +16,13 @@ import { basename, join } from "node:path";
  */
 const BACKFILL = "7e7cc0114eb09f90d36f5a9711a4e8b7169fc053";
 const FOLDER = "changelog";
+const FILE = "CHANGELOG.md";
 const NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u;
 const FRAGMENT = /^---\ntype: (feature|improvement|fix|security|chore)\n---\n\n(\S[^\n]*\n(?:\n\S[^\n]*\n)*)$/u;
+const VERSION = /^\d+\.\d+\.\d+$/u;
+const DATE = /^\d{4}-\d{2}-\d{2}$/u;
+/** The section of a release that ships no fragment. A Dependabot-only release is the common case. */
+const NO_FRAGMENT = "This release ships no changelog fragment. Its merged pull requests are listed on the release page.";
 const ORDER = [
   ["security", "Security"],
   ["feature", "Features"],
@@ -23,6 +30,8 @@ const ORDER = [
   ["fix", "Fixes"],
   ["chore", "Chores"],
 ];
+const USAGE =
+  "usage: node scripts/release-notes.mjs --changelog <file> <version> <date>, with a version like 0.8.1 and a date like 2026-12-17";
 
 const git = (repo, args) => {
   const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -39,6 +48,18 @@ const ancestor = (repo, commit, of) => {
   return 0 === base.status && commit === base.stdout.trim();
 };
 
+/** The fragments as grouped sections, by type and by file name inside a type; an empty string when there is none. */
+export function renderFragments(entries) {
+  const groups = new Map(ORDER.map(([type]) => [type, []]));
+  for (const { type, text } of [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    // A fragment with several paragraphs is joined with spaces, so a bullet holds all of it.
+    groups.get(type).push(`- ${text.trim().replace(/\n+/gu, " ")}`);
+  }
+  return ORDER.filter(([type]) => 0 < groups.get(type).length)
+    .map(([type, title]) => `### ${title}\n\n${groups.get(type).join("\n")}\n`)
+    .join("\n");
+}
+
 /** The fragments a release adds, as the text of its release notes: an empty string when there is none. */
 export function releaseNotes(repo, backfill = BACKFILL) {
   if (!ancestor(repo, backfill, "HEAD")) {
@@ -51,29 +72,49 @@ export function releaseNotes(repo, backfill = BACKFILL) {
   const previous = git(repo, ["describe", "--tags", "--abbrev=0", "--match=v[0-9]*", "HEAD"]).trim();
   const start = ancestor(repo, backfill, previous) ? previous : backfill;
 
-  const added = lines(git(repo, ["diff", "--name-only", "--diff-filter=A", `${start}..HEAD`, "--", `${FOLDER}/`]))
-    .map((path) => basename(path))
-    .filter((name) => NAME.test(name))
-    .sort();
   // The changelog check, which the release runs first, has validated every fragment.
-  const groups = new Map(ORDER.map(([type]) => [type, []]));
-  for (const name of added) {
-    const [, type, text] = FRAGMENT.exec(readFileSync(join(repo, FOLDER, name), "utf8"));
-    // A fragment with several paragraphs is joined with spaces, so a bullet holds all of it.
-    groups.get(type).push(`- ${text.trim().replace(/\n+/gu, " ")}`);
+  const added = lines(git(repo, ["diff", "--name-only", "--diff-filter=A", `${start}..HEAD`, "--", `${FOLDER}/`]))
+    .filter((path) => NAME.test(basename(path)))
+    .map((path) => {
+      const name = basename(path);
+      const [, type, text] = FRAGMENT.exec(readFileSync(join(repo, path), "utf8"));
+      return { name, type, text };
+    });
+  const body = renderFragments(added);
+  return body ? `## Changelog\n\n${body}\n` : "";
+}
+
+/**
+ * `CHANGELOG.md` of the release `version` on `date`: the intro of the committed file, the section of this release, and
+ * then every section that the file already has, byte for byte. Only the release workflow writes the file.
+ * The version and the date go into the heading of the new section and nowhere else.
+ */
+export function changelogFile(repo, version, date, backfill = BACKFILL) {
+  if (!VERSION.test(version ?? "") || !DATE.test(date ?? "")) throw new Error(USAGE);
+  const existing = readFileSync(join(repo, FILE), "utf8");
+  // The intro is everything before the first release heading.
+  const start = existing.indexOf("\n## ");
+  if (!existing.startsWith("# Changelog\n") || 0 > start || existing.includes(`\n## ${version} - `)) {
+    throw new Error(
+      `${FILE} does not start with its intro followed by release sections, or it already has ${version}. Restore it from the repository.`,
+    );
   }
-  const sections = ORDER.filter(([type]) => 0 < groups.get(type).length).map(
-    ([type, title]) => `### ${title}\n\n${groups.get(type).join("\n")}\n`,
-  );
-  return 0 === sections.length ? "" : `## Changelog\n\n${sections.join("\n")}\n`;
+  const body = releaseNotes(repo, backfill);
+  // The notes end with the empty line that separates them from the install notes. A section of the changelog file is
+  // followed by exactly one empty line.
+  const section = body ? body.slice("## Changelog\n\n".length).trimEnd() : NO_FRAGMENT;
+  return `${existing.slice(0, start)}\n## ${version} - ${date}\n\n${section}\n\n${existing.slice(start + 1)}`;
 }
 
 if (import.meta.main) {
   try {
-    const [file] = process.argv.slice(2);
-    if (!file) throw new Error("usage: node scripts/release-notes.mjs <file>");
     const repo = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
-    writeFileSync(file, releaseNotes(repo));
+    const [mode, file, version, date] = process.argv.slice(2);
+    if ("--changelog" === mode) writeFileSync(file, changelogFile(repo, version, date));
+    else {
+      if (!file) throw new Error("usage: node scripts/release-notes.mjs <file>");
+      writeFileSync(file, releaseNotes(repo));
+    }
   } catch (error) {
     console.error(`release notes: ${error.message}`);
     process.exitCode = 1;
