@@ -41,6 +41,7 @@ What the check enforces:
 - A push that removes a fragment must add one. A rename does that, which is how a wrong file name is repaired.
 - Text that is safe to publish, in a fragment and in `CHANGELOG.md`: no mention, issue reference, link, or HTML.
 - No secret in a fragment and in `CHANGELOG.md`: a token or key, a web token, a private key, a password in a URL, an assigned secret, or a home-directory path. The finding names the file, the line and the kind, never the value.
+- A line of prose that reads like an assignment, as in `the token: <a value of twelve characters without a space>`, is refused the same way. Write the sentence in other words, for example `an API key passed with --api-key`.
 
 What a push may do without a new fragment:
 

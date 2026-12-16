@@ -48,7 +48,7 @@ Contributions to margrave are welcome.
 
 A pre-push hook checks every commit being pushed, reading each from the commit and not from the working tree: the commits that are not on `origin/master` need a changelog fragment, every file agents read is scanned at the tip of the push, and each commit below the tip is scanned for the files it touched. Both stop the push when they fail. The scan needs the vendored ripwire, which `pnpm build` fetches, and it stops the push without it. On a platform without a prebuilt ripwire, `LEFTHOOK_EXCLUDE=push git push` skips the checks for that one push. CI checks the push anyway, on `master` only after the push is public. `git push --no-verify`, `LEFTHOOK=0`, and an install with `--ignore-scripts` skip the hook as well.
 
-CI runs the audit of production dependencies, lint, format check, typecheck, tests, knip, and the ripwire scan of the Markdown files on every push and pull request. Run them locally before you open a pull request.
+CI runs the audit of production dependencies, lint, format check, typecheck, tests, knip, and the ripwire scan of the files agents read on every push and pull request. Run them locally before you open a pull request.
 
 CI also runs actionlint. To update its pin in `.github/scripts/lint-workflows.sh`, download the Linux x86-64 archive for the new release and verify its [signed build attestation](https://cli.github.com/manual/gh_attestation_verify) before extraction. Use `gh attestation verify` with `--repo rhysd/actionlint`, `--signer-workflow rhysd/actionlint/.github/workflows/release.yaml`, `--source-ref refs/tags/v<version>`, `--source-digest <reviewed-commit>`, `--deny-self-hosted-runners` and `--format json`. Update the version and the SHA-256 from the verified statement's subject for that archive together.
 
@@ -70,7 +70,7 @@ Keep the cache disabled for `pnpm test:unit` because cached code can reduce [V8 
 ```
 src/          # TypeScript sources (cli.ts is the entry point)
 test/         # node:test tests; helpers.ts holds a fake ripwire for scan tests
-scripts/      # ensure-ripwire.mjs: fetches the pinned ripwire; build-sea.mjs: builds the standalone executable; check-changelog.mjs: the changelog check; release-notes.mjs: writes the release notes from the fragments
+scripts/      # ensure-ripwire.mjs: fetches the pinned ripwire; build-sea.mjs: builds the standalone executable; check-changelog.mjs: the changelog check; changelog-rules.mjs: the rules of the changelog's text; release-notes.mjs: writes the release notes from the fragments; check-push.mjs: the pre-push hook; scan-markdown.mjs: the ripwire scan of the files agents read; files-at.mjs: reads what a commit holds
 changelog/    # one fragment per change; README.md has the format
 CHANGELOG.md  # every release so far; the release workflow writes it
 ```
