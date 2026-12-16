@@ -14,9 +14,9 @@ const NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u;
 const TEXT = /^---\ntype: (?:feature|improvement|fix|security|chore)\n---\n\n\S[^\n]*\n(?:\n\S[^\n]*\n)*$/u;
 /**
  * The release notes publish a fragment's text as written, so it holds nothing that notifies, links, or renders as HTML:
- * a mention, an issue reference, a link in any Markdown form or as a bare address, or a tag.
+ * a mention, an issue reference (`#12`, `GH-12` or `gh-12`), a link in any Markdown form or as a bare address, or a tag.
  */
-const UNSAFE = /@[\w-]+|(?:#|\bGH-)[0-9]+|\]\(|\]\[|^\[[^\]]+\]:|:\/\/|www\.|<[^>\s]*>?/gmu;
+const UNSAFE = /@[\w-]+|(?:#|\b[gG][hH]-)[0-9]+|\]\(|\]\[|^\[[^\]]+\]:|:\/\/|www\.|<[^>\s]*>?/gmu;
 /** Dependabot's commits carry no fragment. The full identity is matched, so a commit that merely shares the name is not exempt. */
 const DEPENDABOT = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>";
 

@@ -81,6 +81,9 @@ test("text with a mention, an issue reference, a link in any form, or HTML is na
     "changelog/2026-12-16-mention.md": text("@owner approved this."),
     "changelog/2026-12-16-issue.md": text("Fixes #12."),
     "changelog/2026-12-16-cross.md": text("Fixes GH-12."),
+    "changelog/2026-12-16-lower.md": text("Fixes gh-12."),
+    // The other direction: words that merely end like a reference stay plain.
+    "changelog/2026-12-16-plain.md": text("The through-12 path and the agh-1 name stay plain."),
     "changelog/2026-12-16-link.md": text("See [the guide](https://example.org)."),
     "changelog/2026-12-16-reference.md": text("See [the guide][1].\n\n[1]: https://example.org"),
     "changelog/2026-12-16-address.md": text("Read https://example.org/guide."),
@@ -94,6 +97,7 @@ test("text with a mention, an issue reference, a link in any form, or HTML is na
     "mention.md",
     "issue.md",
     "cross.md",
+    "lower.md",
     "link.md",
     "reference.md",
     "address.md",
@@ -103,6 +107,7 @@ test("text with a mention, an issue reference, a link in any form, or HTML is na
   ]) {
     assert.ok(found.output.includes(`changelog/2026-12-16-${name}: the release notes publish the text as written`), found.output);
   }
+  assert.equal(found.output.includes("plain.md"), false, found.output);
   // The message names what matched, so the author of a longer fragment need not search for it.
   assert.ok(found.output.includes('found "@owner"'), found.output);
   assert.equal(found.output.includes("write the type block"), false, found.output);
