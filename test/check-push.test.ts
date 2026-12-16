@@ -56,7 +56,10 @@ const line = (ref: string, commit: string) => `refs/heads/${ref} ${commit} refs/
 test("the commits being pushed are read from the hook's input, each once and in order, without a deleted ref", () => {
   assert.deepEqual(
     pushed(`${line("master", "aaa1")}(delete) ${ZERO} refs/tags/old bbb2\n${line("topic", "aaa1")}${line("other", "ccc3")}`),
-    ["aaa1", "ccc3"],
+    [
+      ["aaa1", ZERO],
+      ["ccc3", ZERO],
+    ],
   );
   assert.deepEqual(pushed(""), []);
 });
@@ -79,14 +82,34 @@ test("every pushed commit is checked as it holds its files, not as the working t
 
   const second = await checkPush(r.dir, line("master", "HEAD"));
   assert.equal(second.ok, false);
-  // The repair of the file is in this commit, so the scan passes; the fragment is not.
-  assert.equal(second.lines.includes("docs/agents.md:2: INJECTION:ignore-prev (critical)"), false);
-  // README.md, changelog/README.md and docs/agents.md.
+  // The tip no longer holds the text, so its scan passes. The commit below it does, and it touched the file.
   assert.ok(second.lines.includes("markdown scan: nothing found in 3 file(s)."), second.lines.join("\n"));
+  assert.ok(
+    second.lines.includes(`docs/agents.md in ${injected.slice(0, 10)}:2: INJECTION:ignore-prev (critical)`),
+    second.lines.join("\n"),
+  );
   assert.ok(
     second.lines.some((found) => /^since \S+, 2 commit\(s\) add no changelog fragment/u.test(found)),
     second.lines.join("\n"),
   );
+  // The same push when the remote already has the first commit.
+  const known = `refs/heads/master HEAD refs/heads/master ${r.start}\n`;
+  assert.deepEqual(await checkPush(r.dir, known), second);
+});
+
+test("a file that arrived through a merge is found in the branch commit and in the merge", async (t) => {
+  const r = await repository(t);
+  await git(r.dir, "checkout", "-q", "-b", "side");
+  const side = await r.commit("add an injected file", { "docs/agents.md": INJECTED });
+  await git(r.dir, "checkout", "-q", "master");
+  await git(r.dir, "merge", "-q", "--no-ff", "-m", "merge the branch", "side");
+  const merged = (await git(r.dir, "rev-parse", "HEAD")).trim();
+  await r.commit("repair the file", { "docs/agents.md": "Repaired.\n" });
+  const report = await checkPush(r.dir, line("master", "HEAD"));
+  assert.equal(report.ok, false);
+  for (const sha of [side, merged]) {
+    assert.ok(report.lines.includes(`docs/agents.md in ${sha.slice(0, 10)}:2: INJECTION:ignore-prev (critical)`), report.lines.join("\n"));
+  }
 });
 
 test("without a ref on the input the hook checks HEAD, and a clean commit passes, alone or after another", async (t) => {

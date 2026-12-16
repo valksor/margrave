@@ -60,13 +60,20 @@ const scanFile = async (binary, path, shown) => {
   }
 };
 
+/** The agent files a commit touched, as its first parent did not hold them. */
+const touchedFiles = (repo, commit) =>
+  git(repo, ["diff-tree", "--root", "-m", "--first-parent", "-r", "--name-only", "-z", "--no-commit-id", commit])
+    .toString("utf8")
+    .split("\0")
+    .filter((file) => "" !== file && isAgentFile(file) && !file.startsWith("test/fixtures/"));
+
 /**
  * Scan the files agents read in `repo` with the vendored ripwire. Without `files` it scans every such file git tracks,
- * except `test/fixtures/`. With `at`, a commit, it scans what that commit holds instead of the working tree.
- * `findings` has one line per finding. `reason` is set when nothing could be scanned, which fails the caller the
- * same way.
+ * except `test/fixtures/`. With `at`, a commit, it scans what that commit holds instead of the working tree, and with
+ * `touched` only the files that commit touched. `label` names the commit in each finding. `findings` has one line per
+ * finding. `reason` is set when nothing could be scanned, which fails the caller the same way.
  */
-export async function scanMarkdown(repo, { binary = join(repo, "vendor", "ripwire", "ripwire"), files, at } = {}) {
+export async function scanMarkdown(repo, { binary = join(repo, "vendor", "ripwire", "ripwire"), files, at, touched, label } = {}) {
   if (!existsSync(binary)) {
     return { findings: [], reason: `the vendored ripwire ${relative(repo, binary)} is missing. ${MISSING}` };
   }
@@ -89,24 +96,27 @@ export async function scanMarkdown(repo, { binary = join(repo, "vendor", "ripwir
   // The inputs of the scanner's own tests hold unsafe text on purpose.
   const list =
     files ??
-    git(repo, commit ? ["ls-tree", "-r", "--name-only", "-z", commit] : ["ls-files", "-z"])
-      .toString("utf8")
-      .split("\0")
-      .filter((file) => "" !== file && isAgentFile(file) && !file.startsWith("test/fixtures/"));
+    (commit && touched
+      ? touchedFiles(repo, commit)
+      : git(repo, commit ? ["ls-tree", "-r", "--name-only", "-z", commit] : ["ls-files", "-z"])
+          .toString("utf8")
+          .split("\0")
+    ).filter((file) => "" !== file && isAgentFile(file) && !file.startsWith("test/fixtures/"));
   const findings = [];
   // What a commit holds is read with one git call and written out for ripwire.
   const held = commit ? filesAt(repo, commit, list) : undefined;
-  const folder = commit ? mkdtempSync(join(tmpdir(), "margrave-scan-")) : undefined;
+  const folder = commit && 0 < list.length ? mkdtempSync(join(tmpdir(), "margrave-scan-")) : undefined;
   try {
     for (let start = 0; start < list.length; start += BATCH) {
       const batch = list.slice(start, start + BATCH);
       const found = await Promise.all(
         batch.map((file, index) => {
+          const shown = label ? `${file} in ${label}` : file;
           const path = commit ? join(folder, `${start + index}-${basename(file)}`) : resolve(repo, file);
           const bytes = held ? held[start + index] : readFileSync(path);
-          if (!isPlainText(bytes)) return [`${file}: the file is not UTF-8 text, so ripwire cannot scan it`];
+          if (!isPlainText(bytes)) return [`${shown}: the file is not UTF-8 text, so ripwire cannot scan it`];
           if (held) writeFileSync(path, bytes);
-          return scanFile(binary, path, file);
+          return scanFile(binary, path, shown);
         }),
       );
       found.forEach((lines) => findings.push(...lines));
