@@ -99,6 +99,20 @@ jobs:
           path: ${{ runner.temp }}/release-notes.md
           retention-days: 1
 
+      # CHANGELOG.md with the section of this release above the released ones. The
+      # release job commits it together with the version bump.
+      - name: Generate the changelog file
+        env:
+          VERSION: ${{ steps.bump_version.outputs.NEW_VERSION }}
+        run: node scripts/release-notes.mjs --changelog "$RUNNER_TEMP/CHANGELOG.md" "$VERSION" "$(date -u +%F)"
+
+      - name: Upload the changelog file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: changelog
+          path: ${{ runner.temp }}/CHANGELOG.md
+          retention-days: 1
+
   # One release bundle per platform, in a `margrave/` directory: the standalone
   # margrave binary (a Node single executable application, Node embedded), the
   # vendored ripwire, package.json, and the license files of margrave, Node, and
@@ -851,8 +865,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # A job-level permissions block REPLACES the workflow-level set (it does
-    # not merge). This job commits the version bump, pushes the tag, and
-    # publishes the release, so it escalates above the contents:read default.
+    # not merge). This job commits the version bump and the release's section of
+    # CHANGELOG.md, pushes the tag, and publishes the release, so it escalates above
+    # the contents:read default.
     permissions:
       contents: write
 
@@ -875,6 +890,14 @@ jobs:
       - name: Get version from package.json
         id: get_version
         run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # Into the workspace root, so that the version bump commit adds CHANGELOG.md
+      # next to package.json. A missing artifact fails that git add, before anything
+      # is pushed.
+      - name: Download the changelog file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: changelog
 
       # Commit and push the bump BEFORE anything is published, so the tag the
       # release creates points at a commit that exists on the branch. The push
@@ -908,8 +931,8 @@ jobs:
           fi
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add package.json
-          git commit -m "Bump version to $NEW_VERSION ($BUMP_TYPE)" -m "Release commit from the build workflow."
+          git add package.json CHANGELOG.md
+          git commit -m "Bump version to $NEW_VERSION ($BUMP_TYPE)" -m "Release commit from the build workflow. It adds the section of this release to CHANGELOG.md."
           if ! git push origin "HEAD:refs/heads/$REF_NAME"; then
             echo "::error::Could not push the version bump to $REF_NAME (non-fast-forward: the branch moved past the built commit, or the push was refused). Nothing was published. A re-run succeeds only while the bump commit is still the branch tip; once the branch has moved on, push a new commit to release a new version."
             exit 1
