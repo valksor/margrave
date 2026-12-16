@@ -38,7 +38,7 @@ Contributions to margrave are welcome.
 - `pnpm test:codeql` - Scan JavaScript, TypeScript, and GitHub Actions with CodeQL. Each finding prints as an error and fails the command
 - `pnpm lint` - Check the code with oxlint, including type-aware rules and type errors in the linted files (via tsrs-lint), then run the changelog check, `node scripts/check-changelog.mjs`
 - `pnpm lint:fix` - Apply oxlint's automatic fixes
-- `pnpm scan:docs` - Run the vendored ripwire over every Markdown file git tracks, except `test/fixtures/`, and fail on injected instructions, exfiltration commands, and frontmatter overrides. It needs the vendored ripwire, which `pnpm build` fetches
+- `pnpm scan:docs` - Run the vendored ripwire over the files agents read that git tracks (`.md`, `.mdx`, `.mdc`, `.mcp.json`, `.cursorrules`), except `test/fixtures/`, and fail on injected instructions, exfiltration commands, frontmatter overrides, and a file that is not UTF-8 text. It needs the vendored ripwire, which `pnpm build` fetches
 - `pnpm format` - Format all files with prettier
 - `pnpm format:check` - Check formatting without writing
 - `pnpm typecheck` - Type-check with `tsrs --noEmit`
@@ -46,7 +46,7 @@ Contributions to margrave are welcome.
 
 `pnpm install` also sets up a lefthook pre-commit hook. The hook runs oxlint `--fix` and prettier on the staged files and stages the fixed files again. If you stage only some changes of a file, the commit holds only those changes, with the fixes applied. The other changes stay unstaged in your working tree. After an install with `--ignore-scripts`, run `pnpm run prepare` to set up the hook. Do not run `lefthook install` directly: it reads a global `core.hooksPath`.
 
-A pre-push hook runs the changelog check over the commits that are not on `origin/master`, then `pnpm scan:docs`. Both stop the push when they fail. The scan needs the vendored ripwire, which `pnpm build` fetches, and it stops the push without it. On a platform without a prebuilt ripwire, `LEFTHOOK_EXCLUDE=ripwire git push` skips the scan for that one push. CI scans the push anyway.
+A pre-push hook checks every commit being pushed as that commit holds its files, not as the working tree has them: the commits that are not on `origin/master` need a changelog fragment, and `pnpm scan:docs` runs over the files. Both stop the push when they fail. The scan needs the vendored ripwire, which `pnpm build` fetches, and it stops the push without it. On a platform without a prebuilt ripwire, `LEFTHOOK_EXCLUDE=push git push` skips the checks for that one push. CI checks the push anyway, on `master` only after the push is public. `git push --no-verify`, `LEFTHOOK=0`, and an install with `--ignore-scripts` skip the hook as well.
 
 CI runs the audit of production dependencies, lint, format check, typecheck, tests, knip, and the ripwire scan of the Markdown files on every push and pull request. Run them locally before you open a pull request.
 

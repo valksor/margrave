@@ -14,14 +14,13 @@ pre-commit:
       run: pnpm exec prettier --write -- {staged_files}
       stage_fixed: true
 
-# Before a push: the commits that are not on origin/master need a changelog fragment, and the vendored
-# ripwire scans every Markdown file git tracks. Both fail closed, so a push without the vendored ripwire
-# stops; pnpm build fetches it. On a platform without a prebuilt ripwire, LEFTHOOK_EXCLUDE=ripwire git
-# push skips the scan for that one push, and CI scans the push anyway.
+# Before a push: for every commit being pushed, the changelog check and the vendored ripwire's scan of the
+# files agents read run on what that commit holds, not on the working tree. Both fail closed, so a push
+# without the vendored ripwire stops; pnpm build fetches it. On a platform without a prebuilt ripwire,
+# LEFTHOOK_EXCLUDE=push git push skips the checks for that one push, and CI checks the push anyway.
 pre-push:
   parallel: false
   commands:
-    changelog:
-      run: node scripts/check-changelog.mjs
-    ripwire:
-      run: node scripts/scan-markdown.mjs
+    push:
+      run: node scripts/check-push.mjs
+      use_stdin: true

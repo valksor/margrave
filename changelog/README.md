@@ -51,7 +51,7 @@ What the check leaves to review:
 
 - Changes that exist only in a merge commit.
 - A released fragment that is renamed is listed again, because the rename counts as a new fragment.
-- On a pull request the check runs the pull request's own copy of the workflow and of the script, so its author can change or remove it. The merge review is the gate there.
+- On a pull request the check and the scan run the pull request's own copy of the workflow and of the scripts, so its author can change or remove them. The merge review is the gate there.
 - A local run is only as good as its `origin/master`. When that is stale, the range is wider and an earlier fragment can satisfy it. CI is authoritative.
 - Anyone who can push to `master` can change the check, and the Dependabot identity can be copied with `git commit --author`. The check is a convenience, not a trust boundary.
 - The wording of a `security` fragment. The check cannot tell what is fixed from what was exposed.
@@ -59,7 +59,12 @@ What the check leaves to review:
 
 ## Scan
 
-`pnpm scan:docs` runs the vendored ripwire over every Markdown file git tracks, this folder and `CHANGELOG.md` included. It fails on injected instructions, exfiltration commands, and frontmatter overrides, so a document that tries to direct an agent never leaves the repository: the pre-push hook and CI both run it. It does not detect a secret or a write-up of a vulnerability. The rules above cover those in the changelog.
+`pnpm scan:docs` runs the vendored ripwire over the files agents read that git tracks: Markdown, `.mdx`, `.mdc`, `.mcp.json`, and `.cursorrules`, this folder and `CHANGELOG.md` included. It fails on injected instructions, exfiltration commands, and frontmatter overrides, and on a file that is not UTF-8 text, which ripwire would read as clean. The pre-push hook runs it on every commit being pushed, and CI runs it on every push and pull request. It does not detect a secret or a write-up of a vulnerability: the rules above cover those in the changelog.
+
+What the scan cannot do:
+
+- It stops nothing on its own. `git push --no-verify`, `LEFTHOOK=0`, and an install with `--ignore-scripts` skip the hook, and on `master` CI runs only after the push. The scan guards against accidents; it is not a trust boundary.
+- It does not read pull request titles and descriptions, which GitHub lists under the release notes of a release.
 
 ## Read
 

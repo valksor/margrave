@@ -15,13 +15,18 @@ const CODE = (line: number) => `export const a = ${line};\n`;
 
 type Files = Record<string, string | null>;
 
-/** The check, run in `repo` the way CI has it: `since` is the workflow's CHANGELOG_SINCE, or the variable is absent. */
-function check(repo: string, since?: string): { status: number | null; output: string } {
+/**
+ * The check, run in `repo` the way CI has it: `since` is the workflow's CHANGELOG_SINCE, `at` the hook's CHANGELOG_AT,
+ * or the variable is absent.
+ */
+function check(repo: string, since?: string, at?: string): { status: number | null; output: string } {
   // The script ignores the global and system git configuration, as the `git` wrapper of the tests does, and reads no GITHUB_* variable.
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   for (const key of Object.keys(env)) if (key.startsWith("GITHUB_")) delete env[key];
   delete env.CHANGELOG_SINCE;
+  delete env.CHANGELOG_AT;
   if (undefined !== since) env.CHANGELOG_SINCE = since;
+  if (undefined !== at) env.CHANGELOG_AT = at;
   const result = spawnSync(process.execPath, [SCRIPT], { cwd: repo, env, encoding: "utf8" });
   return { status: result.status, output: result.stderr };
 }
@@ -165,6 +170,60 @@ test("CHANGELOG.md is checked like a fragment: a link or a secret in it fails, a
   assert.equal(leaked.status, 1);
   assert.ok(leaked.output.includes("CHANGELOG.md:10: a token or key is not published in the changelog"), leaked.output);
   assert.equal(leaked.output.includes(token), false, leaked.output);
+});
+
+test("more kinds of key are refused by kind, and an assigned secret is seen in any case, after a prefix, and before a colon", async (t) => {
+  const r = await repository(t);
+  const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
+  // Each value is put together here, so that no secret shape is written into this file.
+  const cases: [string, string, string][] = [
+    ["live.md", ["sk", "_live_0123456789abcdef0123"].join(""), "a token or key"],
+    ["gitlab.md", ["gl", "pat-0123456789abcdef0123"].join(""), "a token or key"],
+    ["npm.md", ["np", "m_0123456789abcdef0123456789abcdef0123"].join(""), "a token or key"],
+    ["pypi.md", ["py", "pi-0123456789abcdef01234567"].join(""), "a token or key"],
+    ["hub.md", ["h", "f_0123456789abcdef0123456789"].join(""), "a token or key"],
+    ["prefixed.md", ["DB_PASSWORD", "=0123456789abcdef0123456789"].join(""), "an assigned secret"],
+    ["lower.md", "password: 0123456789abcdef0123456789", "an assigned secret"],
+  ];
+  await r.commit("add fragments", {
+    ...Object.fromEntries(cases.map(([name, value]) => [`changelog/2026-12-16-${name}`, text(value)])),
+  });
+  const found = check(r.dir, r.first);
+  assert.equal(found.status, 1);
+  for (const [name, value, kind] of cases) {
+    assert.ok(found.output.includes(`changelog/2026-12-16-${name}:5: ${kind} is not published in the changelog`), found.output);
+    assert.equal(found.output.includes(value), false, found.output);
+  }
+});
+
+test("on a line that holds a secret, the finding shows nothing of the line", async (t) => {
+  const r = await repository(t);
+  const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
+  // A password in an address written without a scheme. The link rule alone would print the part after the at sign.
+  const account = ["jane:", "s3cretpass@example.org"].join("");
+  await r.commit("add a fragment", { [FRAGMENT_FILE]: text(`Write to ${account} for access.`) });
+  const found = check(r.dir, r.first);
+  assert.equal(found.status, 1);
+  assert.ok(found.output.includes(`${FRAGMENT_FILE}:5: a password in a URL is not published`), found.output);
+  assert.equal(found.output.includes("s3cretpass"), false, found.output);
+  assert.equal(found.output.includes("found"), false, found.output);
+});
+
+test("with CHANGELOG_AT the files are read as that commit holds them, not as the working tree has them", async (t) => {
+  const r = await repository(t);
+  const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
+  const token = ["gh", "p_0123456789abcdef0123456789abcdef"].join("");
+  const committed = await r.commit("add a token", { [FRAGMENT_FILE]: text(token) });
+  // The repair is in the working tree only, so a push of that commit would still publish the token.
+  writeFileSync(join(r.dir, FRAGMENT_FILE), FRAGMENT);
+  assert.equal(check(r.dir, committed).status, 0);
+  const at = check(r.dir, undefined, committed);
+  assert.equal(at.status, 1);
+  assert.ok(at.output.includes(`${FRAGMENT_FILE}:5: a token or key is not published`), at.output);
+  assert.equal(at.output.includes(token), false, at.output);
+  const refused = check(r.dir, undefined, "not-a-commit");
+  assert.equal(refused.status, 1);
+  assert.ok(refused.output.includes("rev-parse"), refused.output);
 });
 
 test("a push to master that changes the repository passes with a fragment and is named without one", async (t) => {

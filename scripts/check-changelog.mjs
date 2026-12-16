@@ -1,13 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { filesAt } from "./files-at.mjs";
 
 /**
  * `node scripts/check-changelog.mjs`, the last step of `pnpm lint`. Each change adds a fragment to the `changelog/`
  * folder (see its README). The check names a fragment with a wrong name or format, a secret or a link in a fragment or
  * in `CHANGELOG.md`, and commits that change the repository and add no fragment: the commits of a push to `master`
  * (the workflow sets CHANGELOG_SINCE to where the push started), or the commits of the branch that are not on
- * `origin/master` yet.
+ * `origin/master` yet. The pre-push hook sets CHANGELOG_AT to the commit being pushed, and the files and the commits
+ * are then read up to that commit, not up to the working tree.
  */
 
 const FOLDER = "changelog";
@@ -27,12 +29,13 @@ const UNSAFE = /@[\w-]+|(?:#|\b[gG][hH]-)[0-9]+|\]\(|\]\[|^\[[^\]]+\]:|:\/\/|www
 const SECRETS = [
   [
     "a token or key",
-    /(?<![\w-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,})/u,
+    /(?<![\w-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{10,}|rk_live_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,})/u,
   ],
   ["a web token", /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/u],
   ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/u],
-  ["a password in a URL", /:\/\/[^/\s:@]+:[^/\s@]+@/u],
-  ["an assigned secret", /\b(?:KEY|TOKEN|SECRET|PASSWORD)=\S{12,}/u],
+  ["a password in a URL", /[^\s/:@]+:[^\s/@]+@/u],
+  // A name in any case, with or without a prefix such as DB_, and `=` or `:` before the value.
+  ["an assigned secret", /\b[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*[=:]\s*\S{12,}/iu],
   ["a home-directory path", /\/(?:Users|home)\/[A-Za-z0-9._-]+|[A-Z]:\\Users\\[A-Za-z0-9._-]+/u],
 ];
 /** Dependabot's commits carry no fragment. The full identity is matched, so a commit that merely shares the name is not exempt. */
@@ -58,14 +61,15 @@ const fragmentFindings = (name, text) => {
 const contentFindings = (path, text) => {
   const findings = [];
   text.split("\n").forEach((line, index) => {
-    for (const [kind, pattern] of SECRETS) {
-      if (pattern.test(line)) findings.push(`${path}:${index + 1}: ${kind} is not published in the changelog`);
-    }
-    // The matched text is shown so that the author of a longer entry need not search for it.
+    const kinds = SECRETS.filter(([, pattern]) => pattern.test(line)).map(([kind]) => kind);
+    for (const kind of kinds) findings.push(`${path}:${index + 1}: ${kind} is not published in the changelog`);
+    // The matched text is shown so that the author of a longer entry need not search for it. On a line that holds a
+    // secret nothing of the line is shown.
     const unsafe = line.match(UNSAFE);
     if (unsafe) {
+      const found = 0 === kinds.length ? `; found "${unsafe[0]}"` : "";
       findings.push(
-        `${path}:${index + 1}: the changelog publishes the text as written, so it has no mention, issue reference, link, or HTML; found "${unsafe[0]}"`,
+        `${path}:${index + 1}: the changelog publishes the text as written, so it has no mention, issue reference, link, or HTML${found}`,
       );
     }
   });
@@ -73,18 +77,34 @@ const contentFindings = (path, text) => {
 };
 
 /**
+ * The commit the pre-push hook is pushing, when `CHANGELOG_AT` names one. The files are then read as that commit holds
+ * them, not as the working tree has them, and the commits run up to it. Only a full commit name goes on to git.
+ */
+const at = (repo) => {
+  const given = process.env.CHANGELOG_AT;
+  if (!given) return undefined;
+  const commit = git(repo, ["rev-parse", "--verify", "--end-of-options", `${given}^{commit}`]).trim();
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(commit)) throw new Error(`CHANGELOG_AT (${given}) is not a commit`);
+  return commit;
+};
+
+/**
  * Every fragment the repository tracks, and `CHANGELOG.md`. `git ls-files` lists what CI sees: a stray local file such
  * as .DS_Store is not one. The release workflow writes `CHANGELOG.md` from fragments that passed here, so only what the
  * file holds is checked, not its shape.
  */
-const formatFindings = (repo) =>
-  lines(git(repo, ["ls-files", "--", `${FOLDER}/`, FILE]))
-    .filter((path) => `${FOLDER}/README.md` !== path)
-    .flatMap((path) => {
-      const text = readFileSync(join(repo, path), "utf8");
-      const content = contentFindings(path, text);
-      return FILE === path ? content : [...fragmentFindings(basename(path), text), ...content];
-    });
+const formatFindings = (repo, commit) => {
+  const paths = lines(
+    git(repo, commit ? ["ls-tree", "-r", "--name-only", commit, "--", `${FOLDER}/`, FILE] : ["ls-files", "--", `${FOLDER}/`, FILE]),
+  ).filter((path) => `${FOLDER}/README.md` !== path);
+  // What the commit holds is read with one git call.
+  const held = commit ? filesAt(repo, commit, paths) : undefined;
+  return paths.flatMap((path, index) => {
+    const text = held ? held[index].toString("utf8") : readFileSync(join(repo, path), "utf8");
+    const content = contentFindings(path, text);
+    return FILE === path ? content : [...fragmentFindings(basename(path), text), ...content];
+  });
+};
 
 /** Where the checked commits start: the workflow's CHANGELOG_SINCE, or the tip of master on the remote. */
 const base = (repo) => {
@@ -116,9 +136,12 @@ const base = (repo) => {
   return { name: revision.slice(0, 10), revision };
 };
 
-/** The commits since the base that change the repository and add no fragment, as findings. Dependabot's commits are left out. */
-const rangeFindings = (repo, { name, revision }) => {
-  const commits = lines(git(repo, ["log", "--no-merges", "--format=%H%x09%an <%ae>%x09%s", `${revision}..HEAD`])).map((line) => {
+/**
+ * The commits since the base that change the repository and add no fragment, as findings. Dependabot's commits are
+ * left out. The range ends at `head`: the commit the pre-push hook is pushing, or else `HEAD`.
+ */
+const rangeFindings = (repo, { name, revision, head = "HEAD" }) => {
+  const commits = lines(git(repo, ["log", "--no-merges", "--format=%H%x09%an <%ae>%x09%s", `${revision}..${head}`])).map((line) => {
     const [sha, author, subject] = line.split("\t");
     return { sha, author, subject };
   });
@@ -126,10 +149,10 @@ const rangeFindings = (repo, { name, revision }) => {
   if (0 === ours.length) return [];
 
   const folder = (filter) =>
-    lines(git(repo, ["diff", "--name-only", "--no-renames", filter, `${revision}...HEAD`, "--", `${FOLDER}/`])).map((path) =>
+    lines(git(repo, ["diff", "--name-only", "--no-renames", filter, `${revision}...${head}`, "--", `${FOLDER}/`])).map((path) =>
       basename(path),
     );
-  const everywhere = () => lines(git(repo, ["diff", "--name-only", "--no-renames", `${revision}...HEAD`]));
+  const everywhere = () => lines(git(repo, ["diff", "--name-only", "--no-renames", `${revision}...${head}`]));
 
   // With --no-renames a rename shows as a removal and an addition, which is how a wrong file name is repaired.
   if (0 < folder("--diff-filter=A").filter((path) => NAME.test(path)).length) return [];
@@ -156,7 +179,8 @@ const rangeFindings = (repo, { name, revision }) => {
 let findings = [];
 try {
   const repo = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
-  findings = [...formatFindings(repo), ...rangeFindings(repo, base(repo))];
+  const commit = at(repo);
+  findings = [...formatFindings(repo, commit), ...rangeFindings(repo, { ...base(repo), head: commit })];
 } catch (error) {
   findings = [error.message];
 }
