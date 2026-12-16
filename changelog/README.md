@@ -24,7 +24,7 @@ Skill search asks for the frontend framework when installed skills cover competi
 | `security`    | A vulnerability or permission fix         |
 | `chore`       | Tooling, CI, dependencies, and refactors  |
 
-The body is one to three plain sentences that say what changed for the person using it, not how. No headings, no lists, no file names. Write one paragraph without a mention or an issue reference: the release notes publish the text as written, and a mention or an issue reference would notify or link when the release is published. If the change grows before you push again, update its fragment. A later change gets a fragment of its own.
+The body is one to three plain sentences that say what changed for the person using it, not how. No headings, no lists, no file names. Write one paragraph without a mention, an issue reference, a link, or HTML. The release notes publish the text as written, and GitHub would notify, link, or render each of them, so the check rejects them. If the change grows before you push again, update its fragment. A later change gets a fragment of its own.
 
 ## Check
 
@@ -32,18 +32,22 @@ The body is one to three plain sentences that say what changed for the person us
 
 If a push to `master` fails the check, add the fragment in a new commit and push again. The next release ships with its notes.
 
-What the check sees:
+What the check enforces:
 
 - At least one fragment per push or pull request. Whether each change has its own fragment is checked in review.
 - A new fragment. Editing an old one is not enough, because the release notes list only the fragments a release adds.
-- A push that only repairs fragments: it edits one, renames one with a wrong name, or edits this README.
-- A push that only removes fragments fails.
+- A push that removes a fragment must add one. A rename does that, which is how a wrong file name is repaired.
+- Text that is safe to publish: no mention, issue reference, link, or HTML.
 
-What the check does not see:
+What a push may do without a new fragment:
 
-- Commits by Dependabot need no fragment. A commit a person adds to a Dependabot branch, such as a lockfile fix, needs a `chore` fragment.
-- A rename counts as a new fragment, so a released fragment that is renamed is listed again.
+- Repair fragments only: edit one, or edit this README.
+- Carry only commits by Dependabot. A commit a person adds to a Dependabot branch, such as a lockfile fix, is not exempt and needs a `chore` fragment.
+
+What the check leaves to review:
+
 - Changes that exist only in a merge commit.
+- A released fragment that is renamed is listed again, because the rename counts as a new fragment.
 - On a pull request the check runs the pull request's own copy of the workflow and of the script, so its author can change or remove it. The merge review is the gate there.
 - A local run is only as good as its `origin/master`. When that is stale, the range is wider and an earlier fragment can satisfy it. CI is authoritative.
 - Anyone who can push to `master` can change the check, and the Dependabot identity can be copied with `git commit --author`. The check is a convenience, not a trust boundary.

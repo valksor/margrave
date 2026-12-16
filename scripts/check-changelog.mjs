@@ -12,6 +12,11 @@ import { basename, join } from "node:path";
 const FOLDER = "changelog";
 const NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u;
 const TEXT = /^---\ntype: (?:feature|improvement|fix|security|chore)\n---\n\n\S[^\n]*\n(?:\n\S[^\n]*\n)*$/u;
+/**
+ * The release notes publish a fragment's text as written, so it holds nothing that notifies, links, or renders as HTML:
+ * a mention, an issue reference, a link in any Markdown form or as a bare address, or a tag.
+ */
+const UNSAFE = /@[\w-]+|(?:#|\bGH-)[0-9]+|\]\(|\]\[|^\[[^\]]+\]:|:\/\/|www\.|<[^>\s]*>?/gmu;
 /** Dependabot's commits carry no fragment. The full identity is matched, so a commit that merely shares the name is not exempt. */
 const DEPENDABOT = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>";
 
@@ -28,6 +33,13 @@ const lines = (text) => text.split("\n").filter((line) => "" !== line);
 const fragmentFindings = (name, text) => {
   if (!NAME.test(name)) return [`changelog/${name}: name it YYYY-MM-DD-<slug>.md`];
   if (!TEXT.test(text)) return [`changelog/${name}: write the type block, one empty line, then the text`];
+  // The matched text is shown so that the author of a longer fragment need not search for it.
+  const unsafe = text.match(UNSAFE);
+  if (unsafe) {
+    return [
+      `changelog/${name}: the release notes publish the text as written, so it has no mention, issue reference, link, or HTML; found "${unsafe[0]}"`,
+    ];
+  }
   return [];
 };
 
@@ -85,13 +97,20 @@ const rangeFindings = (repo, { name, revision }) => {
   // With --no-renames a rename shows as a removal and an addition, which is how a wrong file name is repaired.
   if (0 < folder("--diff-filter=A").filter((path) => NAME.test(path)).length) return [];
   // This rule relies on the format check above: only because every file under changelog/ is a well-formed fragment can
-  // a change there count. A push that only removes fragments fails, and so does a change outside changelog/ that only
+  // a change there count. A push that removes a fragment must add one, and so must a change outside changelog/ that
   // edits an old fragment.
-  if (everywhere().every((path) => path.startsWith(`${FOLDER}/`)) && 0 < folder("--diff-filter=AM").length) return [];
+  const removed = 0 < folder("--diff-filter=D").length;
+  if (!removed && everywhere().every((path) => path.startsWith(`${FOLDER}/`)) && 0 < folder("--diff-filter=AM").length) {
+    return [];
+  }
 
-  const edited = 0 < folder("--diff-filter=M").length;
+  const edited = 0 < folder("--diff-filter=M").filter((path) => NAME.test(path)).length;
   const list = ours.map((commit) => `${commit.sha.slice(0, 10)} "${commit.subject}"`).join(", ");
-  const why = edited ? " They edit a fragment but add none, and the release notes list only fragments a release adds." : "";
+  const why = removed
+    ? " They remove a fragment without adding one."
+    : edited
+      ? " They edit a fragment but add none, and the release notes list only fragments a release adds."
+      : "";
   return [
     `since ${name}, ${ours.length} commit(s) add no changelog fragment: ${list}.${why} Add changelog/YYYY-MM-DD-<slug>.md; the format is in changelog/README.md.`,
   ];

@@ -74,6 +74,28 @@ test("the format check names a fragment with a wrong name, type, or text and ign
   assert.doesNotMatch(found.output, /archive\.md|README/u);
 });
 
+test("text with a mention, an issue reference, a link in any form, or HTML is named, because the release notes publish it as written", async (t) => {
+  const r = await repository(t);
+  const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
+  await r.commit("add fragments", {
+    "changelog/2026-12-16-mention.md": text("@owner approved this."),
+    "changelog/2026-12-16-issue.md": text("Fixes #12."),
+    "changelog/2026-12-16-cross.md": text("Fixes GH-12."),
+    "changelog/2026-12-16-link.md": text("See [the guide](https://example.org)."),
+    "changelog/2026-12-16-reference.md": text("See [the guide][1].\n\n[1]: https://example.org"),
+    "changelog/2026-12-16-address.md": text("Read https://example.org/guide."),
+    "changelog/2026-12-16-html.md": text("Now <b>faster</b>."),
+  });
+  const found = check(r.dir, r.first);
+  assert.equal(found.status, 1);
+  for (const name of ["mention.md", "issue.md", "cross.md", "link.md", "reference.md", "address.md", "html.md"]) {
+    assert.ok(found.output.includes(`changelog/2026-12-16-${name}: the release notes publish the text as written`), found.output);
+  }
+  // The message names what matched, so the author of a longer fragment need not search for it.
+  assert.ok(found.output.includes('found "@owner"'), found.output);
+  assert.equal(found.output.includes("write the type block"), false, found.output);
+});
+
 test("a push to master that changes the repository passes with a fragment and is named without one", async (t) => {
   const r = await repository(t);
   const added = await r.commit("add a fragment", { "src/a.ts": CODE(2), [FRAGMENT_FILE]: FRAGMENT });
@@ -105,7 +127,7 @@ test("a change outside changelog/ that only edits an old fragment fails and says
   assert.match(found.output, /They edit a fragment but add none/u);
 });
 
-test("a push that only removes fragments fails, also when it changes code outside changelog/", async (t) => {
+test("a push that removes a fragment fails unless it adds one, also next to code, another fragment, or the README", async (t) => {
   const r = await repository(t);
   let previous = await r.commit("add a fragment", { "src/a.ts": CODE(2), [FRAGMENT_FILE]: FRAGMENT });
   await r.commit("remove it", { [FRAGMENT_FILE]: null });
@@ -113,6 +135,25 @@ test("a push that only removes fragments fails, also when it changes code outsid
   previous = await r.commit("add it again", { [FRAGMENT_FILE]: FRAGMENT });
   await r.commit("remove it and change code", { [FRAGMENT_FILE]: null, "src/a.ts": CODE(3) });
   assert.equal(check(r.dir, previous).status, 1);
+  previous = await r.commit("add it beside another", { [FRAGMENT_FILE]: FRAGMENT, "changelog/2026-12-16-other.md": FRAGMENT });
+  await r.commit("remove it and edit the other", {
+    [FRAGMENT_FILE]: null,
+    "changelog/2026-12-16-other.md": FRAGMENT.replace("retries", "resumes"),
+  });
+  const beside = check(r.dir, previous);
+  assert.equal(beside.status, 1);
+  assert.match(
+    beside.output,
+    /add no changelog fragment: \w+ "remove it and edit the other"\. They remove a fragment without adding one\./u,
+  );
+  previous = await r.commit("add it once more", { [FRAGMENT_FILE]: FRAGMENT });
+  await r.commit("remove it and edit the README", { [FRAGMENT_FILE]: null, "changelog/README.md": "# Changelog\n" });
+  const documented = check(r.dir, previous);
+  assert.equal(documented.status, 1);
+  assert.match(
+    documented.output,
+    /add no changelog fragment: \w+ "remove it and edit the README"\. They remove a fragment without adding one\./u,
+  );
 });
 
 test("a fragment that a range adds and deletes again does not count, and a range with no commits passes", async (t) => {
