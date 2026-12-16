@@ -2,6 +2,25 @@
 
 Every release of margrave, newest first. Each section holds the changelog fragments that the release shipped, and the release workflow writes it. Changes that no release has shipped yet are in `changelog/` and not here.
 
+## 0.8.1 - 2026-12-16
+
+### Security
+
+- The changelog check refuses secrets, passwords in URLs, private keys, and home paths in a fragment and in CHANGELOG.md, and a security entry says only what is fixed.
+- Before a push, and again in CI, ripwire scans every Markdown file of the repository, and a file with injected instructions or an exfiltration command in it stops the push.
+
+### Features
+
+- Each release adds its section to a CHANGELOG.md file in the repository, generated from the fragments it ships, and every release so far is already in it.
+
+### Improvements
+
+- The release notes of each release start with the changelog fragments it adds, grouped by type.
+
+### Chores
+
+- Each change adds a changelog fragment, and a check that CI runs fails a push to master or a pull request that changes the repository and adds none.
+
 ## 0.8.0 - 2026-12-16
 
 ### Security
