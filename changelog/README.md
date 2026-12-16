@@ -34,7 +34,7 @@ A `security` fragment says what is fixed. It never says what was exposed, what a
 
 If a push to `master` fails the check, add the fragment in a new commit and push again. The next release ships with its notes.
 
-The pre-push hook runs the check on the commits being pushed, each read as it holds its files. Below the tip of a push it refuses one thing only: a secret in a changelog file, even when a later commit removed it, because the secret would stay in the pushed history. A wrong name, a wrong shape, or a link that a later commit repaired does not stop the push.
+The pre-push hook runs the check on the commits being pushed, each read as it holds its files. Below the tip of a push, the changelog rules refuse one thing only: a secret in a changelog file, even when a later commit removed it, because the secret would stay in the pushed history. A wrong name, a wrong shape, or a link that a later commit repaired does not stop the push. A document that directs agents is still refused there, as the next section says.
 
 What the check enforces:
 
