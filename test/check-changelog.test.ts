@@ -209,17 +209,26 @@ test("on a line that holds a secret, the finding shows nothing of the line", asy
   assert.equal(found.output.includes("found"), false, found.output);
 });
 
-test("a quoted name is an assigned secret too, and a word that merely ends in a key's name is none", async (t) => {
+test("a quoted name and a name after a hyphen are assigned secrets too, and a word that merely ends in a key's name is none", async (t) => {
   const r = await repository(t);
   const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
   const value = "0123456789abcdef0123456789";
+  const flagged: [string, string][] = [
+    ["quoted.md", `Set {"API_KEY": "${value}".`],
+    ["header.md", `Send X-Api-Key: ${value} with it.`],
+    ["flag.md", `Run with --api-key=${value} set.`],
+    ["client.md", `It reads client-secret: ${value} from the file.`],
+    ["token.md", `Pass access-token=${value} along.`],
+  ];
   await r.commit("add fragments", {
-    "changelog/2026-12-16-quoted.md": text(`Set {"API_KEY": "${value}"}.`),
+    ...Object.fromEntries(flagged.map(([name, body]) => [`changelog/2026-12-16-${name}`, text(body)])),
     "changelog/2026-12-16-words.md": text("The monkey: institutional habit stays, and so does the task-management key."),
   });
   const found = check(r.dir, r.first);
   assert.equal(found.status, 1);
-  assert.ok(found.output.includes("changelog/2026-12-16-quoted.md:5: an assigned secret is not published"), found.output);
+  for (const [name] of flagged) {
+    assert.ok(found.output.includes(`changelog/2026-12-16-${name}:5: an assigned secret is not published`), found.output);
+  }
   assert.equal(found.output.includes("2026-12-16-words.md"), false, found.output);
   assert.equal(found.output.includes(value), false, found.output);
 });

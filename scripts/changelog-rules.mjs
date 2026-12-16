@@ -33,9 +33,10 @@ const SECRETS = [
   ["a web token", /\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/u],
   ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/u],
   ["a password in a URL", /[^\s/:@]+:[^\s/@]+@/u],
-  // A name in any case, at the start of a word or after a prefix such as DB_, quoted or not, then `=` or `:` and a
-  // value of twelve characters without a space. A word that merely ends in "key" is no name.
-  ["an assigned secret", /(?:^|[^\w-])(?:[A-Z0-9]+_)*(?:KEY|TOKEN|SECRET|PASSWORD)["']?\s*[=:]\s*["']?\S{12,}/iu],
+  // A name in any case, at the start of a word, after a prefix such as DB_, or after a hyphen as in X-Api-Key, quoted
+  // or not, then `=` or `:` and a value of twelve characters without a space. A word that merely ends in "key" is no
+  // name: the name has to begin the word.
+  ["an assigned secret", /(?:^|[^\w]|(?<=-))(?:[A-Z0-9]+_)*(?:KEY|TOKEN|SECRET|PASSWORD)["']?\s*[=:]\s*["']?\S{12,}/iu],
   ["a home-directory path", /\/(?:Users|home)\/[A-Za-z0-9._-]+|[A-Z]:\\Users\\[A-Za-z0-9._-]+/u],
 ];
 
@@ -57,17 +58,25 @@ const fragmentFindings = (name, text) => {
   return [];
 };
 
-/** What the changelog file at `path` must not hold, line by line: a secret by its kind and never by its value. */
+/** The kinds of secret on one line. */
+const secretsIn = (line) => SECRETS.filter(([, pattern]) => pattern.test(line)).map(([kind]) => kind);
+
+/** The secrets in the changelog file at `path`, line by line: by their kind and never by their value. */
+const secretLines = (path, text) =>
+  text
+    .split("\n")
+    .flatMap((line, index) => secretsIn(line).map((kind) => `${path}:${index + 1}: ${kind} is not published in the changelog`));
+
+/** What the changelog file at `path` must not hold, line by line: a secret, and nothing that notifies, links, or renders as HTML. */
 const contentFindings = (path, text) => {
   const findings = [];
   text.split("\n").forEach((line, index) => {
-    const kinds = SECRETS.filter(([, pattern]) => pattern.test(line)).map(([kind]) => kind);
-    for (const kind of kinds) findings.push(`${path}:${index + 1}: ${kind} is not published in the changelog`);
+    for (const kind of secretsIn(line)) findings.push(`${path}:${index + 1}: ${kind} is not published in the changelog`);
     // The matched text is shown so that the author of a longer entry need not search for it. On a line that holds a
     // secret nothing of the line is shown.
     const unsafe = line.match(UNSAFE);
     if (unsafe) {
-      const found = 0 === kinds.length ? `; found "${unsafe[0]}"` : "";
+      const found = 0 === secretsIn(line).length ? `; found "${unsafe[0]}"` : "";
       findings.push(
         `${path}:${index + 1}: the changelog publishes the text as written, so it has no mention, issue reference, link, or HTML${found}`,
       );
@@ -77,20 +86,35 @@ const contentFindings = (path, text) => {
 };
 
 /**
- * Every fragment the repository tracks, and `CHANGELOG.md`. `git ls-files` lists what CI sees: a stray local file such
- * as .DS_Store is not one. The release workflow writes `CHANGELOG.md` from fragments that passed here, so only what the
- * file holds is checked, not its shape. With `commit`, the files are that commit's: the pre-push hook reads each commit
- * it sends this way.
+ * Every fragment the repository tracks, and `CHANGELOG.md`, each with its text. `git ls-files` lists what CI sees: a
+ * stray local file such as .DS_Store is not one. With `commit`, the files are that commit's.
  */
-export const formatFindings = (repo, commit) => {
+const changelogFiles = (repo, commit) => {
   const paths = lines(
     git(repo, commit ? ["ls-tree", "-r", "--name-only", commit, "--", `${FOLDER}/`, FILE] : ["ls-files", "--", `${FOLDER}/`, FILE]),
   ).filter((path) => `${FOLDER}/README.md` !== path);
   // What the commit holds is read with one git call.
   const held = commit ? filesAt(repo, commit, paths) : undefined;
-  return paths.flatMap((path, index) => {
-    const text = held ? held[index].toString("utf8") : readFileSync(join(repo, path), "utf8");
+  return paths.map((path, index) => ({ path, text: held ? held[index].toString("utf8") : readFileSync(join(repo, path), "utf8") }));
+};
+
+/**
+ * What is wrong with every fragment the repository tracks and with `CHANGELOG.md`: the name and the shape of a fragment,
+ * and what a file holds. The release workflow writes `CHANGELOG.md` from fragments that passed here, so only what that
+ * file holds is checked, not its shape. With `commit`, the files are that commit's.
+ */
+export const formatFindings = (repo, commit) =>
+  changelogFiles(repo, commit).flatMap(({ path, text }) => {
     const content = contentFindings(path, text);
     return FILE === path ? content : [...fragmentFindings(basename(path), text), ...content];
   });
-};
+
+/**
+ * The secrets in the changelog files at `paths`, as `commit` holds them. The pre-push hook reads each commit below a tip
+ * this way: a wrong name, a wrong shape or a link that a later commit repaired is no reason to stop a push, and a secret
+ * is, because it stays in the history that is pushed.
+ */
+export const secretFindings = (repo, commit, paths) =>
+  changelogFiles(repo, commit)
+    .filter(({ path }) => paths.includes(path))
+    .flatMap(({ path, text }) => secretLines(path, text));

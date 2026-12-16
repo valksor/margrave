@@ -47,7 +47,7 @@ async function repository(t: TestContext) {
   };
   const start = await commit("start", { "README.md": "# A repository\n", "changelog/README.md": "# Changelog\n" });
   await git(dir, "update-ref", "refs/remotes/origin/master", start);
-  return { dir, write, commit, start };
+  return { dir, write, commit, start, binary: join(dir, "vendor", "ripwire", "ripwire") };
 }
 
 /** The line git writes to the pre-push hook for `ref` at `commit`. */
@@ -129,6 +129,10 @@ test("a commit that deletes a file and changes another is read by what it holds,
   );
 });
 
+/** The last line of a report that names a commit below the tip. */
+const REWRITE = (tip: string) =>
+  `A commit below the tip of ${tip.slice(0, 10)} holds it. To change what that commit holds, rewrite it before the push. LEFTHOOK_EXCLUDE=push git push sends it as it is.`;
+
 test("a secret in a fragment that a later commit repairs is still found, in the commit that holds it", async (t) => {
   const r = await repository(t);
   const name = "changelog/2026-12-16-token.md";
@@ -142,7 +146,56 @@ test("a secret in a fragment that a later commit repairs is still found, in the 
   assert.deepEqual(report.lines, [
     `markdown scan: nothing found in 3 file(s).`,
     `${name}:5: a token or key is not published in the changelog, at ${leaked.slice(0, 10)}`,
+    REWRITE(repaired),
   ]);
+});
+
+test("a wrong file name that the next commit repairs by a rename does not stop the push", async (t) => {
+  const r = await repository(t);
+  const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
+  await r.commit("add a fragment with a wrong name", { "changelog/wrong-name.md": text("A fix.") });
+  rmSync(join(r.dir, "changelog/wrong-name.md"));
+  const repaired = await r.commit("rename the fragment", { "changelog/2026-12-16-a-fix.md": text("A fix.") });
+  assert.deepEqual(await checkPush(r.dir, line("master", repaired)), { lines: ["markdown scan: nothing found in 3 file(s)."], ok: true });
+});
+
+test("a secret in CHANGELOG.md that a later commit repairs is still found, in the commit that holds it", async (t) => {
+  const r = await repository(t);
+  // The value is put together here, so that no secret shape is written into this file.
+  const token = ["gh", "p_0123456789abcdef0123456789abcdef"].join("");
+  const leaked = await r.commit("add the changelog file", {
+    "CHANGELOG.md": `# Changelog\n\nThe deployed key was rotated.\nThe old one was ${token}.\n`,
+    "changelog/2026-12-16-rotation.md": "---\ntype: fix\n---\n\nThe deployed key was rotated.\n",
+  });
+  const repaired = await r.commit("repair the changelog file", { "CHANGELOG.md": "# Changelog\n\nThe deployed key was rotated.\n" });
+  const report = await checkPush(r.dir, line("master", repaired));
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.lines, [
+    `markdown scan: nothing found in 4 file(s).`,
+    `CHANGELOG.md:4: a token or key is not published in the changelog, at ${leaked.slice(0, 10)}`,
+    REWRITE(repaired),
+  ]);
+});
+
+test("without the vendored ripwire the reason is reported once, and a secret below the tip is still found", async (t) => {
+  const r = await repository(t);
+  const name = "changelog/2026-12-16-token.md";
+  const text = (body: string) => `---\ntype: fix\n---\n\n${body}\n`;
+  // A file agents read in its own commit, so that two commits below the tip would each name the reason.
+  await r.commit("add a document", { "docs/agents.md": "Plain text.\n" });
+  // The value is put together here, so that no secret shape is written into this file.
+  const token = ["gh", "p_0123456789abcdef0123456789abcdef"].join("");
+  const leaked = await r.commit("add a fragment", { [name]: text(`Rotate the key ${token} now.`) });
+  const repaired = await r.commit("repair the fragment", { [name]: text("Rotate the deployed key now.") });
+  rmSync(r.binary);
+  const report = await checkPush(r.dir, line("master", repaired));
+  assert.equal(report.ok, false);
+  const reasons = report.lines.filter((found) => found.startsWith("markdown scan: the vendored ripwire"));
+  assert.equal(reasons.length, 1, report.lines.join("\n"));
+  assert.ok(
+    report.lines.includes(`${name}:5: a token or key is not published in the changelog, at ${leaked.slice(0, 10)}`),
+    report.lines.join("\n"),
+  );
 });
 
 test("without a ref on the input the hook checks HEAD, and a clean commit passes, alone or after another", async (t) => {

@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { formatFindings } from "./changelog-rules.mjs";
+import { secretFindings } from "./changelog-rules.mjs";
 import { touchedAt } from "./files-at.mjs";
 import { agentFiles, scanMarkdown, scanReport } from "./scan-markdown.mjs";
 
@@ -9,9 +9,11 @@ import { agentFiles, scanMarkdown, scanReport } from "./scan-markdown.mjs";
  * `node scripts/check-push.mjs` is the pre-push hook. Git names the refs being pushed on standard input, one line per
  * ref: `<local ref> <local commit> <remote ref> <remote commit>`. For every pushed ref it runs the changelog check and
  * the ripwire scan on what its tip holds, not on the working tree. Each commit below the tip is checked for what it
- * touched: its files agents read are scanned, and its changelog files are read by the rules that keep a leak out of the
- * changelog. So a file that was committed and repaired afterwards is still caught, and so is another branch pushed from
- * this checkout. Run by hand without that input, it checks `HEAD`. A ref that is being deleted is not checked.
+ * touched: its files agents read are scanned, and its changelog files are read for a secret. So a document that tries
+ * to direct an agent and a secret are caught even when a later commit repaired them, and so is another branch pushed
+ * from this checkout. A wrong name, a wrong shape or a link in a commit below the tip is no reason to stop a push: what
+ * the tip holds is what the changelog publishes. Run by hand without that input, it checks `HEAD`. A ref that is being
+ * deleted is not checked.
  */
 
 const CHECK = fileURLToPath(new URL("./check-changelog.mjs", import.meta.url));
@@ -39,21 +41,54 @@ const below = (repo, commit, remote) =>
     .filter((sha) => "" !== sha && sha !== commit)
     .reverse();
 
-/** What one commit below a tip holds that must not be pushed: a finding in a file agents read, or a leak in a changelog file. */
-const belowFindings = async (repo, sha) => {
+/**
+ * What one commit below a tip holds that must not be pushed: a finding in a file agents read, or a secret in a changelog
+ * file. `reported` holds the reasons why nothing could be scanned that were reported already: without the vendored
+ * ripwire every commit would say the same.
+ */
+const belowFindings = async (repo, sha, reported) => {
   const label = sha.slice(0, 10);
   const touched = touchedAt(repo, sha);
   const lines = [];
   const scanned = agentFiles(touched);
   if (0 < scanned.length) {
     const { findings, reason } = await scanMarkdown(repo, { at: sha, files: scanned, label });
-    lines.push(...(reason ? [`markdown scan: ${reason}`] : findings));
+    if (!reason || !reported.has(reason)) lines.push(...(reason ? [`markdown scan: ${reason}`] : findings));
+    if (reason) reported.add(reason);
   }
   const changelog = touched.filter(isChangelogFile);
-  for (const found of 0 < changelog.length ? formatFindings(repo, sha) : []) {
-    if (changelog.some((path) => found.startsWith(`${path}:`))) lines.push(`${found}, at ${label}`);
-  }
+  lines.push(...secretFindings(repo, sha, changelog).map((found) => `${found}, at ${label}`));
   return lines;
+};
+
+/** What one pushed tip fails, as lines to print: the changelog check up to the tip, the scan of the tip, and what the commits below it hold. */
+const tipFindings = async (repo, commit, remote) => {
+  const lines = [];
+  // One changelog check covers every commit up to the tip.
+  const checked = spawnSync(process.execPath, [CHECK], {
+    cwd: repo,
+    env: { ...process.env, CHANGELOG_AT: commit },
+    encoding: "utf8",
+  });
+  lines.push(...`${checked.stdout ?? ""}${checked.stderr ?? ""}`.split("\n").filter((text) => "" !== text));
+  const tip = await scanReport(repo, { at: commit });
+  lines.push(...tip.lines);
+  // A reason the tip's scan reported is not repeated for a commit below it.
+  const reported = new Set(tip.reason ? [tip.reason] : []);
+  let held = 0;
+  for (const sha of below(repo, commit, remote)) {
+    const found = await belowFindings(repo, sha, reported);
+    if (0 < found.length) {
+      lines.push(...found);
+      held += 1;
+    }
+  }
+  if (0 < held) {
+    lines.push(
+      `A commit below the tip of ${commit.slice(0, 10)} holds it. To change what that commit holds, rewrite it before the push. LEFTHOOK_EXCLUDE=push git push sends it as it is.`,
+    );
+  }
+  return { lines, ok: 0 === checked.status && tip.ok && 0 === held };
 };
 
 /**
@@ -61,34 +96,12 @@ const belowFindings = async (repo, sha) => {
  * whether every check passed.
  */
 export async function checkPush(repo, input) {
-  const lines = [];
-  let ok = true;
   const refs = pushed(input);
   // Git names a commit by its hash, so HEAD is resolved to one: the checks below compare names.
   const tips = 0 < refs.length ? refs : [[git(repo, ["rev-parse", "--verify", "HEAD"]).trim(), undefined]];
-  for (const [commit, remote] of tips) {
-    // One changelog check covers every commit up to the tip.
-    const checked = spawnSync(process.execPath, [CHECK], {
-      cwd: repo,
-      env: { ...process.env, CHANGELOG_AT: commit },
-      encoding: "utf8",
-    });
-    for (const found of `${checked.stdout ?? ""}${checked.stderr ?? ""}`.split("\n").filter((text) => "" !== text)) {
-      lines.push(found);
-    }
-    if (0 !== checked.status) ok = false;
-    const tip = await scanReport(repo, { at: commit });
-    lines.push(...tip.lines);
-    if (!tip.ok) ok = false;
-    for (const sha of below(repo, commit, remote)) {
-      const found = await belowFindings(repo, sha);
-      if (0 < found.length) {
-        lines.push(...found);
-        ok = false;
-      }
-    }
-  }
-  return { lines, ok };
+  const reports = [];
+  for (const [commit, remote] of tips) reports.push(await tipFindings(repo, commit, remote));
+  return { lines: reports.flatMap((report) => report.lines), ok: reports.every((report) => report.ok) };
 }
 
 if (import.meta.main) {

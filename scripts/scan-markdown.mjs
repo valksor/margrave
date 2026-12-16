@@ -125,13 +125,14 @@ export async function scanMarkdown(repo, { binary = join(repo, "vendor", "ripwir
 }
 
 /** `scanMarkdown` as lines to print, and whether the scan passed. */
+/** `scanMarkdown` as lines to print, whether the scan passed, and the reason nothing could be scanned, when there is one. */
 export async function scanReport(repo, options) {
   const { findings, reason, files } = await scanMarkdown(repo, options);
-  if (reason) return { lines: [`markdown scan: ${reason}`], ok: false };
+  if (reason) return { lines: [`markdown scan: ${reason}`], ok: false, reason };
   if (0 < findings.length) {
-    return { lines: [...findings, `markdown scan: ${findings.length} finding(s) in ${files} file(s).`], ok: false };
+    return { lines: [...findings, `markdown scan: ${findings.length} finding(s) in ${files} file(s).`], ok: false, reason };
   }
-  return { lines: [`markdown scan: nothing found in ${files} file(s).`], ok: true };
+  return { lines: [`markdown scan: nothing found in ${files} file(s).`], ok: true, reason };
 }
 
 if (import.meta.main) {
