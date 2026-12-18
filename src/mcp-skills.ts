@@ -98,12 +98,22 @@ function selected(
   return { entry: resolveSkill(ctx.db, id, parts.revision, scope, true), file: parts.file, skill };
 }
 
-export function attachMargraveSkills(
-  server: McpServer,
+interface MargraveSkills {
+  /** For the `extensions` option of the `McpServer` constructor. */
+  readonly extension: SkillsExtension;
+  /**
+   * Registers Margrave's `resources/read` handler, the one that checks the original URI.
+   * Call it with the server constructed with `extension`, before that server connects:
+   * without it the SDK handler answers reads with a normalized URI.
+   */
+  install(server: McpServer): void;
+}
+
+export function margraveSkills(
   scope: ReadonlySet<string> | undefined,
   limit?: number,
   sanitize?: (err: unknown) => string,
-): void {
+): MargraveSkills {
   async function withContext<T>(fn: (ctx: Context | null) => T | Promise<T>): Promise<T> {
     try {
       const ctx = await loadContext();
@@ -171,15 +181,19 @@ export function attachMargraveSkills(
         }
       }),
   };
-  new SkillsExtension({ source, baseUri: "skill://margrave" }).attach(server);
-  // The SDK resource template normalizes URLs before invoking the source. Inspect
-  // the original URI so alternate spellings cannot bypass the canonical check.
-  server.server.setRequestHandler("resources/read", async (request, ctx) => {
-    const resource = await source.read(request.params.uri, ctx);
-    if (resource === undefined) throw new ResourceNotFoundError(request.params.uri);
-    const content = "text" in resource ? { text: resource.text } : { blob: Buffer.from(resource.bytes).toString("base64") };
-    return {
-      contents: [{ uri: request.params.uri, ...content, mimeType: resource.mimeType }],
-    };
-  });
+  return {
+    extension: new SkillsExtension({ source, baseUri: "skill://margrave" }),
+    install(server) {
+      // The SDK resource template normalizes URLs before invoking the source. Inspect
+      // the original URI so alternate spellings cannot bypass the canonical check.
+      server.server.setRequestHandler("resources/read", async (request, ctx) => {
+        const resource = await source.read(request.params.uri, ctx);
+        if (resource === undefined) throw new ResourceNotFoundError(request.params.uri);
+        const content = "text" in resource ? { text: resource.text } : { blob: Buffer.from(resource.bytes).toString("base64") };
+        return {
+          contents: [{ uri: request.params.uri, ...content, mimeType: resource.mimeType }],
+        };
+      });
+    },
+  };
 }

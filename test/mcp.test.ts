@@ -13,7 +13,7 @@ import test, { mock } from "node:test";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { McpServer, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/server";
-import { attachMargraveSkills } from "../src/mcp-skills.ts";
+import { margraveSkills } from "../src/mcp-skills.ts";
 import {
   FIND_DESCRIPTION,
   LOAD_DESCRIPTION,
@@ -980,8 +980,9 @@ test("MCP Skills direct filters manifest paths, size and scope", async (t) => {
   const factory =
     (scope: ReadonlySet<string> | undefined, limit?: number): (() => McpServer) =>
     () => {
-      const server = new McpServer({ name: "direct-test", version: "1" });
-      attachMargraveSkills(server, scope, limit);
+      const served = margraveSkills(scope, limit);
+      const server = new McpServer({ name: "direct-test", version: "1" }, { extensions: [served.extension] });
+      served.install(server);
       return server;
     };
   const unrestricted = new SkillsClient(await connectInMemory(t, factory(undefined)));
@@ -1093,8 +1094,9 @@ test("MCP Skills direct advances keyset pages past rejected rows", async (t) => 
   const pages = boundSkillsPages(t, 3);
   for (const scope of [undefined, new Set(["source"])] as const) {
     const client = await connectInMemory(t, () => {
-      const server = new McpServer({ name: "direct-test", version: "1" });
-      attachMargraveSkills(server, scope);
+      const served = margraveSkills(scope);
+      const server = new McpServer({ name: "direct-test", version: "1" }, { extensions: [served.extension] });
+      served.install(server);
       return server;
     });
     const skills = new SkillsClient(client);

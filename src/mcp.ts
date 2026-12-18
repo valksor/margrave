@@ -26,7 +26,7 @@ import {
   parseFindCategory,
   searchSkills,
 } from "./search.ts";
-import { attachMargraveSkills } from "./mcp-skills.ts";
+import { margraveSkills } from "./mcp-skills.ts";
 import { validateHostedSettings } from "./mcp-hosted-client.ts";
 import type { HostedClient, HostedSettings } from "./mcp-hosted-client.ts";
 
@@ -277,13 +277,13 @@ export function createServer(variant: Variant = LOCAL, options: ServerOptions & 
   const hybrid = hosted !== undefined;
   const instructions =
     SERVER_INSTRUCTIONS + (hybrid ? " For the hosted catalog, use hosted_find_skills, hosted_load_skill, and hosted_read_skill_file." : "");
-  const server = new McpServer({ name: "margrave", version: version() }, { instructions });
-  attachMargraveSkills(
-    server,
+  const skills = margraveSkills(
     allowedSources,
     variant.readLimit,
     variant.showHostPaths ? undefined : (err) => variant.fail(err).content[0]!.text,
   );
+  const server = new McpServer({ name: "margrave", version: version() }, { instructions, extensions: [skills.extension] });
+  skills.install(server);
 
   registerFind(server, variant, allowedSources, true === options.skillsSh, hybrid);
 

@@ -30,7 +30,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { McpServer, SUPPORTED_PROTOCOL_VERSIONS, createMcpHandler } from "@modelcontextprotocol/server";
 import type { ReadResourceRequest, ServerContext } from "@modelcontextprotocol/server";
 import { handleHostedMcp } from "../src/hosted.ts";
-import { attachMargraveSkills } from "../src/mcp-skills.ts";
+import { margraveSkills } from "../src/mcp-skills.ts";
 import {
   FIND_DESCRIPTION,
   HOSTED_LOAD_DESCRIPTION,
@@ -191,7 +191,8 @@ test("MCP Skills direct sanitizes catalog errors and preserves request errors", 
       manifest: JSON.stringify([{ path: "SKILL.md", digest: revision, size: bytes.length }]),
     },
   ]);
-  const server = new McpServer({ name: "direct-test", version: "1" });
+  const captured = margraveSkills(undefined, undefined, () => "safe catalog failure");
+  const server = new McpServer({ name: "direct-test", version: "1" }, { extensions: [captured.extension] });
   type ReadHandler = (request: ReadResourceRequest, context: ServerContext) => Promise<unknown>;
   let readHandler: ReadHandler | undefined;
   const protocol = server.server as unknown as { setRequestHandler: (...args: unknown[]) => void };
@@ -200,13 +201,14 @@ test("MCP Skills direct sanitizes catalog errors and preserves request errors", 
     if ("resources/read" === args[0]) readHandler = args[1] as ReadHandler;
     return register.apply(this, args);
   });
-  attachMargraveSkills(server, undefined, undefined, () => "safe catalog failure");
+  captured.install(server);
   registration.mock.restore();
   assert.ok(readHandler);
   const handler = createMcpHandler(
     () => {
-      const instance = new McpServer({ name: "direct-test", version: "1" });
-      attachMargraveSkills(instance, undefined, undefined, () => "safe catalog failure");
+      const served = margraveSkills(undefined, undefined, () => "safe catalog failure");
+      const instance = new McpServer({ name: "direct-test", version: "1" }, { extensions: [served.extension] });
+      served.install(instance);
       return instance;
     },
     { legacy: "reject" },
