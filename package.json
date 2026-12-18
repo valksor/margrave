@@ -48,8 +48,8 @@
     "knip": "knip"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "stemmer": "2.0.1",
     "undici": "8.14.1",
     "yaml": "3.0.0-2",
