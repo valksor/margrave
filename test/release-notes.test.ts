@@ -6,6 +6,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { check as prettier } from "prettier";
+import { formatFindings, REPOSITORY } from "../scripts/changelog-rules.mjs";
 import { changelogFile, releaseNotes } from "../scripts/release-notes.mjs";
 import { git, tmp } from "./helpers.ts";
 
@@ -26,9 +27,12 @@ const FIVE = {
   "changelog/2026-12-05-improvement.md": fragment("improvement", "An improvement."),
   [README]: "# Changelog fragments\n\nChanged.\n",
 };
-const GROUPED =
-  "## Changelog\n\n### Security\n\n- A security fix.\n\n### Features\n\n- A feature.\n\n### Improvements\n\n- An improvement.\n\n" +
-  "### Fixes\n\n- The first fix.\n- The second fix.\n\n### Chores\n\n- A chore.\n\n";
+const credit = (sha: string, thanks = " Thanks t!") => `[\`${sha.slice(0, 7)}\`](${REPOSITORY}/commit/${sha})${thanks} - `;
+const bullet = (sha: string, text: string, thanks?: string) => `- ${credit(sha, thanks)}${text}`;
+const grouped = (sha: string, thanks = " Thanks t!") =>
+  `## Changelog\n\n### Security\n\n${bullet(sha, "A security fix.", thanks)}\n\n### Features\n\n${bullet(sha, "A feature.", thanks)}\n\n` +
+  `### Improvements\n\n${bullet(sha, "An improvement.", thanks)}\n\n### Fixes\n\n${bullet(sha, "The first fix.", thanks)}\n` +
+  `${bullet(sha, "The second fix.", thanks)}\n\n### Chores\n\n${bullet(sha, "A chore.", thanks)}\n\n`;
 
 type Files = Record<string, string>;
 
@@ -37,13 +41,13 @@ async function repository(t: TestContext) {
   const dir = await tmp("margrave-release-notes-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   await git(dir, "init", "-q", "-b", "master");
-  const commit = async (subject: string, files: Files) => {
+  const commit = async (subject: string, files: Files, author?: string) => {
     for (const [file, content] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       writeFileSync(join(dir, file), content);
     }
     await git(dir, "add", "-A");
-    await git(dir, "commit", "-q", "-m", subject);
+    await git(dir, "commit", "-q", ...(author ? ["--author", author] : []), "-m", subject);
     return (await git(dir, "rev-parse", "HEAD")).trim();
   };
   const tag = (name: string) => git(dir, "tag", name);
@@ -54,23 +58,23 @@ async function repository(t: TestContext) {
 
 test("the notes list the fragments after the previous tag by type and by file name, and nothing else", async (t) => {
   const r = await repository(t);
-  await r.commit("add fragments", FIVE);
-  assert.equal(releaseNotes(r.dir, r.first), GROUPED);
+  const added = await r.commit("add fragments", FIVE);
+  assert.equal(releaseNotes(r.dir, r.first), grouped(added));
   await r.tag("v0.2.0");
-  await r.commit("add one more", { "changelog/2026-12-20-later.md": fragment("fix", "A later fix.") });
-  assert.equal(releaseNotes(r.dir, r.first), "## Changelog\n\n### Fixes\n\n- A later fix.\n\n");
+  const later = await r.commit("add one more", { "changelog/2026-12-20-later.md": fragment("fix", "A later fix.") });
+  assert.equal(releaseNotes(r.dir, r.first), `## Changelog\n\n### Fixes\n\n${bullet(later, "A later fix.")}\n\n`);
 });
 
 test("the fragments of the backfill commit are left out while the previous tag predates it", async (t) => {
   const r = await repository(t);
   const backfill = await r.commit("backfill", { "changelog/2026-11-20-old.md": fragment("fix", "Released already.") });
-  await r.commit("add one", { "changelog/2026-12-20-new.md": fragment("feature", "New.") });
+  const added = await r.commit("add one", { "changelog/2026-12-20-new.md": fragment("feature", "New.") });
   // The notes end with an empty line, so the install notes that follow are a separate section.
-  assert.equal(releaseNotes(r.dir, backfill), "## Changelog\n\n### Features\n\n- New.\n\n");
+  assert.equal(releaseNotes(r.dir, backfill), `## Changelog\n\n### Features\n\n${bullet(added, "New.")}\n\n`);
   // Once a release tag follows the backfill, the notes start at that tag.
   await r.tag("v0.2.0");
-  await r.commit("add another", { "changelog/2026-12-21-another.md": fragment("fix", "Another.") });
-  assert.equal(releaseNotes(r.dir, backfill), "## Changelog\n\n### Fixes\n\n- Another.\n\n");
+  const another = await r.commit("add another", { "changelog/2026-12-21-another.md": fragment("fix", "Another.") });
+  assert.equal(releaseNotes(r.dir, backfill), `## Changelog\n\n### Fixes\n\n${bullet(another, "Another.")}\n\n`);
 });
 
 test("a backfill commit that is not in the history of HEAD throws and names it", async (t) => {
@@ -93,20 +97,105 @@ test("a tag on a child of HEAD, the version bump of a tagged release, is not cho
   await r.commit("Bump version to 0.2.0 (patch)", { "package.json": '{ "version": "0.2.0" }\n' });
   await r.tag("v0.2.0");
   await git(r.dir, "checkout", "-q", "--detach", built);
-  assert.equal(releaseNotes(r.dir, r.first), "## Changelog\n\n### Fixes\n\n- Shipped.\n\n");
+  assert.equal(releaseNotes(r.dir, r.first), `## Changelog\n\n### Fixes\n\n${bullet(built, "Shipped.")}\n\n`);
 });
 
 test("a fragment with several paragraphs is one bullet, and its characters are published as written", async (t) => {
   const r = await repository(t);
-  await r.commit("add a fragment", { "changelog/2026-12-20-two.md": fragment("fix", "First paragraph.\n\nSecond with | and @admin.") });
-  assert.equal(releaseNotes(r.dir, r.first), "## Changelog\n\n### Fixes\n\n- First paragraph. Second with | and @admin.\n\n");
+  const added = await r.commit("add a fragment", {
+    "changelog/2026-12-20-two.md": fragment("fix", "First paragraph.\n\nSecond with | and @admin."),
+  });
+  assert.equal(
+    releaseNotes(r.dir, r.first),
+    `## Changelog\n\n### Fixes\n\n${bullet(added, "First paragraph. Second with | and @admin.")}\n\n`,
+  );
+});
+
+test("the maintainer gets no thanks, and other authors get a linked login, a plain name, or no thanks", async (t) => {
+  const r = await repository(t);
+  const own = await r.commit("own", { "changelog/2026-12-19-own.md": fragment("fix", "Own fix.") }, "k0d3r1s <k0d3r1s@gmail.com>");
+  const ownLogin = await r.commit(
+    "own login",
+    { "changelog/2026-12-20-own-login.md": fragment("fix", "Own login fix.") },
+    "K0 <42+k0d3r1s@users.noreply.github.com>",
+  );
+  const login = await r.commit(
+    "login",
+    { "changelog/2026-12-21-login.md": fragment("fix", "Login fix.") },
+    "Alice <123+alice@users.noreply.github.com>",
+  );
+  const plain = await r.commit("plain", { "changelog/2026-12-22-plain.md": fragment("fix", "Plain fix.") }, "Jane Doe <jane@example.com>");
+  const unsafe = await r.commit(
+    "unsafe",
+    { "changelog/2026-12-23-unsafe.md": fragment("fix", "Unsafe fix.") },
+    "Alice @home <unsafe@example.com>",
+  );
+  const token = await r.commit(
+    "token login",
+    { "changelog/2026-12-24-token.md": fragment("fix", "Token fix.") },
+    "Alice @home <123+glpat-aaaaaaaaaaaaaaaa@users.noreply.github.com>",
+  );
+  const notes = releaseNotes(r.dir, r.first);
+  assert.equal(
+    notes,
+    `## Changelog\n\n### Fixes\n\n${bullet(own, "Own fix.", "")}\n${bullet(ownLogin, "Own login fix.", "")}\n` +
+      `${bullet(login, "Login fix.", " Thanks [@alice](https://github.com/alice)!")}\n` +
+      `${bullet(plain, "Plain fix.", " Thanks Jane Doe!")}\n${bullet(unsafe, "Unsafe fix.", "")}\n` +
+      `${bullet(token, "Token fix.", "")}\n\n`,
+  );
+  assert.equal(notes.includes("glpat-"), false, notes);
+});
+
+test("a fragment deleted and added again credits its newest adding commit", async (t) => {
+  const r = await repository(t);
+  await r.commit("add", { "changelog/2026-12-20-readd.md": fragment("fix", "Re-added.") });
+  rmSync(join(r.dir, "changelog/2026-12-20-readd.md"));
+  await r.commit("remove", {});
+  const again = await r.commit("add again", { "changelog/2026-12-20-readd.md": fragment("fix", "Re-added.") });
+  assert.equal(releaseNotes(r.dir, r.first), `## Changelog\n\n### Fixes\n\n${bullet(again, "Re-added.")}\n\n`);
+});
+
+test("a fragment added only in a merge commit throws and names it", async (t) => {
+  const r = await repository(t);
+  await r.commit("base", { "conflict.txt": "base\n" });
+  await git(r.dir, "checkout", "-q", "-b", "side");
+  await r.commit("side", { "conflict.txt": "side\n" });
+  await git(r.dir, "checkout", "-q", "master");
+  await r.commit("master", { "conflict.txt": "master\n" });
+  await assert.rejects(git(r.dir, "merge", "-q", "-m", "merge", "side"));
+  writeFileSync(join(r.dir, "conflict.txt"), "resolved\n");
+  writeFileSync(join(r.dir, "changelog/2026-12-20-merged.md"), fragment("fix", "Merged."));
+  await git(r.dir, "add", "-A");
+  await git(r.dir, "commit", "-q", "-m", "merge");
+  assert.throws(
+    () => releaseNotes(r.dir, r.first),
+    /changelog\/2026-12-20-merged\.md is added in no commit .* normal commit, or fetch full history/u,
+  );
+});
+
+test("generated changelog entries pass the changelog check for every credit form", async (t) => {
+  const r = await repository(t);
+  await r.commit("own", { "changelog/2026-12-19-own.md": fragment("fix", "Own fix.") }, "k0d3r1s <k0d3r1s@gmail.com>");
+  await r.commit("login", { "changelog/2026-12-20-login.md": fragment("fix", "Login fix.") }, "Alice <123+alice@users.noreply.github.com>");
+  await r.commit("plain", { "changelog/2026-12-21-plain.md": fragment("fix", "Plain fix.") }, "Jane Doe <jane@example.com>");
+  await r.commit("unsafe", { "changelog/2026-12-22-unsafe.md": fragment("fix", "Unsafe fix.") }, "Alice @home <u@example.com>");
+  await r.commit(
+    "token login",
+    { "changelog/2026-12-23-token.md": fragment("fix", "Token fix.") },
+    "Alice @home <123+glpat-aaaaaaaaaaaaaaaa@users.noreply.github.com>",
+  );
+  const file = changelogFile(r.dir, "0.2.0", "2026-12-17", r.first);
+  await r.commit("write changelog", { "CHANGELOG.md": file });
+  assert.deepEqual(formatFindings(r.dir), []);
 });
 
 test("the changelog file gets the section of the new release above the released sections, which stay as they were", async (t) => {
   const r = await repository(t);
-  await r.commit("add fragments", FIVE);
+  const added = await r.commit("add fragments", FIVE);
   const file = changelogFile(r.dir, "0.2.0", "2026-12-17", r.first);
-  const section = GROUPED.replace(/^## Changelog\n\n/u, "").trimEnd();
+  const section = grouped(added)
+    .replace(/^## Changelog\n\n/u, "")
+    .trimEnd();
   assert.equal(file, `${INTRO}\n## 0.2.0 - 2026-12-17\n\n${section}\n\n${RELEASED}`);
 });
 
@@ -190,6 +279,7 @@ test("the changelog file, and the release notes up to their closing empty line, 
   const options = { filepath: join(ROOT, "CHANGELOG.md") };
   const notes = releaseNotes(r.dir, r.first);
   const file = changelogFile(r.dir, "0.2.0", "2026-12-17", r.first);
-  assert.ok(await prettier(`${notes.trimEnd()}\n`, options), notes);
-  assert.ok(await prettier(file, options), file);
+  const expectedNotes = `${notes.trimEnd()}\n`;
+  assert.equal(await prettier(expectedNotes, options), true, notes);
+  assert.equal(await prettier(file, options), true, file);
 });

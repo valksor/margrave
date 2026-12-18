@@ -160,7 +160,7 @@ test("CHANGELOG.md is checked like a fragment: a link or a secret in it fails, a
   // The clean file has nine lines, so the added line is the tenth.
   assert.ok(
     linked.output.includes(
-      'CHANGELOG.md:10: the changelog publishes the text as written, so it has no mention, issue reference, link, or HTML; found "]("',
+      'CHANGELOG.md:10: the changelog publishes the text as written, so outside the generated commit-link prefix it has no mention, issue reference, link, or HTML; found "]("',
     ),
     linked.output,
   );
@@ -170,6 +170,53 @@ test("CHANGELOG.md is checked like a fragment: a link or a secret in it fails, a
   assert.equal(leaked.status, 1);
   assert.ok(leaked.output.includes("CHANGELOG.md:10: a token or key is not published in the changelog"), leaked.output);
   assert.equal(leaked.output.includes(token), false, leaked.output);
+});
+
+test("CHANGELOG.md accepts the generated commit-link prefix in every valid form", async (t) => {
+  const r = await repository(t);
+  const link = (sha: string) => `[\`${sha.slice(0, 7)}\`](https://github.com/valksor/margrave/commit/${sha})`;
+  const sha = (char: string) => char.repeat(40);
+  const clean =
+    "# Changelog\n\n## 0.1.0 - 2026-12-16\n\n### Fixes\n\n" +
+    `- ${link(sha("a"))} - Own fix.\n` +
+    `- ${link(sha("b"))} Thanks [@alice](https://github.com/alice)! - Linked fix.\n` +
+    `- ${link(sha("c"))} Thanks Jane Doe! - Plain fix.\n` +
+    `- ${link("d".repeat(64))} - Long fix.\n`;
+  const previous = await r.commit("write a credited changelog", { "CHANGELOG.md": clean });
+  assert.equal(check(r.dir, previous).status, 0);
+});
+
+test("CHANGELOG.md rejects a malformed, forged, or unsafe credit prefix", async (t) => {
+  const r = await repository(t);
+  const base = (line: string) => `# Changelog\n\n## 0.1.0 - 2026-12-16\n\n### Fixes\n\n${line}\n`;
+  const sha = "a".repeat(40);
+  const short = "aaaaaaa";
+  const commit = `https://github.com/valksor/margrave/commit/${sha}`;
+  const previous = await r.commit("write the changelog", { "CHANGELOG.md": base("- A fix.") });
+  const cases: [string, string][] = [
+    ["wrong repository", `- [\`${short}\`](https://github.com/other/margrave/commit/${sha}) - Fix.`],
+    ["wrong host", `- [\`${short}\`](https://evil.example/valksor/margrave/commit/${sha}) - Fix.`],
+    ["uppercase hex", `- [\`${short}\`](https://github.com/valksor/margrave/commit/${"A".repeat(40)}) - Fix.`],
+    ["39-char SHA", `- [\`${short}\`](https://github.com/valksor/margrave/commit/${"a".repeat(39)}) - Fix.`],
+    ["65-char SHA", `- [\`${short}\`](https://github.com/valksor/margrave/commit/${"a".repeat(65)}) - Fix.`],
+    ["mismatched short SHA", `- [\`bbbbbbb\`](${commit}) - Fix.`],
+    ["mismatched login URL", `- [\`${short}\`](${commit}) Thanks [@alice](https://github.com/bob)! - Fix.`],
+    ["mention in plain name", `- [\`${short}\`](${commit}) Thanks Alice @evil! - Fix.`],
+    ["link in plain name", `- [\`${short}\`](${commit}) Thanks [x](https://evil.example)! - Fix.`],
+    ["HTML in plain name", `- [\`${short}\`](${commit}) Thanks <b>Alice</b>! - Fix.`],
+    ["issue reference in plain name", `- [\`${short}\`](${commit}) Thanks GH-12! - Fix.`],
+    ["link after the prefix", `- [\`${short}\`](${commit}) - See [the guide](https://example.org).`],
+    ["mention after the prefix", `- [\`${short}\`](${commit}) - Thanks @evil.`],
+    [
+      "token-shaped login",
+      `- [\`${short}\`](${commit}) Thanks [@glpat-aaaaaaaaaaaaaaaa](https://github.com/glpat-aaaaaaaaaaaaaaaa)! - Fix.`,
+    ],
+  ];
+  for (const [name, line] of cases) {
+    writeFileSync(join(r.dir, "CHANGELOG.md"), base(line));
+    const found = check(r.dir, previous);
+    assert.equal(found.status, 1, `${name}: ${found.output}`);
+  }
 });
 
 test("more kinds of key are refused by kind, and an assigned secret is seen in any case, after a prefix, and before a colon", async (t) => {

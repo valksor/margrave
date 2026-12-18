@@ -30,7 +30,7 @@ A `security` fragment says what is fixed. It never says what was exposed, what a
 
 ## Check
 
-`node scripts/check-changelog.mjs` runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, on a secret or a link in a fragment or in `CHANGELOG.md`, and on a push to `master` or a pull request that changes the repository and adds no fragment. In CI on `master` it checks the commits of the push. On a pull request, on a `feature/*` branch, and locally it checks the commits that are not on `origin/master` yet.
+`node scripts/check-changelog.mjs` runs at the end of `pnpm lint`, which CI runs on every push and pull request. It fails on a fragment with a wrong name or format, on a secret or a link in a fragment or in `CHANGELOG.md` (outside the generated commit-link prefix), and on a push to `master` or a pull request that changes the repository and adds no fragment. In CI on `master` it checks the commits of the push. On a pull request, on a `feature/*` branch, and locally it checks the commits that are not on `origin/master` yet.
 
 If a push to `master` fails the check, add the fragment in a new commit and push again. The next release ships with its notes.
 
@@ -41,7 +41,7 @@ What the check enforces:
 - At least one fragment per push or pull request. Whether each change has its own fragment is checked in review.
 - A new fragment. Editing an old one is not enough, because the release notes list only the fragments a release adds.
 - A push that removes a fragment must add one. A rename does that, which is how a wrong file name is repaired.
-- Text that is safe to publish, in a fragment and in `CHANGELOG.md`: no mention, issue reference, link, or HTML.
+- Text that is safe to publish, in a fragment and in `CHANGELOG.md`: no mention, issue reference, link, or HTML. The only link a `CHANGELOG.md` entry may carry is the commit-link prefix the release workflow puts at its start.
 - No secret in a fragment and in `CHANGELOG.md`: a token or key, a web token, a private key, a password in a URL, an assigned secret, or a home-directory path. The finding names the file, the line and the kind, never the value.
 - A line of prose that reads like an assignment, as in `the token: <a value of twelve characters without a space>`, is refused the same way. Write the sentence in other words, for example `an API key passed with --api-key`.
 
@@ -77,4 +77,4 @@ Fragments dated before 16 December 2026 were written afterwards from the commit 
 
 ## Release notes
 
-The release workflow starts the release notes with the fragments a release adds, grouped by type, before the install notes. A fragment is one bullet there, ordered by its file name inside its type. The same section becomes the release's part of `CHANGELOG.md` in the repository, above the releases before it. The workflow writes that file when it bumps the version, so do not edit it by hand.
+The release workflow starts the release notes with the fragments a release adds, grouped by type, before the install notes. A fragment is one bullet there, ordered by its file name inside its type. Each bullet starts with the commit link of the commit that added its fragment. When that commit is not the maintainer's, the bullet names the author after the link: a GitHub noreply email gives a linked login, a safe display name is plain text, and an unsafe name leaves the commit link without a thanks. The maintainer's own commits get the commit link alone. The check validates the shape of this prefix, not who authored a commit. The same section becomes the release's part of `CHANGELOG.md` in the repository, above the releases before it. The workflow writes that file when it bumps the version, so do not edit it by hand.

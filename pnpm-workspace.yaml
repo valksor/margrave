@@ -2,8 +2,8 @@
 # fixed only in the next major (glob >=14.0.2, minimatch >=11.0.1).
 # Remove these when test-exclude depends on the fixed majors.
 overrides:
-  glob: "15.0.3"
-  minimatch: "11.0.13"
+  glob: "15.0.8"
+  minimatch: "11.0.18"
   "typed-rest-client@2.3.1>qs": "6.17.2"
 minimumReleaseAge: 360
 engineStrict: true

@@ -5,10 +5,11 @@ import { FOLDER, NAME, formatFindings, git, lines } from "./changelog-rules.mjs"
 /**
  * `node scripts/check-changelog.mjs`, the last step of `pnpm lint`. Each change adds a fragment to the `changelog/`
  * folder (see its README). The check names a fragment with a wrong name or format, a secret or a link in a fragment or
- * in `CHANGELOG.md`, and commits that change the repository and add no fragment: the commits of a push to `master`
- * (the workflow sets CHANGELOG_SINCE to where the push started), or the commits of the branch that are not on
- * `origin/master` yet. The pre-push hook sets CHANGELOG_AT to the commit being pushed, and the files and the commits
- * are then read up to that commit, not up to the working tree. The rules of the text are in `scripts/changelog-rules.mjs`.
+ * in `CHANGELOG.md` outside the generated commit-link prefix, and commits that change the repository and add no
+ * fragment: the commits of a push to `master` (the workflow sets CHANGELOG_SINCE to where the push started), or the
+ * commits of the branch that are not on `origin/master` yet. The pre-push hook sets CHANGELOG_AT to the commit being
+ * pushed, and the files and the commits are then read up to that commit, not up to the working tree. The rules of the
+ * text are in `scripts/changelog-rules.mjs`.
  */
 
 /** Dependabot's commits carry no fragment. The full identity is matched, so a commit that merely shares the name is not exempt. */

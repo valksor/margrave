@@ -1,5 +1,8 @@
 export const FOLDER: string;
 export const FILE: string;
+export const REPOSITORY: string;
+export function creditPrefix(author: { sha: string; name: string; email: string }): string;
+export function creditPrefixOf(line: string): string | undefined;
 export const NAME: RegExp;
 export function git(repo: string, args: readonly string[]): string;
 export function lines(text: string): string[];

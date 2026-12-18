@@ -1,13 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { creditPrefix } from "./changelog-rules.mjs";
 
 /**
  * `node scripts/release-notes.mjs <file>` writes the changelog fragments a release adds, grouped by type, for the top of
  * its release notes. `node scripts/release-notes.mjs --changelog <file> <version> <date>` writes `CHANGELOG.md` with the
  * section of that release above the released ones. A release adds the fragments committed after the previous release's
- * tag. The `version-bump` job of the release workflow runs both, where no node_modules exists, so it uses Node built-ins
- * only.
+ * tag. Each bullet starts with the commit link for the commit that added its fragment, and a contributor other than the
+ * maintainer is credited after it. The `version-bump` job of the release workflow runs both, where no node_modules
+ * exists, so it uses Node built-ins only.
  */
 
 /**
@@ -51,9 +53,9 @@ const ancestor = (repo, commit, of) => {
 /** The fragments as grouped sections, by type and by file name inside a type; an empty string when there is none. */
 export function renderFragments(entries) {
   const groups = new Map(ORDER.map(([type]) => [type, []]));
-  for (const { type, text } of [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+  for (const { type, text, credit } of [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     // A fragment with several paragraphs is joined with spaces, so a bullet holds all of it.
-    groups.get(type).push(`- ${text.trim().replace(/\n+/gu, " ")}`);
+    groups.get(type).push(`${credit}${text.trim().replace(/\n+/gu, " ")}`);
   }
   return ORDER.filter(([type]) => 0 < groups.get(type).length)
     .map(([type, title]) => `### ${title}\n\n${groups.get(type).join("\n")}\n`)
@@ -78,7 +80,16 @@ export function releaseNotes(repo, backfill = BACKFILL) {
     .map((path) => {
       const name = basename(path);
       const [, type, text] = FRAGMENT.exec(readFileSync(join(repo, path), "utf8"));
-      return { name, type, text };
+      const adding = lines(
+        git(repo, ["log", "--no-renames", "--diff-filter=A", "--format=%H%x00%an%x00%ae", `${start}..HEAD`, "--", path]),
+      )[0];
+      if (!adding) {
+        throw new Error(
+          `changelog/${name} is added in no commit of ${start}..HEAD. It may have been added only in a merge commit, or this is a shallow checkout: add the fragment in a normal commit, or fetch full history.`,
+        );
+      }
+      const [sha, author, email] = adding.split("\0");
+      return { name, type, text, credit: creditPrefix({ sha, name: author, email }) };
     });
   const body = renderFragments(added);
   return body ? `## Changelog\n\n${body}\n` : "";
