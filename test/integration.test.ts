@@ -227,7 +227,10 @@ test("git source via file://: install, duplicate, find, load, update, remove", a
   );
   const none = await mg(env, ["find", "--category", "general", "kubernetes operators"]);
   assert.equal(none.code, 0);
-  assert.match(none.stdout, /^no match\n/u);
+  assert.equal(
+    none.stdout,
+    `no match\ntry other words or a simpler task, or retry with general, or list everything with: margrave list --skills\nIf no installed skill fits, check any public suggestions below before continuing the task directly. To add a skill, run: margrave install <owner/repo|path>\n\n${FIND_GUIDANCE}\n`,
+  );
 
   // load prints header and body; a bare name works while it is unique
   const load = await mg(env, ["load", "react-perf"]);

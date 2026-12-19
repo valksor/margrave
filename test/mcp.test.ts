@@ -65,14 +65,14 @@ test("MCP smoke: three tools, exact texts, no-sources, no-match, load, read, gua
   assert.equal(client.getInstructions(), SERVER_INSTRUCTIONS);
   assert.equal(
     SERVER_INSTRUCTIONS,
-    "Use find_skills to discover installed skills for the current task. Describe the action, target, and relevant constraints. Use general if skills can apply across technologies. Use a technology such as react to filter the results. Compare the recommended descriptions before you call load_skill. Use read_skill_file for a file that the skill names.",
+    "Use find_skills to discover installed skills for the current task, or when the user asks whether an installed skill exists for a task. Skip a search for an ordinary question that needs no new capability. Describe the action, target, and relevant constraints. Use general if skills can apply across technologies. Use a technology such as react to filter the results. Compare the recommended descriptions before you call load_skill. Use read_skill_file for a file that the skill names.",
   );
   const tools = (await client.listTools()).tools;
   assert.deepEqual(tools.map((x) => x.name).sort(), ["find_skills", "load_skill", "read_skill_file"]);
   const desc = Object.fromEntries(tools.map((x) => [x.name, x.description]));
   assert.equal(
     desc["find_skills"],
-    "Find recommended installed skills for the current task. Describe the action, target, and relevant constraints. Compare recommended descriptions to choose a skill. Use explain to see matching terms and weak matches. If a detailed search returns a clarification question, repeat it with browse: true.",
+    "Find recommended installed skills for the current task, or when the user asks whether an installed skill exists for a task. Skip a search for an ordinary question that needs no new capability. Describe the action, target, and relevant constraints. Compare recommended descriptions to choose a skill. Use explain to see matching terms and weak matches. If a detailed search returns a clarification question, repeat it with browse: true.",
   );
   assert.equal(
     desc["load_skill"],
@@ -119,7 +119,10 @@ test("MCP smoke: three tools, exact texts, no-sources, no-match, load, read, gua
   // no match: empty result plus a hint, not a tool error
   const none = await call(client, "find_skills", { category: "general", task: "quantum chromodynamics" });
   assert.equal(none.isError, false);
-  assert.match(none.text, /^no match\n.*margrave list --skills/u);
+  assert.equal(
+    none.text,
+    `no match\ntry other words or a simpler task, or retry with general, or list everything with: margrave list --skills\nIf no installed skill fits, check any public suggestions below before continuing the task directly. To add a skill, run: margrave install <owner/repo|path>\n\n${FIND_GUIDANCE}`,
+  );
 
   // load_skill: same text as `margrave load`
   const loaded = await call(client, "load_skill", { id: `${id}/terraform-modules` });
@@ -1372,7 +1375,7 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
   assert.equal(
     enabledFind.description,
     FIND_DESCRIPTION +
-      " Supply catalogQuery with a short capability description to request public suggestions after a local miss. Do not include task details. " +
+      " Supply catalogQuery with a short capability description when the user asks to find or install a public skill or whether one exists for a task, or after a local miss. Do not include task details. " +
       "Offer catalog suggestions to the user. Wait for an explicit request before installation.",
   );
   const output = enabledFind.outputSchema as {
@@ -1382,13 +1385,16 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
     };
   };
   assert.deepEqual(output.properties.suggestions.items.required, ["id", "source"]);
-  assert.deepEqual(Object.keys(output.properties.suggestions.items.properties).sort(), ["id", "source"]);
+  assert.deepEqual(Object.keys(output.properties.suggestions.items.properties).sort(), ["id", "installs", "source"]);
   assert.deepEqual(Object.keys(output.properties.clarification.properties).sort(), ["kind", "matchCount", "question"]);
   assert.equal(output.properties.clarification.properties.kind?.const, "refine");
   const { task, category } = (enabledFind.inputSchema as unknown as { properties: Record<"task" | "category", { description?: string }> })
     .properties;
   assert.equal(task.description, "Action, target, and relevant constraints in plain words.");
-  assert.equal(category.description, "Use a technology to filter the results. Use general to search across technologies.");
+  assert.equal(
+    category.description,
+    "Use a technology such as react, python, or testing to filter the results. Use general to search across technologies.",
+  );
 
   await seedIndex(Array.from({ length: 25 }, (_, i) => newEntry("count", `database-task-${i}`, "Database task guidance")));
   const clarified = await enabled.callTool({ name: "find_skills", arguments: { task: "database task", category: "general" } });
@@ -1420,5 +1426,16 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
   assert.equal(requestedUrl.origin, "https://skills.sh");
   assert.equal(requestedUrl.pathname, "/api/search");
   assert.equal(requestedUrl.searchParams.get("q"), "terraform modules");
+  fetchMock.mock.mockImplementation(() =>
+    Promise.resolve(Response.json({ skills: [{ source: "owner/repo", skillId: "skill", installs: 99 }] })),
+  );
+  const counted = await enabled.callTool({
+    name: "find_skills",
+    arguments: { task: "nothing", category: "general", catalogQuery: "terraform modules" },
+  });
+  assert.match((counted.content as { text: string }[])[0]!.text, /\(installs: 99\)/u);
+  assert.deepEqual((counted.structuredContent as { suggestions: unknown }).suggestions, [
+    { id: "owner/repo/skill", source: "owner/repo", installs: 99 },
+  ]);
   fetchMock.mock.restore();
 });

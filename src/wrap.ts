@@ -10,7 +10,7 @@ export const AGENTS = ["claude", "codex", "bb", "generic"] as const;
 type Agent = (typeof AGENTS)[number];
 
 export const SNIPPET =
-  'Use margrave to discover installed skills for the current task. Run `margrave find "<action, target, and constraints>" --category general` or call the find_skills MCP tool. Use a technology such as react to filter the results. Use general if skills can apply across technologies. Compare recommended descriptions to choose a skill. Run `margrave load <id>` or call load_skill to load the skill you choose.';
+  'Use margrave to discover installed skills for the current task, or when the user asks whether an installed skill exists for a task. Run `margrave find "<action, target, and constraints>" --category general` or call the find_skills MCP tool. Skip a search for an ordinary question that needs no new capability. Use a technology such as react to filter the results. Use general if skills can apply across technologies. Compare recommended descriptions to choose a skill. Run `margrave load <id>` or call load_skill to load the skill you choose.';
 
 interface WrapInput {
   /** Executable to run: the margrave binary, or node. */

@@ -22,7 +22,8 @@ export interface FindText {
 
 const CLI_FIND_TEXT: FindText = {
   loadHint: (id) => `load: margrave load ${shellQuote(id)}`,
-  noMatch: "no match\ntry other words, or list everything with: margrave list --skills",
+  noMatch:
+    "no match\ntry other words or a simpler task, or retry with general, or list everything with: margrave list --skills\nIf no installed skill fits, check any public suggestions below before continuing the task directly. To add a skill, run: margrave install <owner/repo|path>",
 };
 
 export function formatFind(hits: readonly FindHit[], showLoadHint: boolean, text: FindText = CLI_FIND_TEXT): string {

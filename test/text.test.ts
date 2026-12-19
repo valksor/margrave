@@ -28,7 +28,10 @@ test("find output is cleaned", () => {
 });
 
 test("find with no hits says no match and suggests list --skills", () => {
-  assert.match(formatFind([], false), /^no match\n.*margrave list --skills/u);
+  assert.equal(
+    formatFind([], false),
+    "no match\ntry other words or a simpler task, or retry with general, or list everything with: margrave list --skills\nIf no installed skill fits, check any public suggestions below before continuing the task directly. To add a skill, run: margrave install <owner/repo|path>",
+  );
 });
 
 test("find formats weak, exact, and mixed evidence with the correct load hint", () => {

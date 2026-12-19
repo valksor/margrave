@@ -31,10 +31,10 @@ import { validateHostedSettings } from "./mcp-hosted-client.ts";
 import type { HostedClient, HostedSettings } from "./mcp-hosted-client.ts";
 
 export const SERVER_INSTRUCTIONS =
-  "Use find_skills to discover installed skills for the current task. Describe the action, target, and relevant constraints. Use general if skills can apply across technologies. Use a technology such as react to filter the results. Compare the recommended descriptions before you call load_skill. Use read_skill_file for a file that the skill names.";
+  "Use find_skills to discover installed skills for the current task, or when the user asks whether an installed skill exists for a task. Skip a search for an ordinary question that needs no new capability. Describe the action, target, and relevant constraints. Use general if skills can apply across technologies. Use a technology such as react to filter the results. Compare the recommended descriptions before you call load_skill. Use read_skill_file for a file that the skill names.";
 
 export const FIND_DESCRIPTION =
-  "Find recommended installed skills for the current task. Describe the action, target, and relevant constraints. Compare recommended descriptions to choose a skill. Use explain to see matching terms and weak matches. If a detailed search returns a clarification question, repeat it with browse: true.";
+  "Find recommended installed skills for the current task, or when the user asks whether an installed skill exists for a task. Skip a search for an ordinary question that needs no new capability. Describe the action, target, and relevant constraints. Compare recommended descriptions to choose a skill. Use explain to see matching terms and weak matches. If a detailed search returns a clarification question, repeat it with browse: true.";
 export const LOAD_DESCRIPTION =
   "Load the instructions of one skill. Use an id from find_skills. Returns the skill text, its source, and its base directory.";
 export const READ_DESCRIPTION =
@@ -80,7 +80,11 @@ export const HOSTED: Variant = {
   loadDescription: HOSTED_LOAD_DESCRIPTION,
   readDescription: HOSTED_READ_DESCRIPTION,
   noSources: HOSTED_NO_SOURCES_MESSAGE,
-  findText: { loadHint: (id) => `load: call load_skill with id ${id}`, noMatch: "no match\ntry other words" },
+  findText: {
+    loadHint: (id) => `load: call load_skill with id ${id}`,
+    noMatch:
+      "no match\ntry other words or a simpler task, or retry with general\nIf no installed skill fits, tell the user about any public suggestions below, or continue the task directly without a skill.",
+  },
   showHostPaths: false,
   readLimit: 1024 * 1024,
   fail: (err) => {
@@ -143,7 +147,9 @@ export function validateSessionOptions(options: ServerOptions): void {
 
 const FIND_INPUT_SCHEMA = z.object({
   task: z.string().describe("Action, target, and relevant constraints in plain words."),
-  category: z.string().describe("Use a technology to filter the results. Use general to search across technologies."),
+  category: z
+    .string()
+    .describe("Use a technology such as react, python, or testing to filter the results. Use general to search across technologies."),
   limit: z.number().int().optional(),
   explain: z.boolean().optional(),
   browse: z.boolean().optional(),
@@ -177,7 +183,7 @@ const FIND_OUTPUT_SCHEMA = z.object({
         .optional(),
     }),
   ),
-  suggestions: z.array(z.object({ id: z.string(), source: z.string() })),
+  suggestions: z.array(z.object({ id: z.string(), source: z.string(), installs: z.number().int().optional() })),
   guidance: z.string(),
   clarification: z.object({ kind: z.literal("refine"), question: z.string(), matchCount: z.number() }).optional(),
 });
@@ -195,7 +201,7 @@ function registerFind(
       description:
         FIND_DESCRIPTION +
         (skillsSh
-          ? " Supply catalogQuery with a short capability description to request public suggestions after a local miss. Do not include task details. " +
+          ? " Supply catalogQuery with a short capability description when the user asks to find or install a public skill or whether one exists for a task, or after a local miss. Do not include task details. " +
             (variant.showHostPaths
               ? "Offer catalog suggestions to the user. Wait for an explicit request before installation."
               : HOSTED_SUGGESTION_GUIDANCE)
@@ -221,7 +227,11 @@ function registerFind(
           structuredContent: {
             results: hits,
             guidance,
-            suggestions: suggestions.map(({ id, source }) => ({ id, source })),
+            suggestions: suggestions.map(({ id, source, installs }) => ({
+              id,
+              source,
+              ...(undefined === installs ? {} : { installs }),
+            })),
             ...(clarification ? { clarification } : {}),
           },
         };

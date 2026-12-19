@@ -307,7 +307,7 @@ test("hosted tools share stdio schemas and advertise hosted behavior", async (t)
   assert.ok(desc["find_skills"]?.startsWith(FIND_DESCRIPTION));
   assert.match(
     desc["find_skills"] ?? "",
-    /Supply catalogQuery with a short capability description to request public suggestions after a local miss\./u,
+    /Supply catalogQuery with a short capability description when the user asks to find or install a public skill or whether one exists for a task, or after a local miss\./u,
   );
   assert.equal(desc["load_skill"], HOSTED_LOAD_DESCRIPTION);
   assert.equal(desc["read_skill_file"], HOSTED_READ_DESCRIPTION);
@@ -413,12 +413,12 @@ test("hosted: find, load, read, and request errors, with no server path in any t
   assert.equal(lines.at(-3), `load: call load_skill with id ${id}`);
   assert.deepEqual(await call(client, "find_skills", { category: "general", task: "quantum chromodynamics" }), {
     isError: false,
-    text: `no match\ntry other words\n\n${FIND_GUIDANCE}`,
+    text: `no match\ntry other words or a simpler task, or retry with general\nIf no installed skill fits, tell the user about any public suggestions below, or continue the task directly without a skill.\n\n${FIND_GUIDANCE}`,
   });
   const weakQuery = "repair a toaster with Terraform";
   assert.deepEqual(await call(client, "find_skills", { category: "general", task: weakQuery }), {
     isError: false,
-    text: `no match\ntry other words\n\n${FIND_GUIDANCE}`,
+    text: `no match\ntry other words or a simpler task, or retry with general\nIf no installed skill fits, tell the user about any public suggestions below, or continue the task directly without a skill.\n\n${FIND_GUIDANCE}`,
   });
   const weak = await call(client, "find_skills", { category: "general", task: weakQuery, explain: true });
   assert.equal(weak.isError, false);

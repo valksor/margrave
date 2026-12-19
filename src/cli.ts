@@ -44,7 +44,7 @@ const USAGE = `usage: margrave <command>
   prune                                       reclaim retired snapshots and idle MCP files with readers, writers and launchers stopped
   list [--skills] [--json]                    list sources, and with --skills every skill
   find "<task>" --category CATEGORY [--limit N] [--json] [--explain] [--browse] [--catalog-query QUERY]
-                                              search installed skills by technology or use general
+                                              search installed skills by technology (for example react) or use general
                                               set MARGRAVE_SKILLS_SH=1 and pass --catalog-query for public suggestions
   load <id> [--json] [--revision <hash>]      print one skill
   load <id> --file <path> [--revision <hash>] print one file inside a skill directory
