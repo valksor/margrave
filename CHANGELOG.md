@@ -2,6 +2,18 @@
 
 Every release of margrave, newest first. Each entry links the commit that added its changelog fragment, and names an outside contributor when that can be shown safely. The release workflow writes it from the fragments the release shipped; changes that no release has shipped yet are in `changelog/` and not here.
 
+## 0.8.2 - 2026-12-19
+
+### Improvements
+
+- [`0216497`](https://github.com/valksor/margrave/commit/02164974cd3983c8e5326dc53a66bdaa4eec3b21) - Every changelog entry now links the commit that added its fragment, and the release notes carry the same links. Entries from outside contributors name the contributor after the link when that can be shown safely.
+- [`febbd2d`](https://github.com/valksor/margrave/commit/febbd2dcbc542635973371f6f40f496687614c56) - Skill discovery now says when to search installed skills and when to skip. Public suggestions show their install count when available, explain that they are unverified, and no-match results suggest alternative wording, public suggestions, or continuing the task directly. Category search examples appear in the MCP input schema, CLI help, and category errors.
+
+### Chores
+
+- [`adc410b`](https://github.com/valksor/margrave/commit/adc410b5462ef85fb58022186a49739eaf0091d3) - Update the MCP SDK packages to 2.6.0. The MCP server now answers a request with invalid parameters with the standard Invalid params error instead of Internal error.
+- [`9e5c086`](https://github.com/valksor/margrave/commit/9e5c08686cd57a586eb281939f6aa0c4dfccf03b) - Margrave's TypeScript build now targets ES2026.
+
 ## 0.8.1 - 2026-12-16
 
 ### Security
