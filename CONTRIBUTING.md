@@ -43,6 +43,7 @@ Contributions to margrave are welcome.
 - `pnpm format:check` - Check formatting without writing
 - `pnpm typecheck` - Type-check with `tsrs --noEmit`
 - `pnpm knip` - Find unused files, exports, and dependencies
+- `pnpm bump` - Move every dependency to its latest release and the exact pins under `overrides:` in `pnpm-workspace.yaml` to the newest release past `minimumReleaseAge`. pnpm leaves a dependency pinned to a pre-release where it is; bump it by hand. The command runs the published `@valksor/bump` package from `npm.valksor.com`, which needs no login. Its source is not in this repository; to read it, run `npm pack @valksor/bump@0.1.1 --@valksor:registry=https://npm.valksor.com/`. The `--before` date in the script fixes the versions of the package's own dependencies. To take a new package version or fixes in its dependencies, move `--before` to a time after those releases (and after the package version you pin), then check that `pnpm bump --help` still runs
 
 `pnpm install` also sets up a lefthook pre-commit hook. The hook runs oxlint `--fix` and prettier on the staged files and stages the fixed files again. If you stage only some changes of a file, the commit holds only those changes, with the fixes applied. The other changes stay unstaged in your working tree. After an install with `--ignore-scripts`, run `pnpm run prepare` to set up the hook. Do not run `lefthook install` directly: it reads a global `core.hooksPath`.
 
