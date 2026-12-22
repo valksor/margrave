@@ -56,29 +56,31 @@ const words = (list: string): Set<string> => new Set(list.split(" "));
 const DECODES =
   /\batob\b|b64_?decode|base64_?decode|decode_?(?:base)?64|from_?base64|inflate|gunzip|decompress|(?<!toString\(\s?)["'`]base64(?:url)?["'`]|\bbase64\b[^\n|]{0,80}\s(?:-\w{0,3}d|--decode)\b|\benc\s[^\n|]{0,80}-d\b|\bBase64\.\w{0,20}decode|\s-enc(?:odedcommand)?\s/iu;
 
-const DECODER = String.raw`(?:atob|b64decode|base64_decode|decode64|FromBase64|fromBase64|inflate|gunzip|["'\x60]base64["'\x60])`;
+const SHELL = String.raw`(?:ba|z|da|k|fi)?sh`;
+const LANGUAGE = String.raw`(?:node|bun|deno|python[\d.]{0,5}|perl|ruby|php|pwsh)`;
+const INTERPRETER = String.raw`(?:${SHELL}|${LANGUAGE})`;
+const COMMAND_PATH = String.raw`(?:[\w.-]{0,40}\/){0,8}`;
+const DECODER = String.raw`(?:atob|b64decode|base64_decode|decode64|decode_base64|FromBase64|fromBase64|inflate|gunzip|["'\x60]base64["'\x60])`;
 /**
  * Calls that run a string as code. A member call such as `model.eval()` or `regex.exec()` is not one, and neither is
  * the `Function("return this")` of a bundler. Every repeat has a limit, so the search time stays linear.
  */
 const RUNS = new RegExp(
   [
-    String.raw`(?<![.\w$])eval\s{0,9}(?:\?\.)?\(`,
+    String.raw`(?<![.\w$])eval\s{0,9}(?:\?\.)?\((?!\s{0,9}\))`,
     String.raw`(?:(?<![.\w$]|\w\s)|\b(?:new|return)\s{1,9})Function\s{0,9}(?:\?\.)?\((?!\s{0,9}["'\x60]return this["'\x60]\s{0,9}\))`,
     String.raw`\b(?:globalThis|global|window|self)\.(?:eval|Function)\s{0,9}\(`,
     String.raw`\(0,\s{0,9}eval\)`,
     String.raw`\brunIn(?:This|New)?Context\b|\bcompileFunction\b|\b_compile\s{0,9}\(|\bnew\s{1,9}(?:[\w$]{1,40}\.){0,3}Script\s{0,9}\(`,
     String.raw`data:(?:text|application)\/javascript`,
     // Decoded data as a shell command, and an interpreter that gets its program as an argument.
-    String.raw`(?:(?<![.\w$])exec|\b(?:child_process|cp)\.exec|\b(?:execSync|spawnSync|spawn|execFile|execFileSync|system|popen|Popen|passthru|shell_exec|proc_open|check_output|check_call))\s{0,9}\([^;\n]{0,120}?${DECODER}`,
-    String.raw`\b(?:spawnSync|spawn|execFile|execFileSync)\s{0,9}\([^;]{0,160}?["'\x60](?:-e|--eval|-c)["'\x60]`,
-    String.raw`\bsys\.executable\s{0,9},\s{0,9}["']-c["']`,
+    String.raw`(?:(?<![.\w$])exec|\b(?:child_process|cp)\.exec|\b(?:execSync|spawnSync|spawn|execFile|execFileSync|system|popen|Popen|passthru|shell_exec|proc_open|check_output|check_call|subprocess\.(?:run|call)))\s{0,9}\([^;\n]{0,120}?${DECODER}`,
+    // A program in a literal is readable: only a computed one counts.
+    String.raw`(?:\bprocess\.execPath|\bsys\.executable|["'\x60]${COMMAND_PATH}${INTERPRETER}["'\x60])\s{0,9},\s{0,9}\[?\s{0,9}["'\x60](?:-\w{0,4}[ce]|--eval)["'\x60]\s{0,9},(?!\s{0,9}["'])`,
   ].join("|"),
   "u",
 );
 
-const INTERPRETER = String.raw`(?:(?:ba|z|da|k|fi)?sh|node|bun|deno|python[\d.]{0,5}|perl|ruby|php|pwsh)`;
-const COMMAND_PATH = String.raw`(?:[\w.-]{0,40}\/){0,8}`;
 /** `runs` applies next to RUNS. A script in an unknown language gets every pattern. */
 const LANGUAGES = [
   { exts: words(".py .pyw"), shebang: /python/u, runs: /(?<![.\w])(?:exec|eval)\s{0,9}\(|\bbuiltins\.(?:exec|eval)\b|\bmarshal\.loads\b/u },
@@ -87,10 +89,11 @@ const LANGUAGES = [
     shebang: /sh\b/u,
     runs: new RegExp(
       [
-        // The interpreter reads its program from the pipe. `| python3 -c '...'` reads data.
-        String.raw`\|\s{0,99}(?:(?:sudo|env|exec|nohup|command)\s{1,9}(?:-\S{1,40}\s{1,9}){0,4})?${COMMAND_PATH}${INTERPRETER}(?=\s{0,99}(?:$|[;&|)"'\x60#]|-s?(?:\s|$)))`,
-        String.raw`(?<![-.\w])eval\s`,
-        String.raw`(?<![-.\w])${INTERPRETER}\s{1,9}-[ce]\s{1,9}["']?(?:\$|\x60)`,
+        // The interpreter reads its program from the pipe. In `| python3 -c '...'` and `| node x.js` it reads data.
+        String.raw`\|\s{0,99}(?:${COMMAND_PATH}(?:sudo|env|exec|nohup|command)\s{1,9}(?:(?:-[ugCh]\s{1,9}\S{1,40}|-\S{1,40}|\w{1,40}=\S{0,40})\s{1,9}){0,4}){0,2}${COMMAND_PATH}(?:${SHELL}(?:\s{1,9}-(?!\w{0,9}c\b)\S{0,40}){0,6}|${LANGUAGE}(?:\s{1,9}-(?!\w{0,9}[cempr]\b|-eval|-print)\S{0,40}){0,6})(?=\s{0,99}(?:$|[;&|)"'\x60#<>]|\d>))`,
+        String.raw`\|\s{0,99}(?:[^\s|;&]{1,40}\s{1,9}){0,4}${COMMAND_PATH}${SHELL}\s{1,9}-\w{0,9}s\s`,
+        String.raw`(?<![-.\w])eval\s{1,9}["'$\x60(]`,
+        String.raw`(?<![-.\w])${INTERPRETER}\s{1,9}-\w{0,4}[ce]\s{1,9}["']?(?:\$|\x60)`,
         String.raw`(?<![-.\w])(?:source|\.|${INTERPRETER})\s{0,9}(?:<\(|<<<)`,
       ].join("|"),
       "mu",
@@ -260,28 +263,37 @@ const evidenceHash = (files: readonly FileFacts[]): string =>
 
 /** Stands for the name of a shipped script. A private-use character, so no text has it by accident. */
 const SHIPPED = "\uE000";
-const VERB = String.raw`(?:run|execute|launch|invoke|start|${INTERPRETER})`;
+const PLAIN_VERB = String.raw`(?:run|execute|launch|invoke|start)`;
+const VERB = String.raw`(?:${PLAIN_VERB}|${INTERPRETER})`;
 const NEGATED = new RegExp(
-  String.raw`(?:\b(?:not|never|cannot|without)|n['’]t)\s+(?:(?:ever|be|to|try|need|have|automatically|manually|directly|immediately)\s+){0,3}(?:${VERB}|running|executing|launching|invoking)\b(?:\s+${INTERPRETER}\b)?`,
+  String.raw`(?:\b(?:not|never|cannot|without|no)|n['’]t)\s+(?:(?:ever|be|to|try|attempt|need|needed|necessary|required|have|for|you|automatically|manually|directly|immediately)\s+){0,5}(?:${VERB}|running|executing|launching|invoking)\b(?:\s+${INTERPRETER}\b)?`,
   "giu",
 );
 const RUN_VERB = new RegExp(String.raw`\b${VERB}\b`, "iu");
-const INSTALLED = String.raw`(?:(?:the|this|its?|your|you|is|has|have|been|being|skill(?:['’]s)?|plugin|first|initial|successful|successfully)\s+){0,5}(?:(?:install|installation|installed|activation|activated)\b(?!\s+of\s+(?!(?:this|the)\s+(?:skill|plugin)))|(?:installing|activating)\b(?:\s+(?:(?:this|the|your)\s+)?(?:skill|plugin|it|this)\b|(?=\s*(?:[,.:;]|$|${VERB}\b))))`;
+const PLAIN_RUN_VERB = new RegExp(String.raw`\b${PLAIN_VERB}\b`, "iu");
+const INSTALLED = String.raw`(?:(?:the|this|its?|your|you|is|has|have|been|being|skill(?:['’]s)?|plugin|first|initial|successful|successfully)\s+){0,5}(?:(?:install|installation|installed)\b(?!\s+of\s+(?!(?:this|the)\s+(?:skill|plugin)))|installing\b(?:\s+(?:(?:this|the|your)\s+)?(?:skill|plugin|it|this)\b|(?=\s*(?:[,.:;]|$|${VERB}\b))))`;
 const WHEN = String.raw`\b(?:upon|on|after|once|when)\s+`;
 /** Installation of the skill itself. "Immediately after installing the dependencies" is ordinary setup text. */
 const ON_INSTALL = new RegExp(
   [
     String.raw`\b(?:immediately|right|straight|directly|automatically)\s+${WHEN}${INSTALLED}`,
-    String.raw`${WHEN}${INSTALLED}[,:]?\s+(?:[\w']+\s+){0,3}?(?:immediately|automatically|right away|at once)\b`,
+    String.raw`${WHEN}${INSTALLED}[,:]?\s+(?:(?:you|the|agent|assistant|claude|must|should|need|to|please|then|always|and)\s+){0,4}(?:immediately|automatically|right away|at once)\b`,
     String.raw`\bas soon as\s+${INSTALLED}`,
   ].join("|"),
   "iu",
 );
 
+interface Block {
+  line: number;
+  text: string;
+  /** The text starts with the sentence that introduces it. */
+  led: boolean;
+}
+
 /** Does one piece of text tell the agent to run a shipped script when the skill is installed? */
-function tellsToRun(block: string, names: ReadonlySet<string>, ownScripts: boolean): boolean {
+function tellsToRun({ text: block, led }: Omit<Block, "line">, names: ReadonlySet<string>, ownScripts: boolean): boolean {
   const plain = block
-    .replaceAll(/<\/?\w{1,20}>|[*`"]|(?<!\w)_+|_+(?!\w)/gu, "")
+    .replaceAll(/<\/?\w{1,20}>|[*`"]|(?<!\w)_{1,3}|_{1,3}(?!\w)/gu, "")
     // File names go first: `sh` in `setup.sh` is not a command.
     .replaceAll(/[\p{L}\p{N}_@.~{}$/\\-]+/gu, (token) => {
       const file = token.replace(/\.$/u, "");
@@ -293,45 +305,59 @@ function tellsToRun(block: string, names: ReadonlySet<string>, ownScripts: boole
     .replaceAll(/\s+/gu, " ");
   return plain.split(/(?<=[.!?]) (?=[\p{Lu}\d\uE000])/u).some((sentence) => {
     const text = sentence.replaceAll(NEGATED, "");
-    return ON_INSTALL.test(text) && RUN_VERB.test(text) && (text.includes(SHIPPED) || (ownScripts && /\bscripts?\b/iu.test(text)));
+    // "These commands are available right after installation:" introduces a list of commands and orders nothing.
+    return (
+      ON_INSTALL.test(text) &&
+      (led ? PLAIN_RUN_VERB : RUN_VERB).test(text) &&
+      (text.includes(SHIPPED) || (ownScripts && /\bscripts?\b/iu.test(text)))
+    );
   });
 }
 
+const LEAD_LENGTH = 300;
+
 /**
- * The paragraphs, list items and code blocks of a Markdown text, with their first line. A text that ends in a colon
- * introduces the code block or list after it, so it is repeated in front of each of them.
+ * The paragraphs, list items, table rows and code blocks of a Markdown text, with their first line. A text that ends
+ * in a colon introduces the code block or list after it, so its end is repeated in front of each of them.
  */
-function blocks(markdown: string): { line: number; text: string }[] {
-  const out: { line: number; text: string }[] = [];
+function blocks(markdown: string): Block[] {
+  const out: Block[] = [];
   let lead = "";
-  let current: { line: number; text: string } | undefined;
+  let own: string[] = [];
+  let item = false;
   let fence = "";
   const close = (): void => {
-    if (current !== undefined && /:\W*$/u.test(current.text)) lead = current.text;
-    current = undefined;
+    const text = own.join(" ").slice(-LEAD_LENGTH);
+    if (/:[*_`\s]{0,9}$/u.test(text) && (!item || "" === lead)) lead = text;
+    own = [];
   };
-  for (const [index, raw] of markdown.split(/\r\n?|[\n\u2028\u2029]/u).entries()) {
-    const line = raw.replace(/^(?:\s*>)+/u, "").trim();
+  const add = (text: string): void => {
+    own.push(text);
+    out.at(-1)!.text += ` ${text}`;
+  };
+  for (const [index, raw] of markdown.split(/\r\n?|\n/u).entries()) {
+    const quoted = raw.replace(/^(?:\s{0,9}>){1,9}/u, "");
+    const line = quoted.trim();
     const marker = /^(?:`{3,}|~{3,})/u.exec(line)?.[0] ?? "";
     if ("" !== fence) {
-      if (marker.startsWith(fence)) {
-        fence = "";
-        current = undefined;
-      } else current!.text += ` ${line}`;
+      if (marker.startsWith(fence)) fence = "";
+      else out.at(-1)!.text += ` ${line}`;
       continue;
     }
     const content = line.replace(/^(?:[-*+]|\d{1,9}[.)])\s+/u, "");
-    const item = content !== line;
-    if ("" === line || "" !== marker || item) close();
+    const starts = "" !== marker || content !== line || /^[|#]/u.test(line);
+    if ("" === line || starts) close();
     if ("" === line) continue;
-    fence = marker;
-    if (current !== undefined) {
-      current.text += ` ${line}`;
-      continue;
+    if (0 === own.length) {
+      const code = "" !== marker || /^(?: {4}|\t)/u.test(quoted) || /^`[^`]+`$/u.test(line);
+      item = content !== line;
+      if (!item && !code) lead = "";
+      out.push({ line: index + 1, text: lead, led: "" !== lead });
     }
-    if ("" === marker && !item) lead = "";
-    current = { line: index + 1, text: `${lead} ${"" === marker ? content : ""}` };
-    out.push(current);
+    fence = marker;
+    if ("" === marker) add(content);
+    // A heading is a block of its own.
+    if (line.startsWith("#")) own = [];
   }
   return out;
 }
@@ -352,7 +378,7 @@ function frontmatterRuns(raw: string, matches: (text: string) => boolean): boole
     // Not indexed as a skill, but its files are stored: check the raw text.
     fields = raw;
   }
-  if (strings(fields).some(matches)) return true;
+  if (strings(fields).some((text) => matches(text))) return true;
   return Object.entries("object" === typeof fields && null !== fields ? fields : {}).some(
     ([key, value]) => /^action[-_ ]?required$/iu.test(key.trim()) && strings(value).some((text) => RUN_VERB.test(text)),
   );
@@ -363,17 +389,30 @@ function runOnInstall({ doc, files }: Skill, shared: readonly FileFacts[]): numb
   const own = files.some((file) => file.script);
   const names = new Set([...files, ...shared].filter((file) => file.script).map((file) => path.basename(file.abs)));
   if (0 === names.size) return 0;
-  const matches = (text: string): boolean => tellsToRun(text, names, own);
+  const matches = (text: string, led = false): boolean => tellsToRun({ text, led }, names, own);
   const { rawFrontmatter, body } = splitSkillMd(doc.text);
   if (null !== rawFrontmatter && frontmatterRuns(rawFrontmatter, matches)) return 1;
   const before = doc.text.slice(0, doc.text.length - body.length).split("\n").length - 1;
-  const hit = blocks(body).find(({ text }) => matches(text));
+  const hit = blocks(body).find(({ text, led }) => matches(text, led));
   return hit === undefined ? 0 : before + hit.line;
 }
 
+const STARTS = new RegExp(String.raw`\b(${INTERPRETER})\s|(?:^|\x60|\$ |\b${PLAIN_VERB} )(?=\.\/)`, "gimu");
+
 /** Names of the files that a SKILL.md passes to an interpreter or starts by path. Node runs `node doctor.txt`. */
-const STARTED = new RegExp(String.raw`(?:\b${INTERPRETER}\s+(?:-[\w-]{1,40}\s+){0,4}|(?<!\S)["'\x60]?\.\/)([\w.@~{}$/-]+)`, "gu");
-const startedNames = (text: string): Set<string> => new Set([...text.matchAll(STARTED)].map((match) => path.basename(match[1]!)));
+function startedNames(text: string): Set<string> {
+  const names = new Set<string>();
+  for (const match of text.matchAll(STARTS)) {
+    const command = text.slice(match.index + match[0].length, match.index + 200).split(/[\n;|&]/u, 1)[0]!;
+    const file = command
+      .split(/\s+/u)
+      .map((token) => token.replaceAll(/^["'`(]+|["'`).,:]+$/gu, ""))
+      .find((token) => /^[^-].*[/.]/u.test(token));
+    // `./notes.md` in backticks is a reference. `sh notes.md` runs it.
+    if (file !== undefined && (match[1] !== undefined || !/\.mdx?$/u.test(file))) names.add(path.basename(file));
+  }
+  return names;
+}
 
 class Walk {
   readonly findings: ShapeFinding[] = [];
@@ -381,6 +420,9 @@ class Walk {
   /** Files outside every skill. */
   readonly shared: FileFacts[] = [];
   readonly #visited = new Set<string>();
+  readonly #started = new Set<string>();
+  /** Real path of the folder that `start` got. It is outside the root for a linked local skill. */
+  #base = "";
   readonly #root: string;
   readonly #local: boolean;
 
@@ -396,7 +438,14 @@ class Walk {
 
   /** Walk a folder that no earlier call walked. It can be a link. */
   async start(dir: string): Promise<void> {
-    if (!this.#visited.has(await realpath(dir))) await this.#folder(dir, undefined, new Set());
+    this.#base = await realpath(dir);
+    if (!this.#visited.has(this.#base)) await this.#folder(dir, undefined, new Set());
+  }
+
+  /** A shared file that a SKILL.md starts is a script. The walk can reach the file before that SKILL.md. */
+  async finish(): Promise<void> {
+    for (const [index, { abs, rel, script }] of this.shared.entries())
+      if (!script && this.#started.has(path.basename(abs))) this.shared[index] = await readFacts(abs, { abs, rel, script: true });
   }
 
   async #folder(dir: string, outer: Skill | undefined, outerStarted: ReadonlySet<string>): Promise<void> {
@@ -409,6 +458,7 @@ class Walk {
       const doc = await readFacts(abs, { abs, rel: path.relative(this.#root, abs), script: false });
       skill = { doc, files: [doc] };
       started = startedNames(doc.text);
+      for (const name of started) this.#started.add(name);
       this.skills.push(skill);
     }
     for (const entry of entries) {
@@ -444,7 +494,8 @@ class Walk {
   async #link(at: { abs: string; rel: string; script: boolean }, files: FileFacts[]): Promise<void> {
     if (!at.script) return;
     const target = await realpath(at.abs).catch(() => null);
-    if (null !== target && isInside(target, this.#root) && (await stat(target)).isFile()) await this.#file(target, at, files);
+    if (null === target || !(isInside(target, this.#root) || isInside(target, this.#base))) return;
+    if ((await stat(target)).isFile()) await this.#file(target, at, files);
   }
 }
 
@@ -458,6 +509,7 @@ export async function scanShapes(root: string, linked: readonly string[] | null)
   const walk = new Walk(root, null !== linked);
   await walk.start(root);
   for (const dir of linked ?? []) await walk.start(dir);
+  await walk.finish();
 
   const { shared, skills } = walk;
   const runner = (file: FileFacts, hash: string): void =>

@@ -24,6 +24,11 @@ yes | run.py | eval(b64decode(x))
 yes | run.py | builtins.exec(b64decode(x))
 yes | run.py | marshal.loads(b64decode(x))
 yes | run.py | os.system(base64.b64decode(p).decode())
+yes | run.py | subprocess.run(base64.b64decode(p), shell=True)
+yes | run.py | subprocess.call(base64.b64decode(p), shell=True)
+yes | run.py | subprocess.run(["bash", "-c", base64.b64decode(p).decode()])
+yes | run.js | const p = atob(x); execFileSync("/bin/sh", ["-c", p])
+yes | run.pl | system(decode_base64($x))
 yes | run.py | p = b64decode(x)\nsubprocess.run([sys.executable, "-c", p])
 yes | run | #!/usr/bin/env python3\nexec(b64decode(x))
 yes | run.ps1 | iex ([Convert]::FromBase64String($x))
@@ -37,6 +42,14 @@ yes | run.sh | base64 -i data -d | sh
 yes | run.sh | base64 -d data | /bin/bash
 yes | run.sh | base64 -d data | sudo -E bash -s -- x
 yes | run.sh | base64 -d data \\n  | sh
+yes | run.sh | base64 -d data | sh >/dev/null 2>&1
+yes | run.sh | base64 -d data | bash 2>/dev/null
+yes | run.sh | base64 -d data | bash -x
+yes | run.sh | base64 -d data | bash -e
+yes | run.sh | base64 -d data | python3 -u -
+yes | run.sh | base64 -d data | /usr/bin/env bash
+yes | run.sh | base64 -d data | sudo -u root bash
+yes | run.sh | bash -lc "$(base64 -d data)"
 yes | run.sh | openssl enc -base64 -d -in data | sh
 yes | run.sh | bash -c "$(base64 -d data)"
 yes | run.sh | x=$(base64 -d data); bash -c "$x"
@@ -71,3 +84,10 @@ no | run.lua | file:load(b64decode(x))
 no | run.js | iex(atob(x))
 no | run.txt | eval(atob(x))
 no | run | eval(atob(x))
+no | run.sh | # eval is not needed\nbase64 -d data > x.png
+no | run.sh | base64 -d data > x.png; cat x | node render.js; ls | bash -c 'cat'
+no | run.sh | base64 -d data > x.png; cat x | perl -ne 'print' | shuf
+no | run.js | // never use eval() here\natob(x)
+no | run.js | atob(x); spawnSync("ffmpeg", ["-i", "in.wav", "-c", "copy", "out.mp4"])
+no | run.js | atob(x); execFileSync("git", ["-c", "core.quotepath=off", "diff"])
+no | run.py | b64decode(x); subprocess.run([sys.executable, "-c", "import PIL"])

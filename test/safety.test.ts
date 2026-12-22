@@ -1039,6 +1039,11 @@ test("a failed ripwire scan still lists margrave's findings, and both failures a
     e.run(() => scan(dir, opts([])), { FAKE_RIPWIRE_EXIT: "3" }),
     /refused: margrave could not check the files\nEACCES[^\n]*a\/locked'\nripwire could not read the files \(exit 3\)\nfake ripwire: /u,
   );
+  await assert.rejects(
+    e.run(() => scan(dir, opts([]))),
+    (err: Error) =>
+      /refused: margrave could not check the files\nEACCES[^\n]*a\/locked'/u.test(err.message) && !err.message.includes("fake ripwire"),
+  );
 });
 
 test("a reviewed scan with a margrave finding needs ripwire's own report to be complete", async () => {

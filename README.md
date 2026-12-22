@@ -270,8 +270,11 @@ These checks look for known attack shapes. A source that passes them can still b
 - a script that downloads code and runs it.
 - a payload that is split into many short pieces or encoded in another way, such as hexadecimal.
 - a decoder and an execution call in two different scripts, or a script that writes decoded data to a file and starts that file.
+- decoded data that a script first puts in a variable and then passes to a shell command.
+- a shared script outside every skill, when its payload is in another shared file.
 - an execution call that is hidden, for example behind a computed name.
-- an install instruction in other words, or in a document other than `SKILL.md`.
+- an install instruction in other words, spread over a heading and a paragraph, or in a document other than `SKILL.md`.
+- an instruction to run a script when the skill is activated or loaded, and not when it is installed.
 
 Review a source before you install it, and run agents in a sandbox.
 
