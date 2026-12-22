@@ -183,9 +183,14 @@ const FIND_OUTPUT_SCHEMA = z.object({
         .optional(),
     }),
   ),
-  suggestions: z.array(z.object({ id: z.string(), source: z.string(), installs: z.number().int().optional() })),
+  suggestions: z.array(z.object({ id: z.string(), source: z.string() })),
   guidance: z.string(),
   clarification: z.object({ kind: z.literal("refine"), question: z.string(), matchCount: z.number() }).optional(),
+});
+
+/** An older hosted server still sends an install count, and a strict client rejects a field that the schema does not have. */
+const HOSTED_FIND_OUTPUT_SCHEMA = FIND_OUTPUT_SCHEMA.extend({
+  suggestions: z.array(FIND_OUTPUT_SCHEMA.shape.suggestions.element.extend({ installs: z.number().int().optional() })),
 });
 
 function registerFind(
@@ -227,11 +232,7 @@ function registerFind(
           structuredContent: {
             results: hits,
             guidance,
-            suggestions: suggestions.map(({ id, source, installs }) => ({
-              id,
-              source,
-              ...(undefined === installs ? {} : { installs }),
-            })),
+            suggestions: suggestions.map(({ id, source }) => ({ id, source })),
             ...(clarification ? { clarification } : {}),
           },
         };
@@ -259,7 +260,7 @@ function registerHosted(server: McpServer, hosted: HostedClient): void {
       inputSchema: FIND_INPUT_SCHEMA.extend({
         task: z.string().describe("Action, target, and relevant constraints. Omit personal and confidential details unless needed."),
       }),
-      outputSchema: FIND_OUTPUT_SCHEMA,
+      outputSchema: HOSTED_FIND_OUTPUT_SCHEMA,
     },
     (args, { mcpReq }) => forward("find_skills", args, mcpReq.signal, loadGuide),
   );

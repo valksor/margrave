@@ -1385,7 +1385,7 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
     };
   };
   assert.deepEqual(output.properties.suggestions.items.required, ["id", "source"]);
-  assert.deepEqual(Object.keys(output.properties.suggestions.items.properties).sort(), ["id", "installs", "source"]);
+  assert.deepEqual(Object.keys(output.properties.suggestions.items.properties).sort(), ["id", "source"]);
   assert.deepEqual(Object.keys(output.properties.clarification.properties).sort(), ["kind", "matchCount", "question"]);
   assert.equal(output.properties.clarification.properties.kind?.const, "refine");
   const { task, category } = (enabledFind.inputSchema as unknown as { properties: Record<"task" | "category", { description?: string }> })
@@ -1433,9 +1433,27 @@ test("MCP server direct honors the skillsSh option, schemas and suggestions", as
     name: "find_skills",
     arguments: { task: "nothing", category: "general", catalogQuery: "terraform modules" },
   });
-  assert.match((counted.content as { text: string }[])[0]!.text, /\(installs: 99\)/u);
-  assert.deepEqual((counted.structuredContent as { suggestions: unknown }).suggestions, [
-    { id: "owner/repo/skill", source: "owner/repo", installs: 99 },
-  ]);
+  assert.doesNotMatch((counted.content as { text: string }[])[0]!.text, /99/u);
+  assert.deepEqual((counted.structuredContent as { suggestions: unknown }).suggestions, [{ id: "owner/repo/skill", source: "owner/repo" }]);
   fetchMock.mock.restore();
+});
+
+test("the bridge passes on the install count of an older hosted server", async (t) => {
+  const old = {
+    results: [],
+    guidance: "g",
+    suggestions: [{ id: "owner/repo/skill", source: "owner/repo", installs: 99 }],
+  };
+  const client = await connectInMemory(t, () =>
+    createServer(undefined, {
+      hostedClient: {
+        callTool: () => Promise.resolve({ content: [{ type: "text" as const, text: "old" }], structuredContent: old }),
+        close: () => Promise.resolve(),
+      },
+    }),
+  );
+  await client.listTools();
+  const found = await client.callTool({ name: "hosted_find_skills", arguments: { task: "x", category: "general" } });
+  assert.notEqual(found.isError, true, JSON.stringify(found.content));
+  assert.deepEqual(found.structuredContent, old);
 });

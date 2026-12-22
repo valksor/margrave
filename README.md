@@ -155,7 +155,7 @@ MARGRAVE_SKILLS_SH=1 margrave find "precise local task" --category terraform --c
 
 `{"task":"precise local task","category":"terraform","catalogQuery":"terraform modules"}`
 
-Each suggestion shows its id, its install count when skills.sh provides one, a link to its catalog page, and, for the CLI and stdio MCP, a manual install or update command. Public suggestions are unverified until installed and scanned; install counts are a weak signal, so prefer established sources and review a skill before installing. Use `margrave install owner/repo --skill <name>` for a new source or `margrave update <source-id> --skill <name>` to expand a selective install. In `margrave find --json`, each suggestion carries `id`, `source`, `url`, `installCommand`, and optional `installs`.
+Each suggestion shows its id, a link to its catalog page, and, for the CLI and stdio MCP, a manual install or update command. Public suggestions are unverified until installed and scanned. Margrave does not show install counts, because anyone can inflate them. Check the publisher and review the files before installing. Use `margrave install owner/repo --skill <name>` for a new source or `margrave update <source-id> --skill <name>` to expand a selective install. In `margrave find --json`, each suggestion carries `id`, `source`, `url`, and `installCommand`.
 
 ## Commands
 
@@ -390,7 +390,7 @@ Structured search results include the source ID, skill revision, commit, declare
 
 Pass `{ allowedSources: ["owner__repo"] }` as the second argument to `handleHostedMcp` to scope a hosted request. An empty array serves no sources. The hosted application chooses this option in trusted server code.
 
-For HTTP MCP, pass a short capability description as `catalogQuery` to `find_skills` to request skills.sh suggestions after a local miss. Omit `catalogQuery` to search only the local catalog. A host can disable public lookups with `{ skillsSh: false }`. Hosted suggestions show the suggestion id, its install count when skills.sh provides one, and its catalog link; they omit CLI install commands and include the untrusted-reference guidance.
+For HTTP MCP, pass a short capability description as `catalogQuery` to `find_skills` to request skills.sh suggestions after a local miss. Omit `catalogQuery` to search only the local catalog. A host can disable public lookups with `{ skillsSh: false }`. Hosted suggestions show the suggestion id and its catalog link; they omit CLI install commands and include the untrusted-reference guidance.
 
 It has the same three tools and inputs as local-only `margrave mcp`. It reads the store in `MARGRAVE_HOME` of the host process on every call. It needs read access to `MARGRAVE_HOME`, so a read-only mount or a separate user works. The handler serves MCP requests over stateless Streamable HTTP. It is POST-only. Other methods get 405.
 
