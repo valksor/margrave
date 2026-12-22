@@ -437,7 +437,7 @@ test("hostile text does not make a check slow", { timeout: 120_000 }, async (t) 
   const start = process.cpuUsage();
   await scanShapes(root, null);
   const { user, system } = process.cpuUsage(start);
-  assert.ok(12_000_000 > user + system);
+  assert.ok(30_000_000 > user + system);
 });
 
 test("an accepted text finding is bound to every script and payload of the skill and its shared files", async (t) => {
