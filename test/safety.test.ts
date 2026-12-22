@@ -1083,3 +1083,40 @@ test("a reviewed scan with a margrave finding needs ripwire's own report to be c
   }
   assert.doesNotMatch(await run(3, ""), /ADVICE|--allow-unsafe/u);
 });
+
+test("a scan says what ripwire did not check, also when it is clean, and does not count the .git of a checkout", async () => {
+  const e = await env();
+  const dir = await scanDir({ "a/SKILL.md": "x\n" });
+  const run = async (folders: number, scripts: string, code = 0): Promise<{ logs: string[]; result: string }> => {
+    const row = 0 === code ? "" : `<f p="${dir}/a/SKILL.md:1" rule="fixture" sev="${1 === code ? "warn" : "critical"}"/>`;
+    const verdict = ["clean", "warn", "critical"][code]!;
+    const bin = await scriptedRipwire({
+      code,
+      stdout: xml(`files="1" findings="${0 === code ? 0 : 1}"${scripts} verdict="${verdict}"`, row),
+      stderr: `(1 skill file(s) scanned, ${folders} denylisted subtree(s) not descended)`,
+    });
+    const logs: string[] = [];
+    const result = await e.run(() =>
+      scan(dir, opts(logs, { vendored: path.join(bin, "ripwire") })).then(
+        (outcome) => outcome.verdict,
+        () => "refused",
+      ),
+    );
+    return { logs, result };
+  };
+  const line = (what: string): string => `scan: ripwire ${what}. Review them before you run them`;
+  const both = "did not check 2 script file(s) for network use and skipped 1 folder(s)";
+  assert.deepEqual(await run(0, ""), { logs: [], result: "clean" });
+  assert.deepEqual(await run(1, ' code_not_flow_scanned="2"'), { logs: [line(both)], result: "clean" });
+  const warned = await run(1, ' code_not_flow_scanned="2"', 1);
+  assert.equal(warned.logs[0], line(both));
+  assert.equal(warned.logs.length, 2);
+  assert.deepEqual(await run(1, ' code_not_flow_scanned="2"', 2), { logs: [line(both)], result: "refused" });
+  assert.deepEqual(await run(1, "", 3), { logs: [], result: "refused" });
+  await mkdir(path.join(dir, ".git"));
+  assert.deepEqual(await run(1, ""), { logs: [], result: "clean" });
+  assert.deepEqual(await run(2, ""), { logs: [line("skipped 1 folder(s)")], result: "clean" });
+  await fsp.rmdir(path.join(dir, ".git"));
+  await writeFile(path.join(dir, ".git"), "gitdir: x\n");
+  assert.deepEqual(await run(1, ""), { logs: [line("skipped 1 folder(s)")], result: "clean" });
+});

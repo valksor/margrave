@@ -7,12 +7,12 @@
 //
 // Git updates compare new findings with the accepted scan recorded in the catalog.
 import { createHash } from "node:crypto";
-import { open, readdir, readlink, realpath } from "node:fs/promises";
+import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 import { READ_NO_FOLLOW, cannotBeRead, isInside } from "./scan.ts";
 import { sha256 } from "./store-files.ts";
 import { MargraveError, atomicWrite, reportsRoot } from "./store.ts";
-import { completeReport, ENSURE_RIPWIRE, esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
+import { completeReport, describeUnscanned, ENSURE_RIPWIRE, esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
 import type { Row } from "./safety-runner.ts";
 import { scanShapes } from "./skill-shape.ts";
 import type { ShapeFinding } from "./skill-shape.ts";
@@ -84,6 +84,7 @@ interface RipwireScan {
   findings: Finding[];
   xml: string;
   version: string | null;
+  unscanned: string | undefined;
 }
 
 interface FoundScan {
@@ -97,7 +98,7 @@ interface FoundScan {
   ripwire: RipwireScan;
 }
 
-type ScanResult = { status: "clean"; version: string | null } | FoundScan | FailedScan;
+type ScanResult = { status: "clean"; version: string | null; unscanned: string | undefined } | FoundScan | FailedScan;
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -204,7 +205,7 @@ async function runScan(dir: string, opts: ScanOptions): Promise<ScanResult> {
     return { ...ripwire, detail: ["margrave's own checks found:", ...lines, ripwire.detail].join("\n") };
   }
   const findings = [...ripwire.findings, ...shapes];
-  if (0 === findings.length) return { status: "clean", version: ripwire.version };
+  if (0 === findings.length) return { status: "clean", version: ripwire.version, unscanned: ripwire.unscanned };
   return {
     status: "findings",
     code: 2 === ripwire.code || shapes.some((f) => "critical" === f.sev) ? 2 : 1,
@@ -221,7 +222,13 @@ async function scanRipwire(realRoot: string, vendored: string): Promise<RipwireS
   const stderr = r.stderr.trim();
   const detail = "" !== stderr ? stderr : r.stdout.trim();
   if (r.refusal !== undefined) return { status: "failed", code: null, reason: r.refusal, detail: "", xml: null, version };
-  if (0 === r.code) return { status: "scanned", code: 0, findings: [], xml: r.stdout, version };
+  // ripwire skips .git like the other folders on its list. A local checkout has one, and it holds no skill files.
+  const gitFolder = await lstat(path.join(realRoot, ".git")).then(
+    (stat) => Number(stat.isDirectory()),
+    () => 0,
+  );
+  const unscanned = describeUnscanned(r.stdout, r.stderr, gitFolder);
+  if (0 === r.code) return { status: "scanned", code: 0, findings: [], xml: r.stdout, version, unscanned };
   if (r.missing)
     return {
       status: "failed",
@@ -249,7 +256,7 @@ async function scanRipwire(realRoot: string, vendored: string): Promise<RipwireS
   const cache = new Map<string, FileInfo | null>();
   const findings: Finding[] = [];
   for (const row of parsed.rows) findings.push(await toFinding(row, realRoot, cache));
-  return { status: "scanned", code: r.code, findings, xml: r.stdout, version };
+  return { status: "scanned", code: r.code, findings, xml: r.stdout, version, unscanned };
 }
 
 /** Multiset of readable finding keys, and the hash of every readable flagged file. */
@@ -410,6 +417,8 @@ export async function scanWithRipwire(dir: string, opts: ScanOptions): Promise<S
   if (null !== before && before !== (await scanInventory(dir))) throw new MargraveError("staged skills changed during scan");
   if (null === opts.baseline || "failed" === opts.baseline?.verdict || null === opts.baseline?.tree)
     opts.log("scan: no accepted baseline. Applying install rules");
+  const unscanned = "findings" === res.status ? res.ripwire.unscanned : "clean" === res.status ? res.unscanned : undefined;
+  if (unscanned !== undefined) opts.log(`scan: ${unscanned}`);
   const base = "findings" === res.status ? toBaseline(res.findings) : toBaseline([]);
   const outcome: ScanOutcome = {
     code: "clean" === res.status ? 0 : res.code,

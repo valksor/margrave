@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { PINNED_RIPWIRE, VENDORED_RIPWIRE, esc } from "../src/safety-runner.ts";
-import { completeReport, parsePreparationReport, parseScanXml, runRipwire } from "../src/safety-runner.ts";
+import { completeReport, describeUnscanned, parsePreparationReport, parseScanXml, runRipwire } from "../src/safety-runner.ts";
 
 import { MargraveError } from "../src/store.ts";
 import {
@@ -298,4 +298,28 @@ test("a finding row without p or rule attributes parses with empty strings", () 
   const out = parseScanXml(xml('findings="1" verdict="warn"', '<f sev="warn"/>'), 1);
   assert.ok(out.ok);
   assert.deepEqual(out.rows, [{ p: "", rule: "", sev: "warn" }]);
+});
+
+test("unscanned code is described from the root tag and the stderr tally", () => {
+  const out = (attribute: string): string =>
+    `<!-- code_not_flow_scanned="9" <x> -->\n<skillscan files="1" findings="0"${attribute} verdict="clean"></skillscan>`;
+  const tally = (folders: string): string =>
+    `ripwire scan: 0 finding(s) total (1 skill file(s) scanned, 0 unscannable file(s) skipped, ${folders} denylisted subtree(s) not descended)`;
+  const scripts = (n: number | string): string => ` code_not_flow_scanned="${n}"`;
+  const tail = ". Review them before you run them";
+  for (const [stdout, stderr, expected, text] of [
+    ["", "", 0, undefined],
+    [out(""), tally("0"), 0, undefined],
+    [out(scripts(0)), tally("1"), 1, undefined],
+    [out(scripts(3)), tally("0"), 1, "did not check 3 script file(s) for network use"],
+    [out(""), tally("2"), 1, "skipped 1 folder(s)"],
+    [out(scripts(3)), tally("2"), 0, "did not check 3 script file(s) for network use and skipped 2 folder(s)"],
+    [
+      out(scripts("x")),
+      tally("-1"),
+      1,
+      "did not check an unknown number of script file(s) for network use and skipped an unknown number of folder(s)",
+    ],
+  ] as const)
+    assert.equal(describeUnscanned(stdout, stderr, expected), text === undefined ? undefined : `ripwire ${text}${tail}`);
 });

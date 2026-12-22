@@ -245,11 +245,15 @@ This syntax was checked against `ripwire --help` and against a clean directory (
 | 2 (CRITICAL), 3 (could not read), any other code, or output that cannot be parsed | refuse                         |
 | no `vendor/ripwire/`, or its `VERSION` stamp is not the pinned version            | refuse                         |
 
-A scan that finds nothing prints nothing.
+A scan that finds nothing prints nothing, unless ripwire left something unchecked. ripwire skips folders such as `node_modules`, `dist`, and `vendor`, and it has no check for network use in languages such as JavaScript, Python, and PowerShell. margrave then prints one line, also for a clean scan, and the verdict does not change:
+
+```
+scan: ripwire did not check 3 script file(s) for network use and skipped 1 folder(s). Review them before you run them
+```
 
 ### margrave's own checks
 
-ripwire has no rule for these shapes, and it skips folders such as `node_modules`, `dist`, and `vendor`. margrave checks every file of the source except `.git`:
+ripwire has no rule for these shapes. margrave checks every file of the source except `.git`, also in the folders that ripwire skips:
 
 | Rule                            | Finds                                                                                                                                                        | Git source | Local source |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | ------------ |

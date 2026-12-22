@@ -183,6 +183,26 @@ function reportCount(value: string | undefined): number {
   return Number.isSafeInteger(count) ? count : -1;
 }
 
+const counted = (value: string | undefined, name: string): string | undefined => {
+  if (value === undefined || "0" === value) return undefined;
+  return `${0 > reportCount(value) ? "an unknown number of" : value} ${name}`;
+};
+
+/**
+ * What a ripwire scan did not check, in words, or undefined when it checked everything. ripwire reports both numbers
+ * next to a clean verdict: the scripts as a root attribute that is absent at 0, the folders only on stderr.
+ * `expected` is the number of skipped folders that need no message.
+ */
+export function describeUnscanned(stdout: string, stderr: string, expected: number): string | undefined {
+  const root = [...stdout.matchAll(TAG_RE)].find((tag) => "skillscan" === tag[1]);
+  const scripts = counted(root && attrs(root[2]!).get("code_not_flow_scanned"), "script file(s) for network use");
+  const skipped = /(\S+) denylisted subtree\(s\) not descended/u.exec(stderr)?.[1];
+  const folders = counted(skipped !== undefined && 0 < reportCount(skipped) ? String(Number(skipped) - expected) : skipped, "folder(s)");
+  if (scripts === undefined && folders === undefined) return undefined;
+  const parts = [scripts && `did not check ${scripts}`, folders && `skipped ${folders}`].filter((part) => part !== undefined);
+  return `ripwire ${parts.join(" and ")}. Review them before you run them`;
+}
+
 function preparationDocument(xml: string): { header: Map<string, string>; rows: Row[] } | undefined {
   if (INVALID_XML_CHARACTER.test(xml)) return undefined;
   const report = xml.replace(REPORT_START, "");
