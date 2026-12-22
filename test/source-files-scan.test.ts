@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
-import fsp, { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import fsp, { mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { scanSource } from "../src/scan.ts";
-import { diffEntries, logWarnings, resolveScanRoot, scanInstalledSource, scanLocal, selectSkills } from "../src/source-files.ts";
+import {
+  diffEntries,
+  logWarnings,
+  pruneOutside,
+  resolveScanRoot,
+  scanInstalledSource,
+  scanLocal,
+  selectSkills,
+} from "../src/source-files.ts";
 import type { SourceRecord } from "../src/store-files.ts";
 import { link, newEntry, tmp, useHome, writeSkill } from "./helpers.ts";
 
@@ -241,4 +249,100 @@ test("source files scan direct propagates realpath access errors", async (t) => 
     spy.mock.restore();
     syncBuiltinESMExports();
   }
+});
+
+/** Every path under `dir`, sorted. Links are listed and not followed. */
+async function tree(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    out.push(entry.name);
+    if (entry.isDirectory()) out.push(...(await tree(path.join(dir, entry.name))).map((file) => `${entry.name}/${file}`));
+  }
+  return out.sort();
+}
+
+async function pruneFixture(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
+  const base = await realpath(await tmp("mg-prune-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const clone = path.join(base, "repo");
+  await writeSkill(path.join(clone, "packages", "skills"), "alpha", "alpha description");
+  await writeSkill(path.join(clone, "packages", "other"), "beta", "beta description");
+  await mkdir(path.join(clone, "lib"));
+  await writeFile(path.join(clone, "lib", "payload.js"), "payload\n");
+  await writeFile(path.join(clone, "README.md"), "readme\n");
+  return clone;
+}
+
+const KEPT = ["packages", "packages/skills", "packages/skills/alpha", "packages/skills/alpha/SKILL.md"];
+
+test("source files scan direct prune keeps only the subpath and its parent folders", async (t) => {
+  const clone = await pruneFixture(t);
+  const before = await tree(clone);
+  assert.equal(await pruneOutside(clone, ""), clone);
+  assert.deepEqual(await tree(clone), before);
+  assert.equal(await pruneOutside(clone, "packages/skills"), path.join(clone, "packages", "skills"));
+  assert.deepEqual(await tree(clone), KEPT);
+});
+
+test("source files scan direct prune refuses a subpath that leaves the clone and deletes nothing", async (t) => {
+  const clone = await pruneFixture(t);
+  const outside = path.join(path.dirname(clone), "victim");
+  await mkdir(path.join(outside, "skills"), { recursive: true });
+  await writeFile(path.join(outside, "marker"), "keep\n");
+  await link(outside, path.join(clone, "a"));
+  const before = [await tree(clone), await tree(outside)];
+  await assert.rejects(pruneOutside(clone, "a/skills"), /refused subpath "a\/skills": resolves outside the clone/u);
+  assert.deepEqual([await tree(clone), await tree(outside)], before);
+});
+
+test("source files scan direct prune removes an unrelated outside link and not its target", async (t) => {
+  const clone = await pruneFixture(t);
+  const outside = path.join(path.dirname(clone), "victim");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "marker"), "keep\n");
+  await link(outside, path.join(clone, "escape"));
+  await link(outside, path.join(clone, "packages", "escape"));
+  await pruneOutside(clone, "packages/skills");
+  assert.deepEqual(await tree(clone), KEPT);
+  assert.deepEqual(await tree(outside), ["marker"]);
+});
+
+for (const [name, links, subpath, extra] of [
+  ["a linked subpath", { skills: "packages/skills" }, "skills", ["skills"]],
+  ["a linked parent", { group: "packages" }, "group/skills", ["group"]],
+  ["a link chain", { one: "two", two: "lib/../packages/", three: "one/skills" }, "three", ["lib", "one", "three", "two"]],
+] as const) {
+  test(`source files scan direct prune keeps ${name} usable`, async (t) => {
+    const clone = await pruneFixture(t);
+    for (const [at, target] of Object.entries(links)) await fsp.symlink(target, path.join(clone, at));
+    assert.equal(await pruneOutside(clone, subpath), path.join(clone, "packages", "skills"));
+    assert.deepEqual(await tree(clone), [...KEPT, ...extra].sort());
+    assert.equal(await realpath(await resolveScanRoot(clone, subpath)), path.join(clone, "packages", "skills"));
+  });
+}
+
+test("source files scan direct prune follows an absolute link that stays in the clone", async (t) => {
+  const clone = await pruneFixture(t);
+  await link(path.join(clone, "packages", "skills"), path.join(clone, "skills"));
+  assert.equal(await pruneOutside(clone, "skills"), path.join(clone, "packages", "skills"));
+  assert.deepEqual(await tree(clone), [...KEPT, "skills"]);
+});
+
+test("source files scan direct prune keeps everything for a link to the clone root", async (t) => {
+  const clone = await pruneFixture(t);
+  await fsp.symlink(".", path.join(clone, "all"));
+  const before = await tree(clone);
+  assert.equal(await pruneOutside(clone, "all"), clone);
+  assert.deepEqual(await tree(clone), before);
+});
+
+test("source files scan direct prune accepts another letter case where the volume does", async (t) => {
+  const clone = await pruneFixture(t);
+  const insensitive = await fsp.stat(path.join(clone, "Packages")).then(
+    () => true,
+    () => false,
+  );
+  if (!insensitive) return t.skip("case-sensitive volume");
+  await pruneOutside(clone, "Packages/Skills");
+  assert.deepEqual(await tree(clone), KEPT);
 });

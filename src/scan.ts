@@ -202,6 +202,7 @@ async function walkSource(state: ScanState, dir: string): Promise<void> {
         if ("ENOENT" !== err.code) throw err;
         return null;
       });
+      if (null === st && !state.followSymlinks) state.warnings.push(`skipped symlink ${child} (its target is not in the source)`);
       if (null === st || !st.isDirectory()) continue;
       if (state.followSymlinks) await walkSource(state, child);
       else state.warnings.push(`skipped symlink ${child} (git sources follow no symlinks)`);

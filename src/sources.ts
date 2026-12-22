@@ -12,7 +12,7 @@ import {
   findSource,
   logWarnings,
   prepareSnapshot,
-  resolveScanRoot,
+  pruneOutside,
   scanLocal,
   selectSkills,
   sourceDir,
@@ -171,7 +171,7 @@ async function installGitScope(
     // The store serves files from here; clone metadata holds the remote URL and the operator's identity.
     await rm(path.join(clone, ".git"), { recursive: true, force: true });
     const realClone = await realpath(clone);
-    const scanRoot = await realpath(await resolveScanRoot(realClone, parsed.subpath));
+    const scanRoot = await pruneOutside(realClone, parsed.subpath);
     const failed = (err: unknown): never => {
       throw scanFailure(id, err);
     };
@@ -318,7 +318,7 @@ async function updateLocal(rec: SourceRecord, ctx: Ctx, selection?: string[]): P
 
 async function scanGitUpdate(rec: SourceRecord, ctx: Ctx, clone: string) {
   const realClone = await realpath(clone);
-  const scanRoot = await realpath(await resolveScanRoot(realClone, rec.subpath));
+  const scanRoot = await pruneOutside(realClone, rec.subpath);
   // The tree hash brackets the scan and ties it to the published files.
   const tree = await scanInventory(scanRoot);
   const scan = await scanSource(scanRoot, false, realClone);

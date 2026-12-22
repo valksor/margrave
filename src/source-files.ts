@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { esc } from "./safety.ts";
@@ -176,6 +176,48 @@ export async function resolveScanRoot(clone: string, subpath: string): Promise<s
   if (!isInside(real, await realpath(clone))) throw new MargraveError(`refused subpath "${subpath}": resolves outside the clone`);
   if (!(await stat(real)).isDirectory()) throw new MargraveError(`subpath "${subpath}" is not a directory`);
   return target;
+}
+
+/**
+ * Delete everything in a staged clone that is outside `subpath`: only the subpath is scanned, so only the subpath may
+ * reach the store. Parent folders and links on the way to it stay. Returns the real scan root.
+ * `resolveScanRoot` refuses a subpath that leaves the clone before anything is deleted, and nothing is listed or
+ * deleted through a link. Never call this on a published snapshot.
+ */
+export async function pruneOutside(clone: string, subpath: string): Promise<string> {
+  const real = await realpath(await resolveScanRoot(clone, subpath));
+  const root = await realpath(clone);
+  if (real === root) return real;
+  // Inodes, not names: a case-insensitive volume accepts `Skills` for `skills`.
+  const inode = async (file: string): Promise<{ key: string; isLink: boolean }> => {
+    const st = await lstat(file, { bigint: true });
+    return { key: `${st.dev}:${st.ino}`, isLink: st.isSymbolicLink() };
+  };
+  const route = new Set<string>();
+  // `at` is always a real folder: a link is replaced by the components of its target.
+  let at = root;
+  for (const todo = subpath.split("/"); 0 < todo.length; ) {
+    const next = path.join(at, todo.shift() as string);
+    const { key, isLink } = await inode(next);
+    route.add(key);
+    if (isLink) {
+      const target = await readlink(next);
+      if (path.isAbsolute(target)) at = path.parse(target).root;
+      todo.unshift(...target.split(path.sep));
+    } else at = next;
+  }
+  const kept = (await inode(real)).key;
+  async function prune(dir: string): Promise<void> {
+    for (const name of await readdir(dir)) {
+      const file = path.join(dir, name);
+      const { key, isLink } = await inode(file);
+      if (key === kept) continue;
+      if (!route.has(key)) await rm(file, { recursive: true, force: true });
+      else if (!isLink) await prune(file);
+    }
+  }
+  await prune(root);
+  return realpath(await resolveScanRoot(clone, subpath));
 }
 
 export function toEntries(sourceId: string, skills: readonly ScannedSkill[], mapDir: (dir: string) => string): NewEntry[] {

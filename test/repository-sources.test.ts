@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess, { execFileSync } from "node:child_process";
-import { readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -442,4 +442,106 @@ test("restore respects installed members and rejects a sibling with a different 
     restoreLock({ ...lock, sources: lock.sources.filter((source) => left.id === source.id) }, quiet, () => {}),
     /restore would mix repository revisions/u,
   );
+});
+
+const missing = (file: string): Promise<boolean> =>
+  access(file).then(
+    () => false,
+    () => true,
+  );
+
+const snapshotOf = (home: string, id: string): string => {
+  const record = catalogRecords(home).find((source) => source.id === id)!;
+  return path.join(home, "snapshots", id, record.snapshot!);
+};
+
+test("repository install, update and restore store only the scanned subpath of each source", async (t) => {
+  const { home, repo } = await fixture(t);
+  await mkdir(path.join(repo.dir, "lib"));
+  await writeFile(path.join(repo.dir, "lib", "payload.js"), "shared\n");
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "add a shared file");
+  await installSource("example/skills/left", null, quiet);
+  await installSource("example/skills/right", null, quiet);
+  const check = async (): Promise<void> => {
+    for (const [side, other, skill] of [
+      ["left", "right", "alpha"],
+      ["right", "left", "beta"],
+    ] as const) {
+      const snapshot = snapshotOf(home, `example__skills__${side}`);
+      assert.match(await readFile(path.join(snapshot, side, skill, "SKILL.md"), "utf8"), new RegExp(`name: ${skill}`, "u"));
+      for (const outside of ["lib", "skills", other])
+        assert.equal(await missing(path.join(snapshot, outside)), true, `${side}: ${outside}`);
+    }
+  };
+  await check();
+  await writeFile(path.join(repo.dir, "left", "alpha", "extra.md"), "extra\n");
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "change left");
+  const { errors, results } = await updateSources("example__skills__left", quiet);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(
+    results.map(({ id }) => id),
+    ["example__skills__left", "example__skills__right"],
+  );
+  await check();
+  const lock = await exportLock([]);
+  await rm(home, { recursive: true, force: true });
+  await restoreLock(lock, quiet, () => undefined);
+  await check();
+});
+
+test("repository install, update and restore accept a linked subpath", async (t) => {
+  const { home, repo } = await fixture(t);
+  await symlink("left", path.join(repo.dir, "linked"));
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "link the skills");
+  const id = "example__skills__linked";
+  const check = async (): Promise<void> => {
+    const snapshot = snapshotOf(home, id);
+    assert.equal(await missing(path.join(snapshot, "right")), true);
+    assert.match(await readFile(path.join(snapshot, "linked", "alpha", "SKILL.md"), "utf8"), /name: alpha/u);
+    assert.deepEqual(
+      indexRows(home).map((row) => row.id),
+      [`${id}/alpha`],
+    );
+  };
+  await installSource("example/skills/linked", null, quiet);
+  await check();
+  await updateSources(id, quiet);
+  await check();
+  const lock = await exportLock([]);
+  await rm(home, { recursive: true, force: true });
+  await restoreLock(lock, quiet, () => undefined);
+  await check();
+});
+
+test("repository install and restore refuse a linked parent outside the clone and leave its target alone", async (t) => {
+  const { home, repo } = await fixture(t);
+  const victim = path.join(home, "..", `${path.basename(home)}-victim`);
+  t.after(() => rm(victim, { recursive: true, force: true }));
+  await writeSkill(path.join(victim, "skills"), "gamma", "Gamma");
+  await writeFile(path.join(victim, "marker"), "keep\n");
+  await installSource("example/skills/left", null, quiet);
+  const lock = await exportLock([]);
+  await rm(home, { recursive: true, force: true });
+  await symlink(victim, path.join(repo.dir, "a"));
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "link outside");
+  await assert.rejects(installSource("example/skills/a/skills", null, quiet), /refused subpath "a\/skills": resolves outside the clone/u);
+  const [source] = lock.sources;
+  const evil = {
+    ...source!,
+    id: "example__skills__a__skills",
+    spec: "example/skills/a/skills",
+    subpath: "a/skills",
+    commit: await head(repo.dir),
+    skills: source!.skills.map((skill) => ({ ...skill, id: "example__skills__a__skills/alpha" })),
+  };
+  await assert.rejects(
+    restoreLock({ ...lock, sources: [evil] }, quiet, () => undefined),
+    /resolves outside the clone/u,
+  );
+  assert.equal(await readFile(path.join(victim, "marker"), "utf8"), "keep\n");
+  assert.match(await readFile(path.join(victim, "skills", "gamma", "SKILL.md"), "utf8"), /name: gamma/u);
 });

@@ -216,6 +216,8 @@ A skill is a directory with a `SKILL.md` whose frontmatter (YAML) has `name` and
 
 - Git sources follow no symlink. A symlinked skill directory or `SKILL.md` is skipped with a warning.
 - The stored copy of a git source keeps no `.git` directory. A copy installed by an earlier version drops it at the next `margrave update`.
+- A git source with a subpath, such as `owner/repo/skills`, stores only that subpath: the files that the install scan covers. A skill that needs shared files elsewhere in its repository must be installed from a path that contains them. A copy installed by an earlier version drops the other files at the next `margrave update`.
+- A symlink in a git source whose target is missing, or is outside the installed subpath, is skipped with a warning.
 - Local sources follow directory symlinks. A symlinked `SKILL.md` is skipped. A set of visited real paths stops cycles.
 
 ### Path guard

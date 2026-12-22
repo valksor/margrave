@@ -10,6 +10,7 @@ import {
   gitDir,
   logWarnings,
   ownedStage,
+  pruneOutside,
   resolveScanRoot,
   selectSkills,
   syncSnapshot,
@@ -136,6 +137,7 @@ async function stageLockedCommit(
     throw new MargraveError(`locked commit is unavailable for ${source.id}; restore a known-good backup`);
   }
   await rm(path.join(clone, ".git"), { recursive: true, force: true });
+  await pruneOutside(clone, source.subpath);
   return { dir: clone, ...(await scanLockedDirectory(clone, source, ctx, prior, review)) };
 }
 

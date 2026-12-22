@@ -298,7 +298,7 @@ test("a directory that cannot be listed rejects the scan", async (t) => {
   });
 });
 
-test("a dangling symlink is ignored, for git rules and for local rules", async () => {
+test("a dangling symlink is skipped, with a warning for git rules only", async () => {
   const root = await tmp();
   await writeSkill(root, "good", "a good skill");
   await link(path.join(root, "does-not-exist"), path.join(root, "dangling"));
@@ -309,7 +309,11 @@ test("a dangling symlink is ignored, for git rules and for local rules", async (
       ["good"],
       `followSymlinks=${followSymlinks}`,
     );
-    assert.deepEqual(r.warnings, [], `followSymlinks=${followSymlinks}`);
+    assert.deepEqual(
+      r.warnings,
+      followSymlinks ? [] : [`skipped symlink ${path.join(root, "dangling")} (its target is not in the source)`],
+      `followSymlinks=${followSymlinks}`,
+    );
   }
 });
 
