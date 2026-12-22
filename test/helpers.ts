@@ -517,7 +517,7 @@ export async function catalogSetup(): Promise<{
 
 export const xml = (attrs: string, rows: string): string => `<skillscan ${attrs}>${rows}</skillscan>`;
 
-export async function scanDir(lines: Record<string, string>): Promise<string> {
+export async function scanDir(lines: Record<string, string | Buffer>): Promise<string> {
   const dir = await tmp("mg-scan-");
   for (const [rel, text] of Object.entries(lines)) {
     await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });

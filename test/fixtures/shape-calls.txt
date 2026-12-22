@@ -1,39 +1,73 @@
 # expected | file name | script text, next to a payload file. Data only: nothing runs these lines.
 yes | run.js | eval(atob(x))
+yes | run.js | eval (atob(x))
+yes | run.js | eval?.(atob(x))
 yes | run.js | globalThis.eval(atob(x))
 yes | run.js | (0, eval)(atob(x))
 yes | run.js | Function(atob(x))()
-yes | run.js | new Function(atob(x))()
+yes | run.js | new Function (atob(x))()
+yes | run.js | const e = "base64"; eval(Buffer.from(x, e))
 yes | run.mjs | vm.runInNewContext(gunzipSync(x))
 yes | run.cjs | vm.runInContext(inflateRawSync(x), y)
 yes | run.ts | vm.compileFunction(atob(x))
 yes | run.js | new vm.Script(atob(x))
 yes | run.js | module._compile(atob(x), "x")
 yes | run.js | import("data:text/javascript," + atob(x))
-yes | run.js | import("data:application/javascript;base64," + x)
+yes | run.js | import("data:application/javascript;charset=utf-8," + atob(x))
+yes | run.js | exec(atob(x))
+yes | run.js | child_process.exec(atob(x))
+yes | run.js | child_process.execSync(Buffer.from(p, "base64").toString())
+yes | run.js | const p = atob(x); spawnSync(process.execPath, ["-e", p])
 yes | run | #!/usr/bin/env node\neval(atob(x))
 yes | run.py | exec(base64.b64decode(x))
 yes | run.py | eval(b64decode(x))
 yes | run.py | builtins.exec(b64decode(x))
 yes | run.py | marshal.loads(b64decode(x))
+yes | run.py | os.system(base64.b64decode(p).decode())
+yes | run.py | p = b64decode(x)\nsubprocess.run([sys.executable, "-c", p])
 yes | run | #!/usr/bin/env python3\nexec(b64decode(x))
 yes | run.ps1 | iex ([Convert]::FromBase64String($x))
-yes | run.ps1 | Invoke-Expression ([Convert]::FromBase64String($x))
+yes | run.ps1 | IEX ([Convert]::FromBase64String($x))
+yes | run.ps1 | invoke-expression ([Convert]::FromBase64String($x))
+yes | run.ps1 | & ([ScriptBlock]::Create([Convert]::FromBase64String($x)))
+yes | run.cmd | powershell -EncodedCommand %X%
 yes | run.sh | base64 -d data | node
 yes | run.sh | base64 --decode data | python3
+yes | run.sh | base64 -i data -d | sh
+yes | run.sh | base64 -d data | /bin/bash
+yes | run.sh | base64 -d data | sudo -E bash -s -- x
+yes | run.sh | base64 -d data \\n  | sh
+yes | run.sh | openssl enc -base64 -d -in data | sh
+yes | run.sh | bash -c "$(base64 -d data)"
+yes | run.sh | x=$(base64 -d data); bash -c "$x"
+yes | run.sh | bash <(base64 -d data)
+yes | run.sh | source <(base64 -d data)
+yes | run.sh | node <<< "$(base64 -d data)"
 yes | run.sh | eval "$(base64 -D data)"
 yes | run | #!/bin/bash\nbase64 -d data | node
 yes | run.php | eval(base64_decode($x));
+yes | run.rb | eval Base64.decode64(x)
+yes | run.rb | instance_eval(Base64.decode64(x))
+yes | run.pl | eval decode_base64($x)
+yes | run.lua | load(b64decode(x))()
 yes | RUN.JS | eval(atob(x))
 no | run.js | model.eval(atob(x))
 no | run.js | page.$$eval(atob(x))
 no | run.js | regex.exec(atob(x))
 no | run.js | retrieval(atob(x))
-no | run.js | exec(atob(x))
+no | run.js | eval(x); y.toString("base64")
+no | run.js | // Main Function (reads the logo)\natob(x)
+no | run.js | const g = Function("return this")(); atob(x)
+no | run.js | execSync("ls"); atob(x)
+no | run.py | """Image Encoding Script (PNG to base64)"""\nb64decode(x)
 no | run.py | model.eval(); b64decode(x)
 no | run.py | cursor.exec(b64decode(x))
 no | run.sh | base64 -d data > image.png
+no | run.sh | base64 -d data > image.png; cat x | python3 -c 'print(1)'
 no | run.sh | base64 data | node
 no | run.sh | tool --eval x; base64 -d data
+no | run.pl | eval { decode_base64($x) }
+no | run.lua | file:load(b64decode(x))
+no | run.js | iex(atob(x))
 no | run.txt | eval(atob(x))
 no | run | eval(atob(x))

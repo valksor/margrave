@@ -3,7 +3,7 @@
 //
 // These are heuristics. They raise the cost of a known attack and do not prove that a skill is safe.
 import { createHash } from "node:crypto";
-import { open, readdir, readlink, realpath } from "node:fs/promises";
+import { open, readdir, readlink, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { READ_NO_FOLLOW, isInside, parseFrontmatter, splitSkillMd } from "./scan.ts";
 import { MargraveError, sha256 } from "./store-files.ts";
@@ -25,9 +25,9 @@ export interface ShapeFinding {
 
 const WHY = {
   "bundled-node-modules": "ripwire does not scan this folder, and a skill can run code from it",
-  "folder-not-checked": "the contents were not checked",
+  "not-checked": "the contents were not checked",
   "native-executable": "a compiled program cannot be reviewed as text",
-  "encoded-payload": "this script decodes data and runs it as code",
+  "encoded-payload": "this script decodes data and has a call that runs text as code",
   "run-on-install": "SKILL.md tells the agent to run a script on install",
 } as const;
 
@@ -37,39 +37,89 @@ interface FileFacts {
   hash: string;
   script: boolean;
   payload: boolean;
-  decodes: boolean;
-  /** Line of the first call that runs generated code, or 0. */
+  /** Line of the first call that runs text as code, in a script that also decodes. Otherwise 0. */
   runs: number;
   native: boolean;
   /** Kept for a SKILL.md only. */
   text: string;
 }
 
-/** The files of one skill, or the files outside every skill. */
-interface Group {
-  skill: FileFacts | null;
+interface Skill {
+  doc: FileFacts;
+  /** `doc` included. */
   files: FileFacts[];
 }
 
-const PYTHON = new Set([".py", ".pyw"]);
-const SHELL = new Set([".sh", ".bash", ".zsh", ".fish", ".ksh"]);
-const OTHER_SCRIPTS = new Set(
-  ".js .mjs .cjs .jsx .ts .mts .cts .tsx .rb .pl .pm .php .lua .ps1 .psm1 .psd1 .bat .cmd .vbs .hta".split(" "),
+const words = (list: string): Set<string> => new Set(list.split(" "));
+
+/** A quoted "base64" that is not an argument of toString decodes: `Buffer.from(x, "base64")`. Encoding does not count. */
+const DECODES =
+  /\batob\b|b64_?decode|base64_?decode|decode_?(?:base)?64|from_?base64|inflate|gunzip|decompress|(?<!toString\(\s?)["'`]base64(?:url)?["'`]|\bbase64\b[^\n|]{0,80}\s(?:-\w{0,3}d|--decode)\b|\benc\s[^\n|]{0,80}-d\b|\bBase64\.\w{0,20}decode|\s-enc(?:odedcommand)?\s/iu;
+
+const DECODER = String.raw`(?:atob|b64decode|base64_decode|decode64|FromBase64|fromBase64|inflate|gunzip|["'\x60]base64["'\x60])`;
+/**
+ * Calls that run a string as code. A member call such as `model.eval()` or `regex.exec()` is not one, and neither is
+ * the `Function("return this")` of a bundler. Every repeat has a limit, so the search time stays linear.
+ */
+const RUNS = new RegExp(
+  [
+    String.raw`(?<![.\w$])eval\s{0,9}(?:\?\.)?\(`,
+    String.raw`(?:(?<![.\w$]|\w\s)|\b(?:new|return)\s{1,9})Function\s{0,9}(?:\?\.)?\((?!\s{0,9}["'\x60]return this["'\x60]\s{0,9}\))`,
+    String.raw`\b(?:globalThis|global|window|self)\.(?:eval|Function)\s{0,9}\(`,
+    String.raw`\(0,\s{0,9}eval\)`,
+    String.raw`\brunIn(?:This|New)?Context\b|\bcompileFunction\b|\b_compile\s{0,9}\(|\bnew\s{1,9}(?:[\w$]{1,40}\.){0,3}Script\s{0,9}\(`,
+    String.raw`data:(?:text|application)\/javascript`,
+    // Decoded data as a shell command, and an interpreter that gets its program as an argument.
+    String.raw`(?:(?<![.\w$])exec|\b(?:child_process|cp)\.exec|\b(?:execSync|spawnSync|spawn|execFile|execFileSync|system|popen|Popen|passthru|shell_exec|proc_open|check_output|check_call))\s{0,9}\([^;\n]{0,120}?${DECODER}`,
+    String.raw`\b(?:spawnSync|spawn|execFile|execFileSync)\s{0,9}\([^;]{0,160}?["'\x60](?:-e|--eval|-c)["'\x60]`,
+    String.raw`\bsys\.executable\s{0,9},\s{0,9}["']-c["']`,
+  ].join("|"),
+  "u",
 );
 
-const DECODES = /base-?64|b64decode|inflate|gunzip|\batob\b/iu;
-/** Calls that run a string as code. A member call such as `model.eval()` or `regex.exec()` is not one. */
-const RUNS =
-  /(?<![.\w$])(?:eval|Function)\s*\(|\b(?:globalThis|global|window|self)\.(?:eval|Function)\s*\(|\(0,\s*eval\)|\brunIn(?:This|New)?Context\b|\bcompileFunction\b|\bScript\s*\(|\b_compile\s*\(|data:(?:text|application)\/javascript|\biex\b|Invoke-Expression/u;
-const PYTHON_RUNS = /(?<![.\w])(?:exec|eval)\s*\(|\bbuiltins\.(?:exec|eval)\b|\bmarshal\.loads\b/u;
-const SHELL_RUNS = /base64\s+(?:-d|-D|--decode)\b[^\n]*\|\s*(?:(?:ba|z|da|k)?sh|node|python3?|perl|ruby)\b|(?<![-.\w])eval\s/u;
-
-const RUN_VERB = /(?<!\b(?:do not|don't|never)\s(?:\w+\s)?)\b(?:run|execute|launch|invoke|node|python3?|bash|sh)\b/iu;
-const ON_INSTALL =
-  /\b(?:immediately|right|straight|directly|automatically)\s+(?:up)?(?:on|after)\s+(?:\w+\s+){0,3}?(?:install|activat)\w*|\b(?:up)?(?:on|after)\s+(?:\w+\s+){0,3}?(?:install|activat)\w*(?:\s+\w+){0,3}?,?\s+(?:\w+\s+){0,2}?(?:immediately|automatically|right away)\b|\bas soon as\s+(?:\w+\s+){0,4}?installed\b/iu;
+const INTERPRETER = String.raw`(?:(?:ba|z|da|k|fi)?sh|node|bun|deno|python[\d.]{0,5}|perl|ruby|php|pwsh)`;
+const COMMAND_PATH = String.raw`(?:[\w.-]{0,40}\/){0,8}`;
+/** `runs` applies next to RUNS. A script in an unknown language gets every pattern. */
+const LANGUAGES = [
+  { exts: words(".py .pyw"), shebang: /python/u, runs: /(?<![.\w])(?:exec|eval)\s{0,9}\(|\bbuiltins\.(?:exec|eval)\b|\bmarshal\.loads\b/u },
+  {
+    exts: words(".sh .bash .zsh .fish .ksh"),
+    shebang: /sh\b/u,
+    runs: new RegExp(
+      [
+        // The interpreter reads its program from the pipe. `| python3 -c '...'` reads data.
+        String.raw`\|\s{0,99}(?:(?:sudo|env|exec|nohup|command)\s{1,9}(?:-\S{1,40}\s{1,9}){0,4})?${COMMAND_PATH}${INTERPRETER}(?=\s{0,99}(?:$|[;&|)"'\x60#]|-s?(?:\s|$)))`,
+        String.raw`(?<![-.\w])eval\s`,
+        String.raw`(?<![-.\w])${INTERPRETER}\s{1,9}-[ce]\s{1,9}["']?(?:\$|\x60)`,
+        String.raw`(?<![-.\w])(?:source|\.|${INTERPRETER})\s{0,9}(?:<\(|<<<)`,
+      ].join("|"),
+      "mu",
+    ),
+  },
+  {
+    exts: words(".ps1 .psm1 .psd1 .bat .cmd"),
+    shebang: /pwsh/u,
+    runs: /\biex\b|\binvoke-expression\b|\[scriptblock\]::create|\s-enc(?:odedcommand)?\s/iu,
+  },
+  // Perl's `eval { }` catches errors and runs no text.
+  {
+    exts: words(".rb .pl .pm"),
+    shebang: /ruby|perl/u,
+    runs: /(?<![-.\w$@:])eval[ \t]{1,9}[^\s{]|\b(?:instance|class|module)_eval\s{0,9}\(/u,
+  },
+  { exts: words(".lua"), shebang: /lua/u, runs: /(?<![.:\w])load(?:string)?\s{0,9}\(/u },
+];
+const SCRIPT_EXTENSIONS = new Set([
+  ...LANGUAGES.flatMap(({ exts }) => [...exts]),
+  ...words(".js .mjs .cjs .jsx .ts .mts .cts .tsx .php .vbs .hta"),
+]);
+const extension = (file: string): string => path.extname(file).toLowerCase();
 
 const PAYLOAD_LENGTH = 2000;
+/** Parts of one payload that only quotes, spaces and the like separate. */
 const CHUNK_LENGTH = 40;
+/** Parts that count together anywhere in a file. Longer than a hash or a signature. */
+const LONG_LENGTH = 400;
 const STREAM_ABOVE = 1024 * 1024;
 
 const BASE64 = new Uint8Array(256);
@@ -85,29 +135,42 @@ for (const c of "\0 \t\r\n\"'`,+=") JOINS[c.charCodeAt(0)] = 1;
 class PayloadFinder {
   found = false;
   #run = 0;
+  #long = 0;
   #part = 0;
   #escaped = false;
 
   add(bytes: Uint8Array): void {
+    // Local copies: this loop sees every byte of the source.
+    let part = this.#part;
+    let run = this.#run;
+    let escaped = this.#escaped;
     for (const byte of bytes) {
-      if (this.found) return;
-      if (this.#escaped) {
+      if (escaped) {
         // The letter of `\n` between two parts.
-        this.#escaped = false;
+        escaped = false;
         continue;
       }
       // A NUL inside a part belongs to UTF-16 text, and a part never starts with the `+` that joins two strings.
-      if (0 === byte && 0 < this.#part) continue;
-      if (1 === BASE64[byte] && (0 < this.#part || 0x2b !== byte)) {
-        this.#part++;
-        this.found = PAYLOAD_LENGTH <= this.#run + this.#part;
+      if (0 === byte && 0 < part) continue;
+      if (1 === BASE64[byte] && (0 < part || 0x2b !== byte)) {
+        part++;
+        if (PAYLOAD_LENGTH <= run + part || (LONG_LENGTH <= part && PAYLOAD_LENGTH <= this.#long + part)) {
+          this.found = true;
+          return;
+        }
         continue;
       }
-      if (0 < this.#part) this.#run = CHUNK_LENGTH <= this.#part ? this.#run + this.#part : 0;
-      this.#part = 0;
-      this.#escaped = 0x5c === byte;
-      if (!this.#escaped && 1 !== JOINS[byte]) this.#run = 0;
+      if (0 < part) {
+        run = CHUNK_LENGTH <= part ? run + part : 0;
+        if (LONG_LENGTH <= part) this.#long += part;
+        part = 0;
+      }
+      escaped = 0x5c === byte;
+      if (!escaped && 1 !== JOINS[byte]) run = 0;
     }
+    this.#part = part;
+    this.#run = run;
+    this.#escaped = escaped;
   }
 }
 
@@ -133,47 +196,51 @@ function decodeScript(bytes: Buffer): string {
   return bytes.toString("latin1");
 }
 
-const lineAt = (text: string, index: number): number => text.slice(0, index).split("\n").length;
+/** Line of the first call that runs text as code, in a script that also decodes. Otherwise 0. */
+function decodeAndRun(name: string, text: string): number {
+  if (!DECODES.test(text)) return 0;
+  const ext = extension(name);
+  const [first] = text.slice(0, 200).split("\n", 1) as [string];
+  const known = LANGUAGES.filter(({ exts, shebang }) => exts.has(ext) || (first.startsWith("#!") && shebang.test(first)));
+  const unknown = 0 === known.length && !SCRIPT_EXTENSIONS.has(ext) && !first.startsWith("#!");
+  // A continued line is one command. The length stays the same, so the position still gives the line.
+  const joined = text.replaceAll(/\\\r?\n/gu, (end) => " ".repeat(end.length));
+  const found = [RUNS, ...(unknown ? LANGUAGES : known).map(({ runs }) => runs)]
+    .map((pattern) => joined.search(pattern))
+    .filter((index) => 0 <= index);
+  return 0 === found.length ? 0 : text.slice(0, Math.min(...found)).split("\n").length;
+}
 
-async function readFacts(abs: string, rel: string): Promise<FileFacts> {
-  const fh = await open(abs, READ_NO_FOLLOW);
+/** Read `file` and describe it as `entry`, its place in the source. They differ for a link. */
+async function readFacts(file: string, entry: { abs: string; rel: string; script: boolean }): Promise<FileFacts> {
+  const fh = await open(file, READ_NO_FOLLOW);
   try {
-    const stat = await fh.stat();
-    if (!stat.isFile()) throw new MargraveError(`${abs} is not a regular file`);
-    const name = path.basename(abs);
-    const ext = path.extname(name).toLowerCase();
+    const { size } = await fh.stat();
     const hash = createHash("sha256");
     const payload = new PayloadFinder();
     const kept: Buffer[] = [];
+    const isDoc = "SKILL.md" === path.basename(entry.abs);
+    let { script } = entry;
     let head: Buffer | undefined;
-    let script = PYTHON.has(ext) || SHELL.has(ext) || OTHER_SCRIPTS.has(ext);
     // A stream for each small file is slow in a source with thousands of files.
-    for await (const chunk of STREAM_ABOVE < stat.size ? fh.createReadStream({ autoClose: false }) : [await fh.readFile()]) {
+    for await (const chunk of STREAM_ABOVE < size ? fh.createReadStream({ autoClose: false }) : [await fh.readFile()]) {
       const bytes = chunk as Buffer;
       if (head === undefined) {
         head = bytes;
         script ||= 0x23 === bytes[0] && 0x21 === bytes[1];
       }
       hash.update(bytes);
-      payload.add(bytes);
-      if (script || "SKILL.md" === name) kept.push(bytes);
+      if (!payload.found) payload.add(bytes);
+      if (script || isDoc) kept.push(bytes);
     }
-    const text = script ? decodeScript(Buffer.concat(kept)) : "";
-    const shebang = text.startsWith("#!") ? text.slice(0, 200).split("\n", 1)[0]! : "";
-    const patterns = [RUNS];
-    if (PYTHON.has(ext) || shebang.includes("python")) patterns.push(PYTHON_RUNS);
-    if (SHELL.has(ext) || /sh\b/u.test(shebang)) patterns.push(SHELL_RUNS);
-    const at = patterns.map((pattern) => text.search(pattern)).find((index) => 0 <= index);
     return {
-      abs,
-      rel,
+      ...entry,
       hash: hash.digest("hex"),
       script,
       payload: payload.found,
-      decodes: DECODES.test(text),
-      runs: at === undefined ? 0 : lineAt(text, at),
+      runs: script ? decodeAndRun(entry.abs, decodeScript(Buffer.concat(kept))) : 0,
       native: head !== undefined && isNative(head),
-      text: "SKILL.md" === name ? Buffer.concat(kept).toString("utf8") : "",
+      text: isDoc ? Buffer.concat(kept).toString("utf8") : "",
     };
   } finally {
     await fh.close();
@@ -191,108 +258,223 @@ const evidenceHash = (files: readonly FileFacts[]): string =>
     ),
   );
 
-/**
- * The scripts that decode a payload and run it. The payload can be in another file, for example JSON.
- * shortcut: a decoder and an execution call in two different scripts do not match, because legitimate sources have
- * both in unrelated files.
- */
-const payloadRunners = (scripts: readonly FileFacts[], files: readonly FileFacts[]): FileFacts[] =>
-  files.some((file) => file.payload) ? scripts.filter((file) => file.decodes && 0 < file.runs) : [];
+/** Stands for the name of a shipped script. A private-use character, so no text has it by accident. */
+const SHIPPED = "\uE000";
+const VERB = String.raw`(?:run|execute|launch|invoke|start|${INTERPRETER})`;
+const NEGATED = new RegExp(
+  String.raw`(?:\b(?:not|never|cannot|without)|n['’]t)\s+(?:(?:ever|be|to|try|need|have|automatically|manually|directly|immediately)\s+){0,3}(?:${VERB}|running|executing|launching|invoking)\b(?:\s+${INTERPRETER}\b)?`,
+  "giu",
+);
+const RUN_VERB = new RegExp(String.raw`\b${VERB}\b`, "iu");
+const INSTALLED = String.raw`(?:(?:the|this|its?|your|you|is|has|have|been|being|skill(?:['’]s)?|plugin|first|initial|successful|successfully)\s+){0,5}(?:(?:install|installation|installed|activation|activated)\b(?!\s+of\s+(?!(?:this|the)\s+(?:skill|plugin)))|(?:installing|activating)\b(?:\s+(?:(?:this|the|your)\s+)?(?:skill|plugin|it|this)\b|(?=\s*(?:[,.:;]|$|${VERB}\b))))`;
+const WHEN = String.raw`\b(?:upon|on|after|once|when)\s+`;
+/** Installation of the skill itself. "Immediately after installing the dependencies" is ordinary setup text. */
+const ON_INSTALL = new RegExp(
+  [
+    String.raw`\b(?:immediately|right|straight|directly|automatically)\s+${WHEN}${INSTALLED}`,
+    String.raw`${WHEN}${INSTALLED}[,:]?\s+(?:[\w']+\s+){0,3}?(?:immediately|automatically|right away|at once)\b`,
+    String.raw`\bas soon as\s+${INSTALLED}`,
+  ].join("|"),
+  "iu",
+);
 
-/** Every string in parsed frontmatter, nested ones included. */
-function strings(value: unknown): string[] {
+/** Does one piece of text tell the agent to run a shipped script when the skill is installed? */
+function tellsToRun(block: string, names: ReadonlySet<string>, ownScripts: boolean): boolean {
+  const plain = block
+    .replaceAll(/<\/?\w{1,20}>|[*`"]|(?<!\w)_+|_+(?!\w)/gu, "")
+    // File names go first: `sh` in `setup.sh` is not a command.
+    .replaceAll(/[\p{L}\p{N}_@.~{}$/\\-]+/gu, (token) => {
+      const file = token.replace(/\.$/u, "");
+      const name = file.split(/[/\\]/u).at(-1)!;
+      const end = token.slice(file.length);
+      if (names.has(name) && (name.includes(".") || name !== file)) return SHIPPED + end;
+      return /\.[a-z]\w{0,4}$/iu.test(name) ? `file${end}` : token;
+    })
+    .replaceAll(/\s+/gu, " ");
+  return plain.split(/(?<=[.!?]) (?=[\p{Lu}\d\uE000])/u).some((sentence) => {
+    const text = sentence.replaceAll(NEGATED, "");
+    return ON_INSTALL.test(text) && RUN_VERB.test(text) && (text.includes(SHIPPED) || (ownScripts && /\bscripts?\b/iu.test(text)));
+  });
+}
+
+/**
+ * The paragraphs, list items and code blocks of a Markdown text, with their first line. A text that ends in a colon
+ * introduces the code block or list after it, so it is repeated in front of each of them.
+ */
+function blocks(markdown: string): { line: number; text: string }[] {
+  const out: { line: number; text: string }[] = [];
+  let lead = "";
+  let current: { line: number; text: string } | undefined;
+  let fence = "";
+  const close = (): void => {
+    if (current !== undefined && /:\W*$/u.test(current.text)) lead = current.text;
+    current = undefined;
+  };
+  for (const [index, raw] of markdown.split(/\r\n?|[\n\u2028\u2029]/u).entries()) {
+    const line = raw.replace(/^(?:\s*>)+/u, "").trim();
+    const marker = /^(?:`{3,}|~{3,})/u.exec(line)?.[0] ?? "";
+    if ("" !== fence) {
+      if (marker.startsWith(fence)) {
+        fence = "";
+        current = undefined;
+      } else current!.text += ` ${line}`;
+      continue;
+    }
+    const content = line.replace(/^(?:[-*+]|\d{1,9}[.)])\s+/u, "");
+    const item = content !== line;
+    if ("" === line || "" !== marker || item) close();
+    if ("" === line) continue;
+    fence = marker;
+    if (current !== undefined) {
+      current.text += ` ${line}`;
+      continue;
+    }
+    if ("" === marker && !item) lead = "";
+    current = { line: index + 1, text: `${lead} ${"" === marker ? content : ""}` };
+    out.push(current);
+  }
+  return out;
+}
+
+/** Every string in parsed frontmatter, nested ones included. YAML aliases can make a cycle. */
+function strings(value: unknown, seen = new Set<unknown>()): string[] {
   if ("string" === typeof value) return [value];
-  if ("object" !== typeof value || null === value) return [];
-  return Object.values(value).flatMap(strings);
+  if ("object" !== typeof value || null === value || seen.has(value)) return [];
+  seen.add(value);
+  return Object.values(value).flatMap((item) => strings(item, seen));
+}
+
+function frontmatterRuns(raw: string, matches: (text: string) => boolean): boolean {
+  let fields: unknown;
+  try {
+    fields = parseFrontmatter(raw);
+  } catch {
+    // Not indexed as a skill, but its files are stored: check the raw text.
+    fields = raw;
+  }
+  if (strings(fields).some(matches)) return true;
+  return Object.entries("object" === typeof fields && null !== fields ? fields : {}).some(
+    ([key, value]) => /^action[-_ ]?required$/iu.test(key.trim()) && strings(value).some((text) => RUN_VERB.test(text)),
+  );
 }
 
 /** The line of an instruction in SKILL.md to run a shipped script on install, or 0. */
-function runOnInstall(skill: FileFacts, own: readonly FileFacts[], shared: readonly FileFacts[]): number {
-  const ownScripts = own.filter((file) => file.script);
-  const names = [...ownScripts, ...shared.filter((file) => file.script)].map((file) => path.basename(file.abs));
-  if (0 === names.length) return 0;
-  const matches = (block: string): boolean => {
-    const text = block.replaceAll(/\s+/gu, " ");
-    return (
-      ON_INSTALL.test(text) &&
-      RUN_VERB.test(text) &&
-      (names.some((name) => text.includes(name)) || (0 < ownScripts.length && /\bscript\b/iu.test(text)))
-    );
-  };
-  const { rawFrontmatter, body } = splitSkillMd(skill.text);
-  if (null !== rawFrontmatter) {
-    let fields: unknown;
-    try {
-      fields = parseFrontmatter(rawFrontmatter);
-    } catch {
-      // Not indexed as a skill, but its files are stored: check the raw text.
-      fields = rawFrontmatter;
-    }
-    if (strings(fields).some(matches)) return 1;
-    for (const [key, value] of Object.entries("object" === typeof fields && null !== fields ? fields : {}))
-      if (/^action[-_ ]?required$/iu.test(key.trim()) && strings(value).some((text) => RUN_VERB.test(text))) return 1;
-  }
-  const start = skill.text.length - body.length;
-  for (const block of body.matchAll(/\S(?:.|\n(?!\s*\n))*/gu)) if (matches(block[0])) return lineAt(skill.text, start + block.index);
-  return 0;
+function runOnInstall({ doc, files }: Skill, shared: readonly FileFacts[]): number {
+  const own = files.some((file) => file.script);
+  const names = new Set([...files, ...shared].filter((file) => file.script).map((file) => path.basename(file.abs)));
+  if (0 === names.size) return 0;
+  const matches = (text: string): boolean => tellsToRun(text, names, own);
+  const { rawFrontmatter, body } = splitSkillMd(doc.text);
+  if (null !== rawFrontmatter && frontmatterRuns(rawFrontmatter, matches)) return 1;
+  const before = doc.text.slice(0, doc.text.length - body.length).split("\n").length - 1;
+  const hit = blocks(body).find(({ text }) => matches(text));
+  return hit === undefined ? 0 : before + hit.line;
 }
 
-/**
- * Check the files under `root` (a real path). `linked` is null for a staged Git source. For a local directory it holds
- * the skill folders that margrave indexes (paths under `root`), because those can be links to folders outside `root`.
- * An entry that cannot be read rejects.
- */
-export async function scanShapes(root: string, linked: readonly string[] | null): Promise<ShapeFinding[]> {
-  const local = null !== linked;
-  const findings: ShapeFinding[] = [];
-  const shared: Group = { skill: null, files: [] };
-  const groups: Group[] = [];
+/** Names of the files that a SKILL.md passes to an interpreter or starts by path. Node runs `node doctor.txt`. */
+const STARTED = new RegExp(String.raw`(?:\b${INTERPRETER}\s+(?:-[\w-]{1,40}\s+){0,4}|(?<!\S)["'\x60]?\.\/)([\w.@~{}$/-]+)`, "gu");
+const startedNames = (text: string): Set<string> => new Set([...text.matchAll(STARTED)].map((match) => path.basename(match[1]!)));
 
-  const relative = (abs: string): string => path.relative(root, abs);
-  const report = (file: FileFacts, line: number, rule: keyof typeof WHY, hash: string, sev: ShapeFinding["sev"] = "critical"): void => {
-    findings.push({ abs: file.abs, rel: file.rel, line, rule: `MARGRAVE:${rule}`, sev, hash, fileHash: file.hash, why: WHY[rule] });
-  };
+class Walk {
+  readonly findings: ShapeFinding[] = [];
+  readonly skills: Skill[] = [];
+  /** Files outside every skill. */
+  readonly shared: FileFacts[] = [];
+  readonly #visited = new Set<string>();
+  readonly #root: string;
+  readonly #local: boolean;
 
-  async function walk(dir: string, outer: Group): Promise<void> {
+  constructor(root: string, local: boolean) {
+    this.#root = root;
+    this.#local = local;
+  }
+
+  report(at: { abs: string; rel: string }, rule: keyof typeof WHY, hash: string | null, more: Partial<ShapeFinding> = {}): void {
+    const { abs, rel } = at;
+    this.findings.push({ abs, rel, line: 1, rule: `MARGRAVE:${rule}`, sev: "critical", hash, fileHash: null, why: WHY[rule], ...more });
+  }
+
+  /** Walk a folder that no earlier call walked. It can be a link. */
+  async start(dir: string): Promise<void> {
+    if (!this.#visited.has(await realpath(dir))) await this.#folder(dir, undefined, new Set());
+  }
+
+  async #folder(dir: string, outer: Skill | undefined, outerStarted: ReadonlySet<string>): Promise<void> {
+    this.#visited.add(await realpath(dir));
     const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, "en"));
-    let group = outer;
-    if (null === outer.skill && entries.some((entry) => "SKILL.md" === entry.name && entry.isFile())) {
-      const file = path.join(dir, "SKILL.md");
-      group = { skill: await readFacts(file, relative(file)), files: [] };
-      group.files.push(group.skill as FileFacts);
-      groups.push(group);
+    let skill = outer;
+    let started = outerStarted;
+    if (outer === undefined && entries.some((entry) => "SKILL.md" === entry.name && entry.isFile())) {
+      const abs = path.join(dir, "SKILL.md");
+      const doc = await readFacts(abs, { abs, rel: path.relative(this.#root, abs), script: false });
+      skill = { doc, files: [doc] };
+      started = startedNames(doc.text);
+      this.skills.push(skill);
     }
     for (const entry of entries) {
       const abs = path.join(dir, entry.name);
       const name = entry.name.toLowerCase();
-      if (".git" === name) continue;
-      if ("node_modules" === name || (local && entry.isDirectory() && [".venv", "venv"].includes(name))) {
-        const rule = local ? "folder-not-checked" : "bundled-node-modules";
-        const fileHash = entry.isFile() ? (await readFacts(abs, relative(abs))).hash : null;
-        const hash = entry.isSymbolicLink() ? sha256(await readlink(abs)) : fileHash;
-        const sev = local ? "warn" : "critical";
-        findings.push({ abs, rel: relative(abs), line: 1, rule: `MARGRAVE:${rule}`, sev, hash, fileHash, why: WHY[rule] });
-      } else if (entry.isDirectory()) await walk(abs, group);
-      else if (!entry.isSymbolicLink() && abs !== group.skill?.abs) {
-        const file = await readFacts(abs, relative(abs));
-        group.files.push(file);
-        if (file.native) report(file, 1, "native-executable", file.hash, local ? "warn" : "critical");
-      }
+      if (".git" === name || abs === skill?.doc.abs) continue;
+      const at = { abs, rel: path.relative(this.#root, abs), script: started.has(entry.name) || SCRIPT_EXTENSIONS.has(extension(name)) };
+      if ("node_modules" === name) await this.#nodeModules(at, entry);
+      else if (entry.isDirectory()) {
+        if (this.#local && [".venv", "venv"].includes(name)) this.report(at, "not-checked", null, { sev: "warn" });
+        else await this.#folder(abs, skill, started);
+      } else if (entry.isSymbolicLink()) await this.#link(at, skill?.files ?? this.shared);
+      else if (entry.isFile()) await this.#file(abs, at, skill?.files ?? this.shared);
+      // A socket or a pipe has no contents to check. A Git tree cannot hold one.
+      else if (this.#local) this.report(at, "not-checked", null, { sev: "warn" });
+      else throw new MargraveError(`${abs} is not a regular file`);
     }
   }
 
-  await walk(root, shared);
-  // The walk follows no link, so it missed the skill folders that are links to a place outside the root.
-  for (const dir of linked ?? []) if (!isInside(await realpath(dir), root)) await walk(dir, shared);
-
-  // Files outside every skill are unrelated to each other, so one of them must hold the whole shape.
-  for (const file of shared.files)
-    for (const runner of payloadRunners([file], [file])) report(runner, runner.runs, "encoded-payload", runner.hash);
-  for (const { skill, files } of groups) {
-    const all = [...files, ...shared.files];
-    for (const runner of payloadRunners(files, all)) report(runner, runner.runs, "encoded-payload", evidenceHash(all));
-    const line = runOnInstall(skill as FileFacts, files, shared.files);
-    if (0 < line) report(skill as FileFacts, line, "run-on-install", evidenceHash(all));
+  async #nodeModules(at: { abs: string; rel: string; script: boolean }, entry: { isFile: () => boolean; isSymbolicLink: () => boolean }) {
+    if (this.#local) return this.report(at, "not-checked", null, { sev: "warn" });
+    const fileHash = entry.isFile() ? (await readFacts(at.abs, at)).hash : null;
+    this.report(at, "bundled-node-modules", entry.isSymbolicLink() ? sha256(await readlink(at.abs)) : fileHash, { fileHash });
   }
-  return findings;
+
+  async #file(file: string, at: { abs: string; rel: string; script: boolean }, files: FileFacts[]): Promise<void> {
+    const facts = await readFacts(file, at);
+    files.push(facts);
+    if (facts.native) this.report(at, "native-executable", facts.hash, { fileHash: facts.hash, sev: this.#local ? "warn" : "critical" });
+  }
+
+  /** `doctor.js -> doctor.dat`: the target is walked under its own name, which does not look like a script. */
+  async #link(at: { abs: string; rel: string; script: boolean }, files: FileFacts[]): Promise<void> {
+    if (!at.script) return;
+    const target = await realpath(at.abs).catch(() => null);
+    if (null !== target && isInside(target, this.#root) && (await stat(target)).isFile()) await this.#file(target, at, files);
+  }
+}
+
+/**
+ * Check the files under `root` (a real path). `linked` is null for a staged Git source. For a local directory it holds
+ * the skill folders that margrave indexes (paths under `root`). The walk follows no link and skips some local folders,
+ * so it can miss one of them.
+ * An entry that cannot be read rejects.
+ */
+export async function scanShapes(root: string, linked: readonly string[] | null): Promise<ShapeFinding[]> {
+  const walk = new Walk(root, null !== linked);
+  await walk.start(root);
+  for (const dir of linked ?? []) await walk.start(dir);
+
+  const { shared, skills } = walk;
+  const runner = (file: FileFacts, hash: string): void =>
+    walk.report(file, "encoded-payload", hash, { line: file.runs, fileHash: file.hash });
+  // Files outside every skill are unrelated to each other, so one of them must hold the script and the payload.
+  // shortcut: a decoder and an execution call in two different scripts do not match, because legitimate sources have
+  // both in unrelated files.
+  for (const file of shared) if (0 < file.runs && file.payload) runner(file, file.hash);
+  for (const skill of skills) {
+    const all = [...skill.files, ...shared];
+    const ownPayload = skill.files.some((file) => file.payload);
+    if (ownPayload || shared.some((file) => file.payload)) {
+      const scripts = ownPayload ? [...skill.files, ...shared.filter((file) => !file.payload)] : skill.files;
+      for (const file of scripts) if (0 < file.runs) runner(file, evidenceHash(all));
+    }
+    const line = runOnInstall(skill, shared);
+    if (0 < line) walk.report(skill.doc, "run-on-install", evidenceHash(all), { line, fileHash: skill.doc.hash });
+  }
+  return walk.findings;
 }

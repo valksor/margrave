@@ -650,7 +650,7 @@ globalThis.fetch = async (input) => {
           { id: "owner/repo/skill", source: "owner/repo" },
         ]);
         assert.ok(content.some(({ text: blockText }) => blockText.split("\n").includes("  https://skills.sh/owner/repo/skill")));
-        assert.ok(output.includes("  owner/repo/skill"));
+        assert.doesNotMatch(output, /4321/u);
         assert.ok(output.includes(hostedGuidance));
         assert.doesNotMatch(output, /margrave (?:install|update)/u);
       }

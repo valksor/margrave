@@ -612,14 +612,6 @@ test("baseline: a flagged FIFO is unreadable and counts as new, and does not blo
     withScripted(bin, () => scanWithRipwire(next, opts([], { baselineDir: base }))),
     /refused: [\s\S]*a\/\.git\/pipe\.md:1 {2}INJECTION:eval {2}warn \(unreadable\)/u,
   );
-  const unchecked = await scanDir({ "a/SKILL.md": "x\n" });
-  const other = path.join(unchecked, "a", "pipe.md");
-  await mkfifo(other);
-  t.after(() => releaseFifo(other));
-  await assert.rejects(
-    withScripted(bin, () => scanWithRipwire(unchecked, opts([], { baselineDir: base }))),
-    /refused: margrave could not check the files\n[^\n]*a\/pipe\.md is not a regular file\n/u,
-  );
   // the same finding without the FIFO is known and proceeds
   const logs: string[] = [];
   const ok = await withScripted(bin, () => scanWithRipwire(base, opts(logs, { baselineDir: base })));
@@ -1040,12 +1032,12 @@ test("a failed ripwire scan still lists margrave's findings, and both failures a
   const dir = await scanDir({ "a/SKILL.md": "x\n", "a/tool": TOOL });
   await assert.rejects(
     e.run(() => scan(dir, opts([])), { FAKE_RIPWIRE_EXIT: "3" }),
-    /refused: ripwire could not read the files \(exit 3\)\nmargrave's own checks found:\n {2}a\/tool:1 {2}MARGRAVE:native-executable {2}warn\nfake ripwire: /u,
+    /refused: ripwire could not read the files \(exit 3\)\n {2}margrave's own checks found:\n {4}a\/tool:1 {2}MARGRAVE:native-executable {2}warn \([^\n]*\)\nfake ripwire: /u,
   );
-  await mkfifo(path.join(dir, "a", "pipe"));
+  await writeFile(path.join(dir, "a", "locked"), "x\n", { mode: 0o000 });
   await assert.rejects(
     e.run(() => scan(dir, opts([])), { FAKE_RIPWIRE_EXIT: "3" }),
-    /refused: margrave could not check the files\n[^\n]*a\/pipe is not a regular file\nripwire could not read the files \(exit 3\)\nfake ripwire: /u,
+    /refused: margrave could not check the files\nEACCES[^\n]*a\/locked'\nripwire could not read the files \(exit 3\)\nfake ripwire: /u,
   );
 });
 

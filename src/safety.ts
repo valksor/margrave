@@ -161,8 +161,6 @@ async function toShapeFinding(shape: ShapeFinding, git: boolean): Promise<Findin
   return { ...base, key: JSON.stringify([rel, rule, sev, hash]), fileHash: shape.fileHash ?? hash };
 }
 
-const locate = (f: Finding): string => `${esc(f.rel)}:${f.line}  ${esc(f.rule)}  ${f.sev}`;
-
 const xmlAttribute = (s: string): string =>
   esc(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
@@ -201,8 +199,7 @@ async function runScan(dir: string, opts: ScanOptions): Promise<ScanResult> {
   }
   if ("failed" === ripwire.status) {
     if (0 === shapes.length) return ripwire;
-    const lines = shapes.slice(0, MAX_NEW).map((f) => `  ${locate(f)}`);
-    return { ...ripwire, detail: ["margrave's own checks found:", ...lines, ripwire.detail].join("\n") };
+    return { ...ripwire, detail: [...listed("margrave's own checks found:", shapes), ripwire.detail].join("\n") };
   }
   const findings = [...ripwire.findings, ...shapes];
   if (0 === findings.length) return { status: "clean", version: ripwire.version, unscanned: ripwire.unscanned };
@@ -319,6 +316,29 @@ interface Compared {
   changed: Finding[];
 }
 
+/** A title and the first MAX_NEW findings under it. Empty when there is none. */
+function listed(title: string, findings: readonly Finding[]): string[] {
+  if (0 === findings.length) return [];
+  const rows = findings.slice(0, MAX_NEW).map((f) => {
+    const note = f.why ?? (null === f.key ? "unreadable" : "");
+    return `    ${esc(f.rel)}:${f.line}  ${esc(f.rule)}  ${f.sev}${"" === note ? "" : ` (${note})`}`;
+  });
+  if (findings.length > MAX_NEW) rows.push(`    … ${findings.length - MAX_NEW} more`);
+  return [`  ${title}`, ...rows];
+}
+
+/** Known findings whose file differs from the accepted scan. */
+function changedFiles(changed: readonly Finding[]): string[] {
+  const groups = ranked(tally(changed.map((f) => JSON.stringify([f.rel, f.rule]))));
+  if (0 === groups.length) return [];
+  const rows = groups.slice(0, MAX_CHANGED).map(([k, n]) => {
+    const [rel, rule] = JSON.parse(k) as [string, string];
+    return `    ${esc(rel)} · ${esc(rule)} · ${n}`;
+  });
+  if (groups.length > MAX_CHANGED) rows.push(`    … ${groups.length - MAX_CHANGED} more`);
+  return ["  known findings in changed files:", ...rows];
+}
+
 function summarize(findings: readonly Finding[], opts: ScanOptions, report: string, cmp: Compared | null): string {
   const crit = findings.filter((f) => "critical" === f.sev).length;
   const warn = findings.length - crit;
@@ -344,29 +364,10 @@ function summarize(findings: readonly Finding[], opts: ScanOptions, report: stri
       .join(" · ")}`,
   );
 
-  const own = null === cmp ? findings.filter((f) => f.why !== undefined) : [];
-  if (0 < own.length) {
-    lines.push("  found by margrave's own checks:", ...own.slice(0, MAX_NEW).map((f) => `    ${locate(f)} (${f.why})`));
-    if (own.length > MAX_NEW) lines.push(`    … ${own.length - MAX_NEW} more`);
-  }
-  if (null !== cmp && 0 < cmp.fresh.length) {
-    lines.push("  new findings:");
-    for (const f of cmp.fresh.slice(0, MAX_NEW)) {
-      lines.push(`    ${locate(f)}${null === f.key ? " (unreadable)" : ""}${f.why === undefined ? "" : ` (${f.why})`}`);
-    }
-    if (cmp.fresh.length > MAX_NEW) lines.push(`    … ${cmp.fresh.length - MAX_NEW} more`);
-  }
-  if (null !== cmp) {
-    const groups = ranked(tally(cmp.changed.map((f) => JSON.stringify([f.rel, f.rule]))));
-    if (0 < groups.length) {
-      lines.push("  known findings in changed files:");
-      for (const [k, n] of groups.slice(0, MAX_CHANGED)) {
-        const [rel, rule] = JSON.parse(k) as [string, string];
-        lines.push(`    ${esc(rel)} · ${esc(rule)} · ${n}`);
-      }
-      if (groups.length > MAX_CHANGED) lines.push(`    … ${groups.length - MAX_CHANGED} more`);
-    }
-  }
+  if (null === cmp) {
+    const own = findings.filter((f) => f.why !== undefined);
+    lines.push(...listed("found by margrave's own checks:", own));
+  } else lines.push(...listed("new findings:", cmp.fresh), ...changedFiles(cmp.changed));
   lines.push(`  full report: ${report}`);
   return lines.join("\n");
 }

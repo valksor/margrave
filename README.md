@@ -255,17 +255,25 @@ scan: ripwire did not check 3 script file(s) for network use and skipped 1 folde
 
 ripwire has no rule for these shapes. margrave checks every file of the source except `.git`, also in the folders that ripwire skips:
 
-| Rule                            | Finds                                                                                                                                                        | Git source | Local source |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | ------------ |
-| `MARGRAVE:bundled-node-modules` | an entry named `node_modules`. margrave does not look inside                                                                                                 | critical   |              |
-| `MARGRAVE:folder-not-checked`   | a `node_modules`, `.venv`, or `venv` folder. margrave does not look inside                                                                                   |            | warn         |
-| `MARGRAVE:native-executable`    | a Windows, Linux, or macOS program or library, by content                                                                                                    | critical   | warn         |
-| `MARGRAVE:encoded-payload`      | a script that decodes data and runs the result as code, in a skill that has 2000 or more characters of base64 text. The text can be in any file of the skill | critical   | critical     |
-| `MARGRAVE:run-on-install`       | a `SKILL.md` that tells the agent to run one of its scripts immediately after installation                                                                   | critical   | critical     |
+| Rule                            | Finds                                                                                                                                             | Git source | Local source |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ------------ |
+| `MARGRAVE:bundled-node-modules` | an entry named `node_modules`. margrave does not look inside                                                                                      | critical   |              |
+| `MARGRAVE:not-checked`          | a `node_modules`, `.venv`, or `venv` folder, a socket, or a pipe. margrave does not look inside, except in a skill that it indexes there          |            | warn         |
+| `MARGRAVE:native-executable`    | a Windows, Linux, or macOS program or library, by content                                                                                         | critical   | warn         |
+| `MARGRAVE:encoded-payload`      | a script that decodes data and also has a call that runs text as code, in a skill with 2000 or more characters of base64 text in any of its files | critical   | critical     |
+| `MARGRAVE:run-on-install`       | a `SKILL.md` that tells the agent to run one of its scripts when the skill is installed                                                           | critical   | critical     |
 
-A critical finding refuses the source, like exit 2 from ripwire. Files outside every skill count as part of each skill, because a skill script can load them.
+A critical finding refuses the source, like exit 2 from ripwire. A file is a script when its extension or its `#!` line says so, or when `SKILL.md` starts it. Files outside every skill count as part of each skill, because a skill script can load them. When margrave cannot read a file, the scan fails with `margrave could not check the files` and the source is refused, also when the file is outside every skill.
 
-These checks look for known attack shapes. A source that passes them can still be harmful. They do not find a script that downloads code and runs it, a payload that is split into short pieces or encoded in another way, a decoder and an execution call in two different scripts, a script that writes decoded data to a file and starts that file, or an install instruction in a document other than `SKILL.md`. Review a source before you install it, and run agents in a sandbox.
+These checks look for known attack shapes. A source that passes them can still be harmful. They do not find:
+
+- a script that downloads code and runs it.
+- a payload that is split into many short pieces or encoded in another way, such as hexadecimal.
+- a decoder and an execution call in two different scripts, or a script that writes decoded data to a file and starts that file.
+- an execution call that is hidden, for example behind a computed name.
+- an install instruction in other words, or in a document other than `SKILL.md`.
+
+Review a source before you install it, and run agents in a sandbox.
 
 `--allow-unsafe` overrides a refusal for that one `install` or `update` and prints what it overrode. Git sources are scanned in staging, so `update` never leaves an unscanned revision live. Local sources are scanned on `install`. `update` on a local source only reindexes.
 

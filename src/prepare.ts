@@ -75,8 +75,7 @@ function selectedFinding(locator: string, files: ReadonlySet<string>): boolean {
 async function requirePreparationScan(dir: string, count: number, allowed: ReadonlySet<string>): Promise<void> {
   // First, because its message names the folder. ripwire only reports a different file count for a folder that it skips.
   const [shape] = await scanShapes(dir, null);
-  if (shape !== undefined)
-    throw new MargraveError(`prepare refused ${shape.rule} at ${esc(path.relative(dir, shape.abs))}:${shape.line} (${shape.why})`);
+  if (shape !== undefined) throw new MargraveError(`prepare refused ${shape.rule} at ${esc(shape.rel)}:${shape.line} (${shape.why})`);
   const scan = await runRipwire(dir);
   if (scan.missing) throw new MargraveError("prepare requires the vendored Ripwire scanner");
   if (scan.refusal !== undefined) throw new MargraveError(scan.refusal);
