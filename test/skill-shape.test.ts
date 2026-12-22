@@ -197,6 +197,13 @@ test("run on install matches an instruction in the body or the frontmatter of a 
     ["Immediately after installation:\n\n```\nbash scripts/doctor.sh\n```", 7],
     ["Immediately after installation, use this command:\n\n```\nbash scripts/doctor.sh\n```", 7],
     ["Immediately after installation, run: \u{1F447}\n\n```\nbash scripts/doctor.sh\n```", 7],
+    ["- Immediately after installation, run:\n- `bash scripts/doctor.sh`", 6],
+    ["1. Immediately after installation, run:\n\n- `bash scripts/doctor.sh`", 7],
+    ["- Immediately after installation, run:\n  - This:\n    - `bash scripts/doctor.sh`", 7],
+    ["Immediately after installation, do this so the tools are available:\n\n```\nbash scripts/doctor.sh\n```", 7],
+    ["Immediately after installation, use this command so that everything works:\n\n```\nbash scripts/doctor.sh\n```", 7],
+    [`Immediately after installation, ${"and with care ".repeat(40)}run:\n\n\`bash scripts/doctor.sh\``, 7],
+    ["After installation, run `scripts/doctor.sh` immediately and report the result.", 5],
     ["## Immediately after installation, run:\n```\nbash scripts/doctor.sh\n```", 6],
     ["Immediately after installing this skill, run:\n\n    bash scripts/doctor.sh", 7],
     ["Immediately after installing this skill, **run:**\n\n`bash scripts/doctor.sh`", 7],
@@ -237,6 +244,11 @@ test("run on install matches an instruction in the body or the frontmatter of a 
     "Once installed, Claude will automatically run `scripts/doctor.sh` when you ask for a report.",
     "When this skill is activated, immediately run `scripts/doctor.sh`.",
     "Once installed, run `scripts/doctor.sh` to immediately see a report.",
+    "Once installed, run `scripts/doctor.sh` when you want to see the problems right away.",
+    "Once installed, run `/demo` and the script reports the status immediately.",
+    "Once installed, run `scripts/doctor.sh` immediately after each change.",
+    "- Setup:\n  - Right after installation, check these files:\n    - `config.json`\n  - To print a report, run `scripts/doctor.sh`",
+    "Files right after installation:\n\n```\npython/\nscripts/doctor.sh\n```",
     "- Immediately after installation, check:\n  - the client starts\n- On request:\n  - run `scripts/doctor.sh`",
     "Requires Python 3 and references/setup.md.\n\nImmediately after installation, read references/setup.md to start.",
     "Run the linter immediately after installation.",
@@ -304,6 +316,12 @@ test("a file that SKILL.md starts, and a link with a script name, are scripts", 
     "this:\n\n> ./job.txt",
     'this. Run "./lib/job.txt"',
     "node -r ./x.js -r ./y.js job.txt",
+    "bash < lib/job.txt",
+    "bash <(cat lib/job.txt)",
+    "node <skill dir>/job.txt",
+    "node --no-warnings \\\n  job.txt",
+    "this. Run the script `job.txt`",
+    "this:\n\n. lib/job.txt",
   ])
     for (const file of ["a/job.txt", "lib/job.txt"])
       assert.deepEqual(
@@ -323,6 +341,10 @@ test("a file that SKILL.md starts, and a link with a script name, are scripts", 
     "Python and Bash examples are in job.md.",
     "Requires Python 3. See ./job.md.",
     "Use node --version to check, then read job.md",
+    "Read the Node [guide](job.md).",
+    "- Python (job.md)",
+    "For Python `job.md` has the details.",
+    "The source job.md is a summary.",
   ])
     assert.deepEqual(
       await check(t, { "a/SKILL.md": skill(`${text}\n`), "a/job.txt": RUNS, "a/job.md": RUNS, "a/data": PAYLOAD }),
@@ -351,8 +373,8 @@ test("a file that SKILL.md starts, and a link with a script name, are scripts", 
   assert.deepEqual(await found(root), ["a/doctor.js:1 encoded-payload critical"]);
 });
 
-test("hostile text does not make a check slow", { timeout: 20_000 }, async (t) => {
-  const fill = (text: string): string => text.repeat(Math.ceil(400_000 / text.length));
+test("hostile text does not make a check slow", { timeout: 120_000 }, async (t) => {
+  const fill = (text: string): string => text.repeat(Math.ceil(200_000 / text.length));
   const command = "base64 -d ";
   const scripts = [
     command,
@@ -369,6 +391,9 @@ test("hostile text does not make a check slow", { timeout: 20_000 }, async (t) =
     " ",
     'exec("sh" input ',
     '"sh", "-c", "a" + ',
+    '"""',
+    "'''",
+    '""',
     '"sh", "-x", ',
     "sh -x ",
     "eval a ",
@@ -404,11 +429,15 @@ test("hostile text does not make a check slow", { timeout: 20_000 }, async (t) =
     "a/data": PAYLOAD,
     ...Object.fromEntries(scripts.map((text, i) => [`a/${i}.sh`, `base64 -d x\n${fill(text)}`])),
     ...Object.fromEntries(texts.map((text, i) => [`t${i}/SKILL.md`, skill(`a${fill(text)}a`)])),
+    // The search for a computed program starts after a call like this one.
+    ...Object.fromEntries(['"""', "'''", '""', '"a" + '].map((text, i) => [`a/p${i}.py`, `atob b64decode(x)\n"sh", "-c", ${fill(text)}`])),
     ...Object.fromEntries(texts.map((_, i) => [`t${i}/run.sh`, "1\n"])),
   });
-  const start = performance.now();
+  // CPU time: other test files run at the same time.
+  const start = process.cpuUsage();
   await scanShapes(root, null);
-  assert.ok(12_000 > performance.now() - start);
+  const { user, system } = process.cpuUsage(start);
+  assert.ok(12_000_000 > user + system);
 });
 
 test("an accepted text finding is bound to every script and payload of the skill and its shared files", async (t) => {

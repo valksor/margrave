@@ -124,3 +124,22 @@ no | run.sh | base64 -d data > x.json; python3 - x.json < tool.py
 yes | run.sh | x="$(base64 -d data | bash)"
 no | run.sh | base64 -d data > x.png; cat x | bash "$HOOK"
 no | run.py | b64decode(x)\nsubprocess.run(["bash", "-c", "ls && echo \"done\""])
+yes | run.py | os.system(base64.urlsafe_b64decode(p))
+yes | run.py | os.popen(base64.urlsafe_b64decode(p).decode())
+yes | run.js | execSync(Buffer.from(input, "base64").toString())
+yes | run.js | execSync(Buffer.from(data.input, "base64").toString())
+yes | run.js | execFileSync(process.execPath, { input: Buffer.from(p, "base64") })
+yes | run.js | execSync("bash -s", { input: Buffer.from(p, "base64") })
+yes | run.js | execFileSync("sh", ["-s"], { stdio: "inherit", input: Buffer.from(p, "base64") })
+yes | run.py | subprocess.run([sys.executable, "-"], input=base64.b64decode(p))
+yes | run.py | subprocess.run(["/usr/bin/env", "bash"], check=True, input=base64.b64decode(p))
+yes | run.js | const p = atob(x); execFileSync("bash", ["-o", "pipefail", "-c", p])
+yes | run.sh | if true; then eval "$(base64 -d data)"; fi
+yes | run.sh | A=1 eval "$(base64 -d data)"
+no | run.py | subprocess.run(["python3", "convert.py"], input=base64.b64decode(p))
+no | run.sh | base64 -d logo.b64 > logo.png\nnpx promptfoo eval -c "$CONFIG"
+no | run.sh | base64 -d logo.b64 > logo.png\ninspect eval tasks/logo.py --model $MODEL
+no | run.sh | base64 -d logo.b64 > logo.png\necho "Starting eval for $MODEL"
+no | run.sh | base64 -d logo.b64 > logo.png\n# Load the settings for the eval\nMODEL="$1"
+no | run.py | b64decode(x)\nsubprocess.run([sys.executable, "-c", '''\nimport PIL\nprint("a", 'b')\n'''])
+no | run.py | b64decode(x)\nsubprocess.run([sys.executable, "-c", "a;" "b;" "c;" "d;" "e;" "f;" "g;" "h;" "i;" "j;" "k;" ""])
