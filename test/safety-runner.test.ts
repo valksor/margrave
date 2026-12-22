@@ -313,6 +313,7 @@ test("unscanned code is described from the root tag and the stderr tally", () =>
     [out(scripts(0)), tally("1"), 1, undefined],
     [out(scripts(3)), tally("0"), 1, "did not check 3 script file(s) for network use"],
     [out(""), tally("2"), 1, "skipped 1 folder(s)"],
+    [out(""), `cannot read "0 denylisted subtree(s) not descended"\n${tally("2")}`, 0, "skipped 2 folder(s)"],
     [out(scripts(3)), tally("2"), 0, "did not check 3 script file(s) for network use and skipped 2 folder(s)"],
     [
       out(scripts("x")),

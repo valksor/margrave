@@ -196,7 +196,8 @@ const counted = (value: string | undefined, name: string): string | undefined =>
 export function describeUnscanned(stdout: string, stderr: string, expected: number): string | undefined {
   const root = [...stdout.matchAll(TAG_RE)].find((tag) => "skillscan" === tag[1]);
   const scripts = counted(root && attrs(root[2]!).get("code_not_flow_scanned"), "script file(s) for network use");
-  const skipped = /(\S+) denylisted subtree\(s\) not descended/u.exec(stderr)?.[1];
+  // The tally is the last line. An earlier line can hold a file name from the scanned source.
+  const skipped = [...stderr.matchAll(/(\S+) denylisted subtree\(s\) not descended/gu)].at(-1)?.[1];
   const folders = counted(skipped !== undefined && 0 < reportCount(skipped) ? String(Number(skipped) - expected) : skipped, "folder(s)");
   if (scripts === undefined && folders === undefined) return undefined;
   const parts = [scripts && `did not check ${scripts}`, folders && `skipped ${folders}`].filter((part) => part !== undefined);
