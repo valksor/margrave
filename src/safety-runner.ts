@@ -134,14 +134,14 @@ export function parseScanXml(xml: string, code: number): Parsed {
 }
 
 /** A reviewed exception needs the whole report, including its closing tag. */
-export function completeCriticalReport(xml: string, count: number): boolean {
+export function completeReport(xml: string, count: number, verdict: Sev): boolean {
   if (INVALID_XML_CHARACTER.test(xml)) return false;
   const report = xml.trim().replace(/^(?:<!--[\s\S]*?-->\s*)+/u, "");
   const tags = [...report.matchAll(TAG_RE)];
   const [root, ...rows] = tags;
   if (0 !== root?.index || "skillscan" !== root[1] || root[0].endsWith("/>")) return false;
   const header = completeAttributes(root[2]!);
-  if ("critical" !== header?.get("verdict") || rows.length !== count) return false;
+  if (verdict !== header?.get("verdict") || rows.length !== count) return false;
   let end = root[0].length;
   for (const row of rows) {
     if ("f" !== row[1] || !row[0].endsWith("/>") || "" !== report.slice(end, row.index).trim()) return false;

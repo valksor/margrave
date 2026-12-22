@@ -1,4 +1,4 @@
-// ripwire scan wrapper. Syntax checked against `ripwire --help`: `ripwire security --scan-skills=<dir>`.
+// Install scan: ripwire, then margrave's own checks (skill-shape.ts). Syntax checked against `ripwire --help`: `ripwire security --scan-skills=<dir>`.
 // Exit codes: 0 clean, 1 WARN, 2 CRITICAL, 3 could not read.
 // stdout is `<skillscan files= findings= verdict=><f p="<abs path>:<line>" rule= sev=/>…</skillscan>`.
 //
@@ -12,12 +12,14 @@ import path from "node:path";
 import { READ_NO_FOLLOW, cannotBeRead, isInside } from "./scan.ts";
 import { sha256 } from "./store-files.ts";
 import { MargraveError, atomicWrite, reportsRoot } from "./store.ts";
-import { completeCriticalReport, ENSURE_RIPWIRE, esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
+import { completeReport, ENSURE_RIPWIRE, esc, parseScanXml, runRipwire, VENDORED_RIPWIRE } from "./safety-runner.ts";
 import type { Row } from "./safety-runner.ts";
+import { scanShapes } from "./skill-shape.ts";
+import type { ShapeFinding } from "./skill-shape.ts";
 export { esc } from "./safety-runner.ts";
 
 export interface ScanOutcome {
-  /** ripwire exit code, or null when ripwire could not run. */
+  /** 0 clean, 1 warn, 2 critical, over the findings of ripwire and margrave. For a failed scan, the ripwire exit code or null. */
   code: number | null;
   /** True when an explicit CLI option overrode a refusal. */
   overridden: boolean;
@@ -44,6 +46,8 @@ interface ScanOptions {
   tree?: string;
   /** Only a fresh Git lock restore can offer or accept a reviewed scan. */
   review?: { commit: string; fingerprint: string | undefined };
+  /** What to do about a refused critical scan when the command has no --allow-unsafe. */
+  advice?: string;
   /** The vendored ripwire. Tests only: the default is the vendored binary in the package root. */
   vendored?: string;
 }
@@ -51,22 +55,49 @@ interface ScanOptions {
 type Finding = {
   /** Path relative to the real scan root. The path as reported when it is outside the root. */
   rel: string;
-  /** Absolute path as reported by ripwire. */
+  /** Absolute path as reported. */
   abs: string;
   line: number;
   rule: string;
   sev: Row["sev"];
-} /** Key contains the relative path, rule, severity, and hash of the trimmed line. */ & (
+  /** Set for a finding of margrave's own checks. */
+  why?: string;
+} /** Key contains the relative path, rule, severity, and a hash: of the trimmed line, or of what margrave's own check covers. */ & (
   | { key: string; fileHash: string }
   | { key: null; fileHash: null }
 );
 
-type ScanResult = (
-  | { status: "clean" }
-  | { status: "findings"; code: 1 | 2; findings: Finding[]; xml: string }
-  /** ripwire missing, exit 3, another exit code, or output that cannot be trusted. */
-  | { status: "failed"; code: number | null; reason: string; detail: string; xml: string | null }
-) & { version: string | null };
+/** ripwire missing, exit 3, another exit code, output that cannot be trusted, or files that margrave cannot check. */
+interface FailedScan {
+  status: "failed";
+  code: number | null;
+  reason: string;
+  detail: string;
+  xml: string | null;
+  version: string | null;
+}
+
+/** ripwire's own result. Exit 0 is trusted without parsing. */
+interface RipwireScan {
+  status: "scanned";
+  code: 0 | 1 | 2;
+  findings: Finding[];
+  xml: string;
+  version: string | null;
+}
+
+interface FoundScan {
+  status: "findings";
+  code: 1 | 2;
+  /** ripwire's findings, then margrave's. */
+  findings: Finding[];
+  /** The report file: ripwire's output unchanged, then margrave's block when it found something. */
+  xml: string;
+  version: string | null;
+  ripwire: RipwireScan;
+}
+
+type ScanResult = { status: "clean"; version: string | null } | FoundScan | FailedScan;
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -120,20 +151,77 @@ async function toFinding(row: Row, realRoot: string, cache: Map<string, FileInfo
   return { ...base, rel, key: JSON.stringify([rel, row.rule, row.sev, sha256(text.trim())]), fileHash: info.hash };
 }
 
-/** Run ripwire on `dir` and sort the result into clean, findings, or failed. */
-async function runScan(dir: string, vendored: string): Promise<ScanResult> {
+async function toShapeFinding(shape: ShapeFinding, git: boolean): Promise<Finding> {
+  const { abs, rel, line, rule, sev, why } = shape;
+  const base = { abs, rel, line, rule, sev, why };
+  // Only a Git source has an accepted scan. Hashing the node_modules of a local directory is slow and has no use.
+  if (null === shape.hash && !git) return { ...base, key: null, fileHash: null };
+  const hash = shape.hash ?? (await scanInventory(abs));
+  return { ...base, key: JSON.stringify([rel, rule, sev, hash]), fileHash: shape.fileHash ?? hash };
+}
+
+const locate = (f: Finding): string => `${esc(f.rel)}:${f.line}  ${esc(f.rule)}  ${f.sev}`;
+
+const xmlAttribute = (s: string): string =>
+  esc(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+
+/** margrave's findings in ripwire's format, as a block of their own: ripwire's output is evidence and stays unchanged. */
+function shapeReport(shapes: readonly Finding[]): string {
+  const rows = shapes.map((f) => `<f p="${xmlAttribute(f.abs)}:${f.line}" rule="${f.rule}" sev="${f.sev}"/>\n`);
+  const verdict = shapes.some((f) => "critical" === f.sev) ? "critical" : "warn";
+  return `\n<skillscan scanner="margrave" findings="${shapes.length}" verdict="${verdict}">\n${rows.join("")}</skillscan>\n`;
+}
+
+/** Run ripwire and margrave's own checks on `dir` and sort the result into clean, findings, or failed. */
+async function runScan(dir: string, opts: ScanOptions): Promise<ScanResult> {
   let realRoot: string;
   try {
     realRoot = await realpath(dir);
   } catch {
     return { status: "failed", code: null, reason: `cannot resolve the scan root ${dir}`, detail: "", xml: null, version: null };
   }
+  const ripwire = await scanRipwire(realRoot, opts.vendored ?? VENDORED_RIPWIRE);
+  const git = opts.tree !== undefined;
+  const shapes: Finding[] = [];
+  try {
+    const found = await scanShapes(realRoot, git ? null : opts.skills.map((skill) => skill.dir));
+    for (const shape of found) shapes.push(await toShapeFinding(shape, git));
+  } catch (err) {
+    const { version, xml } = ripwire;
+    const also = "failed" === ripwire.status ? `\n${ripwire.reason}\n${ripwire.detail}` : "";
+    return {
+      status: "failed",
+      code: null,
+      reason: "margrave could not check the files",
+      detail: `${(err as Error).message}${also}`,
+      xml,
+      version,
+    };
+  }
+  if ("failed" === ripwire.status) {
+    if (0 === shapes.length) return ripwire;
+    const lines = shapes.slice(0, MAX_NEW).map((f) => `  ${locate(f)}`);
+    return { ...ripwire, detail: ["margrave's own checks found:", ...lines, ripwire.detail].join("\n") };
+  }
+  const findings = [...ripwire.findings, ...shapes];
+  if (0 === findings.length) return { status: "clean", version: ripwire.version };
+  return {
+    status: "findings",
+    code: 2 === ripwire.code || shapes.some((f) => "critical" === f.sev) ? 2 : 1,
+    findings,
+    xml: 0 === shapes.length ? ripwire.xml : ripwire.xml + shapeReport(shapes),
+    version: ripwire.version,
+    ripwire,
+  };
+}
+
+async function scanRipwire(realRoot: string, vendored: string): Promise<RipwireScan | FailedScan> {
   const r = await runRipwire(realRoot, vendored);
   const version = r.version ?? null;
   const stderr = r.stderr.trim();
   const detail = "" !== stderr ? stderr : r.stdout.trim();
   if (r.refusal !== undefined) return { status: "failed", code: null, reason: r.refusal, detail: "", xml: null, version };
-  if (0 === r.code) return { status: "clean", version };
+  if (0 === r.code) return { status: "scanned", code: 0, findings: [], xml: r.stdout, version };
   if (r.missing)
     return {
       status: "failed",
@@ -161,7 +249,7 @@ async function runScan(dir: string, vendored: string): Promise<ScanResult> {
   const cache = new Map<string, FileInfo | null>();
   const findings: Finding[] = [];
   for (const row of parsed.rows) findings.push(await toFinding(row, realRoot, cache));
-  return { status: "findings", code: r.code, findings, xml: r.stdout, version };
+  return { status: "scanned", code: r.code, findings, xml: r.stdout, version };
 }
 
 /** Multiset of readable finding keys, and the hash of every readable flagged file. */
@@ -231,7 +319,7 @@ function summarize(findings: readonly Finding[], opts: ScanOptions, report: stri
   const perSkill = tally(findings.map(skillOf));
   const inSkills = [...perSkill.keys()].filter((k) => k !== OUTSIDE).length;
   const counts = [0 < crit ? `${crit} critical` : "", 0 < warn ? `${warn} warn` : ""].filter((s) => "" !== s).join(", ");
-  const vs = null === cmp ? "" : `; ${cmp.fresh.length} new vs installed copy`;
+  const vs = null === cmp ? "" : `; ${cmp.fresh.length} new vs accepted scan`;
   const lines = [`scan: ${0 < crit ? "CRITICAL" : "WARN"} — ${findings.length} finding(s) (${counts}) in ${inSkills} skill(s)${vs}`];
 
   const rules = ranked(tally(findings.map((f) => esc(f.rule))));
@@ -249,10 +337,15 @@ function summarize(findings: readonly Finding[], opts: ScanOptions, report: stri
       .join(" · ")}`,
   );
 
+  const own = null === cmp ? findings.filter((f) => f.why !== undefined) : [];
+  if (0 < own.length) {
+    lines.push("  found by margrave's own checks:", ...own.slice(0, MAX_NEW).map((f) => `    ${locate(f)} (${f.why})`));
+    if (own.length > MAX_NEW) lines.push(`    … ${own.length - MAX_NEW} more`);
+  }
   if (null !== cmp && 0 < cmp.fresh.length) {
     lines.push("  new findings:");
     for (const f of cmp.fresh.slice(0, MAX_NEW)) {
-      lines.push(`    ${esc(f.rel)}:${f.line}  ${esc(f.rule)}  ${f.sev}${null === f.key ? " (unreadable)" : ""}`);
+      lines.push(`    ${locate(f)}${null === f.key ? " (unreadable)" : ""}${f.why === undefined ? "" : ` (${f.why})`}`);
     }
     if (cmp.fresh.length > MAX_NEW) lines.push(`    … ${cmp.fresh.length - MAX_NEW} more`);
   }
@@ -283,13 +376,20 @@ function clipDetail(detail: string): string {
   return `\n${shown.join("\n")}`;
 }
 
-function reviewFingerprint(opts: ScanOptions, tree: string | null, res: Extract<ScanResult, { status: "findings" }>): string | undefined {
+const critical = (res: FoundScan): string =>
+  2 === res.ripwire.code ? "ripwire found CRITICAL findings (exit 2)" : "margrave found CRITICAL findings";
+
+/** ripwire's own output must be complete for its own exit code, whatever margrave found next to it. */
+const completeRipwire = ({ code, xml, findings }: RipwireScan): boolean =>
+  0 === code || completeReport(xml, findings.length, 1 === code ? "warn" : "critical");
+
+function reviewFingerprint(opts: ScanOptions, tree: string | null, res: FoundScan): string | undefined {
   if (
     opts.review === undefined ||
     null === tree ||
     null === res.version ||
     2 !== res.code ||
-    !completeCriticalReport(res.xml, res.findings.length) ||
+    !completeRipwire(res.ripwire) ||
     res.findings.some((f) => null === f.key || f.rule.startsWith("SCAN-INCOMPLETE:"))
   )
     return undefined;
@@ -298,14 +398,14 @@ function reviewFingerprint(opts: ScanOptions, tree: string | null, res: Extract<
 }
 
 /**
- * Scan `dir` with ripwire. A clean scan continues silently and a WARN scan continues after a summary.
+ * Scan `dir` with ripwire and margrave's own checks. A clean scan continues silently and a WARN scan continues after a summary.
  * With a baseline (`update`), only new critical or unreadable findings refuse. Without one, exit 2,
  * exit 3, any other code, output that cannot be parsed, or ripwire missing refuses.
  * `allowUnsafe` overrides a refusal.
  */
 export async function scanWithRipwire(dir: string, opts: ScanOptions): Promise<ScanOutcome> {
   const before = opts.tree ?? null;
-  const res = await runScan(dir, opts.vendored ?? VENDORED_RIPWIRE);
+  const res = await runScan(dir, opts);
   // shortcut: the two hashes compare only their edges, so a change made and undone between them is not seen. Upgrade when a caller passes `tree` for a directory another identity can write.
   if (null !== before && before !== (await scanInventory(dir))) throw new MargraveError("staged skills changed during scan");
   if (null === opts.baseline || "failed" === opts.baseline?.verdict || null === opts.baseline?.tree)
@@ -338,7 +438,7 @@ export async function scanWithRipwire(dir: string, opts: ScanOptions): Promise<S
 }
 
 async function applyFindings(
-  res: Extract<ScanResult, { status: "findings" }>,
+  res: FoundScan,
   outcome: ScanOutcome,
   opts: ScanOptions,
   reportFile: string,
@@ -353,7 +453,7 @@ async function applyFindings(
     const approvalSummary = summarize(res.findings, opts, reportFile, null);
     if (approved === undefined)
       throw new MargraveError(
-        `refused: ripwire found CRITICAL findings (exit 2)\n${approvalSummary}\nreviewed scan fingerprint: ${fingerprint}\nReview the report before using --accept-scan.`,
+        `refused: ${critical(res)}\n${approvalSummary}\nreviewed scan fingerprint: ${fingerprint}\nReview the report before using --accept-scan.`,
       );
     if (approved !== fingerprint) throw new MargraveError(`reviewed scan fingerprint does not match the scan\n${approvalSummary}`);
     opts.log(`${approvalSummary}\naccepted reviewed scan: ${approved}`);
@@ -374,10 +474,10 @@ async function applyFindings(
       opts.log(summary);
       return outcome;
     }
-    return refuseOrOverride(`ripwire found CRITICAL findings (exit 2)\n${summary}`, outcome, opts);
+    return refuseOrOverride(`${critical(res)}\n${summary}`, outcome, opts);
   }
   if (cmp.fresh.some((f) => "critical" === f.sev || null === f.key)) {
-    return refuseOrOverride(`new critical or unreadable findings that the installed copy does not have\n${summary}`, outcome, opts);
+    return refuseOrOverride(`new critical or unreadable findings that are not in the accepted scan\n${summary}`, outcome, opts);
   }
   opts.log(summary);
   return outcome;
@@ -425,5 +525,12 @@ function refuseOrOverride(message: string, outcome: ScanOutcome, opts: ScanOptio
     opts.log(`--allow-unsafe: overriding refusal (${message})`);
     return { ...outcome, overridden: true };
   }
-  throw new MargraveError(`refused: ${message}\nre-run with --allow-unsafe to override for this one command`);
+  // A failed scan has nothing to accept, so its own message is the advice.
+  const advice =
+    opts.advice === undefined
+      ? "re-run with --allow-unsafe to override for this one command"
+      : "failed" === outcome.verdict
+        ? ""
+        : opts.advice;
+  throw new MargraveError(`refused: ${message}${"" === advice ? "" : `\n${advice}`}`);
 }

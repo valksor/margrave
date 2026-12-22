@@ -137,6 +137,17 @@ test("prepare direct retains existing JSON line breaks and string contents", asy
   assert.doesNotMatch(wrapped, /\n\n/u);
 });
 
+test("prepare direct refuses a finding of margrave's own checks", async (t) => {
+  const { root, source, output } = await fixture(t);
+  await writeFile(path.join(source, "tool"), Buffer.from("7f454c4602010100", "hex"));
+  const bin = await scanner(root, [{ xml: clean.replace('files="4"', 'files="5"') }]);
+  await assert.rejects(
+    withPath(`${bin}:${process.env["PATH"] ?? ""}`, () => preparePack(source, output, [selected])),
+    { message: "prepare refused MARGRAVE:native-executable at tool:1 (a compiled program cannot be reviewed as text)" },
+  );
+  assert.equal(existsSync(output), false);
+});
+
 test("prepare direct refuses incomplete scans, wrong counts, and unrelated findings", async (t) => {
   for (const [xml, code, message] of [
     ["not a report", 2, /requires a complete Ripwire report/u],

@@ -205,7 +205,7 @@ test("CLI Git direct install, check, update, list and remove", async (t) => {
   assert.equal(restoreRefused.code, 1);
   assert.equal(restoreRefused.stdout, "");
   assert.match(restoreRefused.stderr, /margrave: refused: ripwire reported CRITICAL but no critical finding row was parsed \(exit 2\)/u);
-  assert.match(restoreRefused.stderr, /\nre-run with --allow-unsafe to override for this one command\n$/u);
+  assert.doesNotMatch(restoreRefused.stderr, /--allow-unsafe/u);
   assert.equal(existsSync(path.join(restoreHome, "index.db")), false);
   assert.equal(existsSync(path.join(restoreHome, "catalog-published")), false);
   assert.equal(existsSync(path.join(restoreHome, "sources.json")), false);

@@ -105,6 +105,10 @@ async function scanLockedDirectory(
       sourceId: source.id,
       skills: scan.skills,
       tree,
+      advice:
+        review === undefined
+          ? `lock restore has no option to skip this scan. To review and accept it, use --accept-scan with a lock that holds only ${source.id}. If the source is already installed, run margrave remove ${source.id} first`
+          : "--accept-scan cannot accept this scan: the report is incomplete, or a finding cannot be read",
       ...(review === undefined ? {} : { review: { commit: source.commit, ...review } }),
     }));
   const entries = toEntries(source.id, selectSkills(source.id, scan, source.selection ?? undefined), (d) => d);

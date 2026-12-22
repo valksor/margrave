@@ -18,6 +18,7 @@ const targets = {
   "skill-files": ["test/guard.test.ts"],
   "safety-runner": ["test/safety-runner.test.ts", "test/no-vendored-ripwire.test.ts"],
   safety: ["--test-force-exit", "test/safety.test.ts"],
+  "skill-shape": ["test/skill-shape.test.ts"],
   "catalog-legacy": ["--test-timeout=2000", "--test-name-pattern='^catalog legacy direct '", "test/catalog-legacy.test.ts"],
   catalog: [
     "--test-timeout=2000",

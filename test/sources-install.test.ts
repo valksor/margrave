@@ -337,7 +337,7 @@ test("sources install direct publishes selected Git snapshots and accepts manage
       scanSpy.mock.restore();
       syncBuiltinESMExports();
     }
-    assert.equal(scans, 3);
+    assert.equal(scans, 4);
     assert.deepEqual(result, { id, skills: [`${id}/react-perf`] });
     assert.equal(removals.length, 1);
     assert.deepEqual(removals[0]!.options, { recursive: true, force: true });

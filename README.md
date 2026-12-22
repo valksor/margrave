@@ -186,7 +186,7 @@ If a repository has mixed revisions, run `margrave update <source-id>` to use th
 
 `margrave lock restore margrave-lock.json` verifies and restores the locked Git sources. Use a clean store for an exact catalog. Restore keeps unrelated installed sources and rejects conflicting copies.
 
-For a lock with one new Git source, a complete scan that reports a reviewable critical finding also prints a fingerprint and the path to its report. Review the report at that path before passing the fingerprint to `margrave lock restore margrave-lock.json --accept-scan HASH`. Margrave fetches the locked commit and repeats the scan before it publishes the source. It accepts only the same complete findings on the same staged tree. The approval applies to that restore. Later updates scan without using the approval as a baseline.
+For a lock with one new Git source, a complete scan that reports a reviewable critical finding also prints a fingerprint and the path to its report. Review the report at that path before passing the fingerprint to `margrave lock restore margrave-lock.json --accept-scan HASH`. Margrave fetches the locked commit and repeats the scan before it publishes the source. It accepts only the same complete findings on the same staged tree. The approval applies to that restore. A lock with several sources prints no fingerprint: restore the refused source from a lock that holds only that source. If the source is already installed, run `margrave remove <source>` first. Later updates scan without using the approval as a baseline.
 
 Git reindex verifies the installed files against the accepted manifest. If the files differ, the command reports drift and keeps the accepted revision. Restore the source from a verified lock or restore a known-good backup. Local reindex refreshes the authoring index. An unscanned local revision has unknown scan provenance.
 
@@ -230,7 +230,7 @@ Names, descriptions, and the `load` header lose control characters and ANSI esca
 
 ## Install scan and `--allow-unsafe`
 
-`install` and `update` scan the new content before it reaches the store, with ripwire:
+`install` and `update` scan the new content before it reaches the store, with ripwire and then with margrave's own checks. ripwire runs as:
 
 ```sh
 ripwire security --scan-skills=<dir>
@@ -240,10 +240,28 @@ This syntax was checked against `ripwire --help` and against a clean directory (
 
 | ripwire exit                                                                      | margrave                       |
 | --------------------------------------------------------------------------------- | ------------------------------ |
-| 0                                                                                 | continue, no output            |
+| 0                                                                                 | continue                       |
 | 1 (WARN)                                                                          | print the summary and continue |
 | 2 (CRITICAL), 3 (could not read), any other code, or output that cannot be parsed | refuse                         |
 | no `vendor/ripwire/`, or its `VERSION` stamp is not the pinned version            | refuse                         |
+
+A scan that finds nothing prints nothing.
+
+### margrave's own checks
+
+ripwire has no rule for these shapes, and it skips folders such as `node_modules`, `dist`, and `vendor`. margrave checks every file of the source except `.git`:
+
+| Rule                            | Finds                                                                                                                                                        | Git source | Local source |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | ------------ |
+| `MARGRAVE:bundled-node-modules` | an entry named `node_modules`. margrave does not look inside                                                                                                 | critical   |              |
+| `MARGRAVE:folder-not-checked`   | a `node_modules`, `.venv`, or `venv` folder. margrave does not look inside                                                                                   |            | warn         |
+| `MARGRAVE:native-executable`    | a Windows, Linux, or macOS program or library, by content                                                                                                    | critical   | warn         |
+| `MARGRAVE:encoded-payload`      | a script that decodes data and runs the result as code, in a skill that has 2000 or more characters of base64 text. The text can be in any file of the skill | critical   | critical     |
+| `MARGRAVE:run-on-install`       | a `SKILL.md` that tells the agent to run one of its scripts immediately after installation                                                                   | critical   | critical     |
+
+A critical finding refuses the source, like exit 2 from ripwire. Files outside every skill count as part of each skill, because a skill script can load them.
+
+These checks look for known attack shapes. A source that passes them can still be harmful. They do not find a script that downloads code and runs it, a payload that is split into short pieces or encoded in another way, a decoder and an execution call in two different scripts, a script that writes decoded data to a file and starts that file, or an install instruction in a document other than `SKILL.md`. Review a source before you install it, and run agents in a sandbox.
 
 `--allow-unsafe` overrides a refusal for that one `install` or `update` and prints what it overrode. Git sources are scanned in staging, so `update` never leaves an unscanned revision live. Local sources are scanned on `install`. `update` on a local source only reindexes.
 
@@ -258,7 +276,7 @@ margrave install ./prepared/snapshot
 
 On macOS or Linux, use a local source snapshot, such as a Git export. Keep the upstream commit for reference. Name each JSON file with a relative `--wrap-json` path and use a new output directory outside the source. Keep the source and output parent under your control, and stop other writers during preparation. The command prints file sizes, longest lines, and hashes before and after wrapping. Keep that summary with the prepared copy.
 
-Preparation adds line breaks outside JSON strings and verifies that the tokens and the other files match. Ripwire scans the original staged tree and the prepared copy. Every original finding must be an oversized line in a selected file. Margrave requires a complete clean scan of the copy before it moves the pack into the output directory. If the file count differs, check for files in directories Ripwire skips, such as `build/`. An oversized string can still block the scan.
+Preparation adds line breaks outside JSON strings and verifies that the tokens and the other files match. Margrave refuses a pack with any finding of its own checks. Ripwire scans the original staged tree and the prepared copy. Every original finding must be an oversized line in a selected file. Margrave requires a complete clean scan of the copy before it moves the pack into the output directory. If the file count differs, check for files in directories Ripwire skips, such as `build/`. An oversized string can still block the scan.
 
 Margrave serves a local pack from its registered path. Retain the prepared directory and keep it and its ancestors under trusted ownership. To refresh it, prepare and scan a replacement first. Save its `preparedHash`. Pause readers and writers, keep the old directory for recovery, and put the verified copy at the same path.
 
@@ -285,21 +303,22 @@ Prebuilt ripwire exists for linux-x64, linux-arm64, and macos-arm64; the Linux b
 Every scan prints a summary, never the raw XML:
 
 ```
-scan: CRITICAL — 157 finding(s) (156 critical, 1 warn) in 41 skill(s); 0 new vs installed copy
+scan: CRITICAL — 157 finding(s) (156 critical, 1 warn) in 41 skill(s); 0 new vs accepted scan
   by rule:   EXFILTRATE:net-exfil 150 · EXFILTRATE:ssh-aws-creds 3 · …
   top skills: testing-for-sensitive-data-exposure 14 · exploiting-idor-vulnerabilities 13 · …
+  found by margrave's own checks:   (install only, up to 20)
   new findings:            (update only, up to 20)
   known findings in changed files:   (update only, up to 10)
   full report: <MARGRAVE_HOME>/reports/<source-id>.xml
 ```
 
-For every scan that is not clean, ripwire's raw XML for the new copy is written to `reports/<source-id>.xml` (the latest one only). Paths, skill names, and rules from the scanned repo are shown with control characters replaced by `\xNN`. The report file is not changed. When ripwire fails (exit 3, another code, unparseable output), margrave shows ripwire's stderr, or its output when stderr is empty, up to 40 lines.
+For every scan that is not clean, a report for the new copy is written to `reports/<source-id>.xml` (the latest one only): ripwire's raw XML, then a second `<skillscan scanner="margrave">` element when margrave's own checks found something. Paths, skill names, and rules from the scanned repo are shown with control characters replaced by `\xNN`. The paths in margrave's element are shown the same way. ripwire's part of the report is not changed. When ripwire fails (exit 3, another code, unparseable output), margrave shows ripwire's stderr, or its output when stderr is empty, up to 40 lines.
 
 ### Baseline on `update`
 
 Git installs and updates scan a staged copy before publication. Margrave records the scan verdict and any override with that revision. Updates compare against the accepted scan. A source with no accepted scan follows the install rules. Historical scan results that the catalog cannot verify are unknown.
 
-A finding is identified by `(path inside the source, rule, severity, sha256 of the trimmed flagged line)`. The line number is not part of it, so an edit elsewhere in a file creates no new finding. Findings are compared as a multiset: a second copy of a known line is new. Severity `warn` is warn; any other value counts as critical, and a rise from warn to critical is new.
+A ripwire finding is identified by `(path inside the source, rule, severity, sha256 of the trimmed flagged line)`. A finding of margrave's own checks has a different hash: the content of the executable, or of the whole `node_modules` folder. For `encoded-payload` and `run-on-install` it is the content of `SKILL.md`, every script, and every file with a payload, so margrave refuses again when one of them changes. The line number is not part of it, so for a ripwire finding an edit elsewhere in the file creates no new finding. Findings are compared as a multiset: a second copy of a known line is new. Severity `warn` is warn; any other value counts as critical, and a rise from warn to critical is new.
 
 | Situation                                                                      | Outcome                                                                                  |
 | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |

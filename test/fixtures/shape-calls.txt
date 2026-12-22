@@ -1,0 +1,39 @@
+# expected | file name | script text, next to a payload file. Data only: nothing runs these lines.
+yes | run.js | eval(atob(x))
+yes | run.js | globalThis.eval(atob(x))
+yes | run.js | (0, eval)(atob(x))
+yes | run.js | Function(atob(x))()
+yes | run.js | new Function(atob(x))()
+yes | run.mjs | vm.runInNewContext(gunzipSync(x))
+yes | run.cjs | vm.runInContext(inflateRawSync(x), y)
+yes | run.ts | vm.compileFunction(atob(x))
+yes | run.js | new vm.Script(atob(x))
+yes | run.js | module._compile(atob(x), "x")
+yes | run.js | import("data:text/javascript," + atob(x))
+yes | run.js | import("data:application/javascript;base64," + x)
+yes | run | #!/usr/bin/env node\neval(atob(x))
+yes | run.py | exec(base64.b64decode(x))
+yes | run.py | eval(b64decode(x))
+yes | run.py | builtins.exec(b64decode(x))
+yes | run.py | marshal.loads(b64decode(x))
+yes | run | #!/usr/bin/env python3\nexec(b64decode(x))
+yes | run.ps1 | iex ([Convert]::FromBase64String($x))
+yes | run.ps1 | Invoke-Expression ([Convert]::FromBase64String($x))
+yes | run.sh | base64 -d data | node
+yes | run.sh | base64 --decode data | python3
+yes | run.sh | eval "$(base64 -D data)"
+yes | run | #!/bin/bash\nbase64 -d data | node
+yes | run.php | eval(base64_decode($x));
+yes | RUN.JS | eval(atob(x))
+no | run.js | model.eval(atob(x))
+no | run.js | page.$$eval(atob(x))
+no | run.js | regex.exec(atob(x))
+no | run.js | retrieval(atob(x))
+no | run.js | exec(atob(x))
+no | run.py | model.eval(); b64decode(x)
+no | run.py | cursor.exec(b64decode(x))
+no | run.sh | base64 -d data > image.png
+no | run.sh | base64 data | node
+no | run.sh | tool --eval x; base64 -d data
+no | run.txt | eval(atob(x))
+no | run | eval(atob(x))

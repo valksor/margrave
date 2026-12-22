@@ -545,3 +545,111 @@ test("repository install and restore refuse a linked parent outside the clone an
   assert.equal(await readFile(path.join(victim, "marker"), "utf8"), "keep\n");
   assert.match(await readFile(path.join(victim, "skills", "gamma", "SKILL.md"), "utf8"), /name: gamma/u);
 });
+
+const BUNDLED = { "node_modules/x/index.js": "module.exports = 1;\n" };
+const PAYLOAD = {
+  "scripts/doctor.mjs": 'vm.runInThisContext(inflateSync(Buffer.from(text, "base64")));\n',
+  "assets/data.json": JSON.stringify({ text: Buffer.alloc(1500, "payload").toString("base64") }),
+};
+
+for (const [rule, files, changed] of [
+  ["bundled-node-modules", BUNDLED, "node_modules/x/index.js"],
+  ["encoded-payload", PAYLOAD, "scripts/doctor.mjs"],
+] as const) {
+  test(`repository install, update and restore refuse ${rule} until it is accepted, and again when it changes`, async (t) => {
+    const { home, repo } = await fixture(t);
+    const id = "example__skills__left";
+    const refusal = new RegExp(`refused: margrave found CRITICAL findings\\n[\\s\\S]*MARGRAVE:${rule} {2}critical \\(`, "u");
+    const commitFiles = async (contents: Record<string, string>): Promise<string> => {
+      for (const [file, content] of Object.entries(contents)) {
+        await mkdir(path.dirname(path.join(repo.dir, "left", "alpha", file)), { recursive: true });
+        await writeFile(path.join(repo.dir, "left", "alpha", file), content);
+      }
+      await git(repo.dir, "add", "-A");
+      await git(repo.dir, "commit", "-qm", "change alpha");
+      return head(repo.dir);
+    };
+    const commitOf = (): string | null | undefined => catalogRecords(home).find((source) => source.id === id)?.commit;
+
+    // Installed clean, then the update brings the shape.
+    await installSource("example/skills/left", null, quiet);
+    const clean = commitOf();
+    const bad = await commitFiles(files);
+    await assert.rejects(
+      updateSources(id, quiet),
+      new RegExp(`refused: new critical or unreadable findings that are not in the accepted scan\\n[\\s\\S]*MARGRAVE:${rule}`, "u"),
+    );
+    assert.equal(commitOf(), clean);
+
+    // Accepted: the same content is known at the next update.
+    await updateSources(id, { ...quiet, allowUnsafe: true });
+    assert.equal(commitOf(), bad);
+    const same = await commitFiles({ "notes.md": "notes\n" });
+    await updateSources(id, quiet);
+    assert.equal(commitOf(), same);
+
+    // A lock restore into an empty store refuses, then accepts the reviewed scan.
+    const lock = await exportLock([]);
+    await rm(home, { recursive: true, force: true });
+    let fingerprint: string | undefined;
+    await assert.rejects(
+      restoreLock(lock, quiet, () => undefined),
+      (error: Error) => {
+        assert.match(error.message, refusal);
+        fingerprint = /^reviewed scan fingerprint: ([a-f0-9]{64})$/mu.exec(error.message)?.[1];
+        return fingerprint !== undefined;
+      },
+    );
+    await restoreLock(lock, quiet, () => undefined, fingerprint);
+    assert.equal(commitOf(), same);
+
+    // With two sources there is no fingerprint, and the message says how to get one.
+    await rm(home, { recursive: true, force: true });
+    const other = { ...lock.sources[0]!, id: "example__skills__right", spec: "example/skills/right", subpath: "right" };
+    const right = { ...other, skills: other.skills.map((skill) => ({ ...skill, id: "example__skills__right/beta" })) };
+    await assert.rejects(
+      restoreLock({ ...lock, sources: [lock.sources[0]!, right] }, quiet, () => undefined),
+      (error: Error) => {
+        assert.match(error.message, refusal);
+        assert.match(
+          error.message,
+          new RegExp(`use --accept-scan with a lock that holds only ${id}\\. .*margrave remove ${id} first$`, "u"),
+        );
+        assert.doesNotMatch(error.message, /--allow-unsafe|fingerprint/u);
+        return true;
+      },
+    );
+
+    // A fresh install refuses. After an override, a change to the accepted content is refused again.
+    await assert.rejects(installSource("example/skills/left", null, quiet), refusal);
+    await installSource("example/skills/left", null, { ...quiet, allowUnsafe: true });
+    await commitFiles({ [changed]: `${files[changed as keyof typeof files] as string}// changed\n` });
+    await assert.rejects(updateSources(id, quiet), new RegExp(`1 new vs accepted scan[\\s\\S]*MARGRAVE:${rule}`, "u"));
+  });
+}
+
+test("a selective install and its update judge margrave's findings the same way", async (t) => {
+  const { repo } = await fixture(t);
+  await writeSkill(path.join(repo.dir, "left"), "gamma", "Gamma");
+  for (const [file, content] of Object.entries(PAYLOAD)) {
+    await mkdir(path.dirname(path.join(repo.dir, "left", "gamma", file)), { recursive: true });
+    await writeFile(path.join(repo.dir, "left", "gamma", file), content);
+  }
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "add gamma");
+  await installSource("example/skills/left", null, { ...quiet, allowUnsafe: true }, ["alpha"]);
+  assert.deepEqual((await updateSources("example__skills__left", quiet)).errors, []);
+});
+
+test("a skill at the scan root stores a scan that the catalog reads back", async (t) => {
+  const { home, repo } = await fixture(t);
+  await writeFile(path.join(repo.dir, "left", "alpha", "tool"), Buffer.from("7f454c4602010100", "hex"));
+  await git(repo.dir, "add", "-A");
+  await git(repo.dir, "commit", "-qm", "add a tool");
+  await installSource("example/skills/left/alpha", null, { ...quiet, allowUnsafe: true });
+  const { scan } = catalogRecords(home)[0]!;
+  assert.equal(scan!.verdict, "critical");
+  assert.equal(scan!.overridden, true);
+  assert.deepEqual(JSON.parse(scan!.keys[0]![0]).slice(0, 3), ["tool", "MARGRAVE:native-executable", "critical"]);
+  assert.deepEqual((await updateSources("example__skills__left__alpha", quiet)).errors, []);
+});

@@ -460,7 +460,7 @@ test("update proceeds when every finding is known, even at shifted line numbers"
   await setBody(m, ["a new intro line", "another one", KNOWN_CRIT, KNOWN_WARN]);
   const r = await mg(m.env, ["update", m.id]);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stderr, /^scan: CRITICAL — 2 finding\(s\) \(1 critical, 1 warn\) in 1 skill\(s\); 0 new vs installed copy$/mu);
+  assert.match(r.stderr, /^scan: CRITICAL — 2 finding\(s\) \(1 critical, 1 warn\) in 1 skill\(s\); 0 new vs accepted scan$/mu);
   assert.doesNotMatch(r.stderr, /new findings:/u);
   assert.ok(r.stdout.includes(`changed: ${m.id}/react-perf`));
   assert.match(await installedFile(m), /a new intro line/u);
@@ -477,7 +477,7 @@ test("update does not list known findings when their files did not change", asyn
   await commitAll(m.repo.dir, "extra");
   const r = await mg(m.env, ["update", m.id]);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stderr, /0 new vs installed copy/u);
+  assert.match(r.stderr, /0 new vs accepted scan/u);
   assert.doesNotMatch(r.stderr, /known findings in changed files/u);
 });
 
@@ -486,7 +486,7 @@ test("update proceeds on new warn findings only and lists them", async () => {
   await setBody(m, [KNOWN_CRIT, KNOWN_WARN, "fresh FAKE-WARN EXFILTRATE:dns"]);
   const r = await mg(m.env, ["update", m.id]);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stderr, /\(1 critical, 2 warn\)[^\n]*; 1 new vs installed copy/u);
+  assert.match(r.stderr, /\(1 critical, 2 warn\)[^\n]*; 1 new vs accepted scan/u);
   assert.deepEqual(newFindings(r.stderr), ["skills/react-perf/SKILL.md:9  EXFILTRATE:dns  warn"]);
 });
 
@@ -504,7 +504,7 @@ test("update refuses one new critical finding and lists only that one", async ()
   const r = await refusedUpdate(m, undefined, "refs/heads/unsafe");
   const after = JSON.parse((await snapshot(m.env.home)).sources ?? "[]") as { ref: string }[];
   assert.equal(after[0]?.ref, before[0]?.ref);
-  assert.match(r.stderr, /; 1 new vs installed copy/u);
+  assert.match(r.stderr, /; 1 new vs accepted scan/u);
   assert.deepEqual(newFindings(r.stderr), ["skills/docker-compose/SKILL.md:6  EXFILTRATE:new-one  critical"]);
 });
 
@@ -512,7 +512,7 @@ test("update refuses a duplicated known line (the baseline is a multiset)", asyn
   const m = await marked();
   await setBody(m, [KNOWN_CRIT, KNOWN_CRIT, KNOWN_WARN]);
   const r = await refusedUpdate(m);
-  assert.match(r.stderr, /; 1 new vs installed copy/u);
+  assert.match(r.stderr, /; 1 new vs accepted scan/u);
   assert.equal(newFindings(r.stderr).length, 1);
 });
 
@@ -547,7 +547,7 @@ test("update refuses a known line whose severity rose from warn to critical", as
   // the content is identical, so an update proceeds
   const calm = await mg(m.env, ["update", m.id]);
   assert.equal(calm.code, 0, calm.stderr);
-  assert.match(calm.stderr, /; 0 new vs installed copy/u);
+  assert.match(calm.stderr, /; 0 new vs accepted scan/u);
   // the same line, path, and rule, but the new copy's row is critical (the installed copy's is still warn)
   const r = await refusedUpdate(m, { FAKE_RIPWIRE_SEV: "critical", FAKE_RIPWIRE_SEV_ON: "/staging/" });
   assert.deepEqual(newFindings(r.stderr), ["skills/react-perf/SKILL.md:7  INJECTION:x  critical"]);
@@ -632,7 +632,7 @@ test("update compares against the accepted scan when the installed copy is missi
   await rm(await realpath(path.join(m.env.home, "sources", m.id)), { recursive: true });
   const r = await mg(m.env, ["update", m.id]);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stderr, /0 new vs installed copy/u);
+  assert.match(r.stderr, /0 new vs accepted scan/u);
   assert.deepEqual(await names(path.join(m.env.home, "sources")), [m.id]);
   assert.deepEqual(await names(path.join(m.env.home, "staging")), []);
 });

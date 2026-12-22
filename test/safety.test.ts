@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fsp, { chmod, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import fsp, { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
@@ -456,12 +456,12 @@ test("baseline: a known finding at a shifted line is not new; a second identical
   const logs: string[] = [];
   const r = await e.run(() => scanWithRipwire(same, opts(logs, { baselineDir: base })));
   assert.equal(r.code, 2);
-  assert.match(logs.join("\n"), /; 0 new vs installed copy/u);
+  assert.match(logs.join("\n"), /; 0 new vs accepted scan/u);
 
   const twice = await scanDir({ "a/SKILL.md": KNOWN + KNOWN });
   await assert.rejects(
     e.run(() => scanWithRipwire(twice, opts([], { baselineDir: base }))),
-    /refused: new critical or unreadable findings[\s\S]*1 new vs installed copy[\s\S]*new findings:\n {4}a\/SKILL\.md:2 {2}EXFILTRATE:net-exfil {2}critical\n/u,
+    /refused: new critical or unreadable findings[\s\S]*1 new vs accepted scan[\s\S]*new findings:\n {4}a\/SKILL\.md:2 {2}EXFILTRATE:net-exfil {2}critical\n/u,
   );
 });
 
@@ -471,7 +471,7 @@ test("baseline: a clean installed copy makes every finding new; a missing one pr
   const staging = await scanDir({ "a/SKILL.md": KNOWN });
   await assert.rejects(
     e.run(() => scanWithRipwire(staging, opts([], { baselineDir: clean }))),
-    /1 new vs installed copy/u,
+    /1 new vs accepted scan/u,
   );
 
   const logs: string[] = [];
@@ -498,7 +498,7 @@ test("baseline: a flagged symlink is unreadable and counts as new, even as a war
   const logs: string[] = [];
   const ok = await e.run(() => scanWithRipwire(base, opts(logs, { baselineDir: base })));
   assert.equal(ok.code, 1);
-  assert.match(logs.join("\n"), /; 0 new vs installed copy/u);
+  assert.match(logs.join("\n"), /; 0 new vs accepted scan/u);
   assert.doesNotMatch(logs.join("\n"), /known findings in changed files:/u);
 });
 
@@ -580,7 +580,7 @@ test("a finding row that does not point at a readable line of a file in the scan
   );
 });
 
-// The fake ripwire reports only regular files and symlinks, so this ripwire also reports a FIFO: a row for a/SKILL.md, and one for a/pipe.md when it exists.
+// The fake ripwire reports only regular files and symlinks, so this ripwire also reports a FIFO: a row for a/SKILL.md, and one for a/.git/pipe.md when it exists.
 const FIFO_RIPWIRE = String.raw`#!/bin/sh
 dir=
 for a in "$@"; do
@@ -588,9 +588,9 @@ for a in "$@"; do
 done
 n=1
 rows="<f p=\"$dir/a/SKILL.md:1\" rule=\"INJECTION:eval\" sev=\"warn\"/>"
-if [ -p "$dir/a/pipe.md" ]; then
+if [ -p "$dir/a/.git/pipe.md" ]; then
   n=2
-  rows="$rows<f p=\"$dir/a/pipe.md:1\" rule=\"INJECTION:eval\" sev=\"warn\"/>"
+  rows="$rows<f p=\"$dir/a/.git/pipe.md:1\" rule=\"INJECTION:eval\" sev=\"warn\"/>"
 fi
 printf '<skillscan files="1" findings="%s" skipped="0" verdict="warn">%s</skillscan>\n' "$n" "$rows"
 exit 1
@@ -603,18 +603,28 @@ test("baseline: a flagged FIFO is unreadable and counts as new, and does not blo
   await writeFile(path.join(bin, "VERSION"), PINNED_RIPWIRE);
   const base = await scanDir({ "a/SKILL.md": "x\n" });
   const next = await scanDir({ "a/SKILL.md": "x\n" });
-  const fifo = path.join(next, "a", "pipe.md");
+  // margrave's own checks do not look inside .git, so only the flagged line is read.
+  await mkdir(path.join(next, "a", ".git"));
+  const fifo = path.join(next, "a", ".git", "pipe.md");
   await mkfifo(fifo);
   t.after(() => releaseFifo(fifo));
   await assert.rejects(
     withScripted(bin, () => scanWithRipwire(next, opts([], { baselineDir: base }))),
-    /refused: [\s\S]*a\/pipe\.md:1 {2}INJECTION:eval {2}warn \(unreadable\)/u,
+    /refused: [\s\S]*a\/\.git\/pipe\.md:1 {2}INJECTION:eval {2}warn \(unreadable\)/u,
+  );
+  const unchecked = await scanDir({ "a/SKILL.md": "x\n" });
+  const other = path.join(unchecked, "a", "pipe.md");
+  await mkfifo(other);
+  t.after(() => releaseFifo(other));
+  await assert.rejects(
+    withScripted(bin, () => scanWithRipwire(unchecked, opts([], { baselineDir: base }))),
+    /refused: margrave could not check the files\n[^\n]*a\/pipe\.md is not a regular file\n/u,
   );
   // the same finding without the FIFO is known and proceeds
   const logs: string[] = [];
   const ok = await withScripted(bin, () => scanWithRipwire(base, opts(logs, { baselineDir: base })));
   assert.equal(ok.code, 1);
-  assert.match(logs.join("\n"), /; 0 new vs installed copy/u);
+  assert.match(logs.join("\n"), /; 0 new vs accepted scan/u);
 });
 
 test("more than 20 new findings are cut with a count, and so are more than 10 known groups in changed files", async () => {
@@ -635,7 +645,7 @@ test("more than 20 new findings are cut with a count, and so are more than 10 kn
   const logs: string[] = [];
   const r = await e.run(() => scanWithRipwire(next, opts(logs, { baselineDir: base })));
   assert.equal(r.code, 1);
-  assert.match(logs.join("\n"), /; 0 new vs installed copy/u);
+  assert.match(logs.join("\n"), /; 0 new vs accepted scan/u);
   assert.match(logs.join("\n"), /known findings in changed files:\n(?: {4}a\/f\d\d\.md · INJECTION:eval · 1\n){10} {4}… 1 more\n/u);
 });
 
@@ -683,7 +693,8 @@ test("scripted findings retain only safely readable lines and cache each path", 
         const close = handle.close.bind(handle);
         t.mock.method(handle, "close", async () => {
           await close();
-          throw new Error("close failed");
+          // Only the read of the flagged line: a failed close in margrave's own checks refuses the scan.
+          if (1 === opens.get(name)) throw new Error("close failed");
         });
       }
       return handle;
@@ -719,7 +730,8 @@ test("scripted findings retain only safely readable lines and cache each path", 
     ]) {
       assert.ok(logs.join("\n").includes(`\n    ${fragment}  warn (unreadable)\n`), fragment);
     }
-    assert.deepEqual([...opens.values()], [1, 1, 1, 1, 1, 1]);
+    // Once for all its flagged lines, and once more for margrave's own checks. a/link/child is not walked, and a/dir/child is not flagged.
+    assert.deepEqual([...opens.values()], [2, 2, 2, 1, 1, 2, 1]);
     assert.equal(directoryReads, 0);
   } finally {
     t.mock.restoreAll();
@@ -881,7 +893,7 @@ test("accepted baseline warnings and summary rankings retain exact boundaries", 
   const baseline = await e.run(async () => scan(base, { ...opts([]), tree: await scanInventory(base) }));
   await e.run(() => scan(changed, { ...opts(noTreeLogs), baseline: { ...baseline, tree: null } }));
   assert.equal(noTreeLogs[0], "scan: no accepted baseline. Applying install rules");
-  assert.doesNotMatch(noTreeLogs.join("\n"), /new vs installed copy/u);
+  assert.doesNotMatch(noTreeLogs.join("\n"), /new vs accepted scan/u);
 });
 
 test("summary ranks mixed rules and escaped skill names by count and name", async () => {
@@ -967,4 +979,107 @@ test("the tree hash passes a value thrown that is not an error on unchanged", as
     (err: unknown) => err,
   );
   assert.equal(outcome, null);
+});
+
+// ---- margrave's own checks ----
+
+const TOOL = "\u007fELF\u0002\u0001\u0001\u0000";
+
+test("margrave's findings follow ripwire's unchanged output in the report, with escaped paths", async () => {
+  const name = 'a <b>&"c"\n.bin';
+  const dir = await scanDir({ "a/SKILL.md": "x FAKE-WARN EXFILTRATE:dns\n", [`a/${name}`]: TOOL });
+  const e = await env();
+  const ripwireOnly = await scanDir({ "a/SKILL.md": "x FAKE-WARN EXFILTRATE:dns\n" });
+  const report = (): Promise<string> => e.run(() => readFile(path.join(process.env["MARGRAVE_HOME"]!, "reports", "src.xml"), "utf8"));
+  await e.run(() => scan(ripwireOnly, opts([])));
+  const plain = await report();
+  assert.doesNotMatch(plain, /scanner="margrave"/u);
+  const tree = await scanInventory(dir);
+  await assert.rejects(
+    e.run(() => scan(dir, { ...opts([]), tree })),
+    (error: Error) => {
+      assert.match(error.message, /^refused: margrave found CRITICAL findings\nscan: CRITICAL — 2 finding\(s\) \(1 critical, 1 warn\)/u);
+      assert.ok(
+        error.message.includes(
+          `  found by margrave's own checks:\n    a/a <b>&"c"\\x0a.bin:1  MARGRAVE:native-executable  critical (a compiled program cannot be reviewed as text)\n`,
+        ),
+        error.message,
+      );
+      return true;
+    },
+  );
+  const real = await realpath(dir);
+  assert.equal(
+    await report(),
+    `${plain.replaceAll(await realpath(ripwireOnly), real)}\n<skillscan scanner="margrave" findings="1" verdict="critical">\n<f p="${real}/a/a &lt;b&gt;&amp;&quot;c&quot;\\x0a.bin:1" rule="MARGRAVE:native-executable" sev="critical"/>\n</skillscan>\n`,
+  );
+});
+
+test("a local source gets a warning from margrave after a clean ripwire scan", async () => {
+  const e = await env();
+  const files = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`a/tool${String(i).padStart(2, "0")}`, TOOL]));
+  const dir = await scanDir({ "a/SKILL.md": "x\n", ...files });
+  const logs: string[] = [];
+  const outcome = await e.run(() => scan(dir, opts(logs)));
+  assert.equal(outcome.code, 1);
+  assert.equal(outcome.verdict, "warn");
+  assert.match(logs.join("\n"), /^scan: WARN — 21 finding\(s\) \(21 warn\)/u);
+  assert.match(logs.join("\n"), /own checks:\n(?: {4}a\/tool\d\d:1 {2}MARGRAVE:native-executable {2}warn \([^\n]*\)\n){20} {4}… 1 more\n/u);
+  await fsp.mkdir(path.join(dir, "a", "node_modules"));
+  const twenty = await scanDir({ "a/SKILL.md": "x\n", ...Object.fromEntries(Object.entries(files).slice(0, 20)) });
+  const exact: string[] = [];
+  await e.run(() => scan(twenty, opts(exact)));
+  assert.doesNotMatch(exact.join("\n"), /… /u);
+  const local = await e.run(() => scan(dir, opts([])));
+  assert.equal(local.keys.length, 21);
+  assert.ok(local.keys.every(([key]) => !key.includes("node_modules")));
+});
+
+test("a failed ripwire scan still lists margrave's findings, and both failures are shown", async () => {
+  const e = await env();
+  const dir = await scanDir({ "a/SKILL.md": "x\n", "a/tool": TOOL });
+  await assert.rejects(
+    e.run(() => scan(dir, opts([])), { FAKE_RIPWIRE_EXIT: "3" }),
+    /refused: ripwire could not read the files \(exit 3\)\nmargrave's own checks found:\n {2}a\/tool:1 {2}MARGRAVE:native-executable {2}warn\nfake ripwire: /u,
+  );
+  await mkfifo(path.join(dir, "a", "pipe"));
+  await assert.rejects(
+    e.run(() => scan(dir, opts([])), { FAKE_RIPWIRE_EXIT: "3" }),
+    /refused: margrave could not check the files\n[^\n]*a\/pipe is not a regular file\nripwire could not read the files \(exit 3\)\nfake ripwire: /u,
+  );
+});
+
+test("a reviewed scan with a margrave finding needs ripwire's own report to be complete", async () => {
+  const e = await env();
+  const dir = await scanDir({ "a/SKILL.md": "first line\n", "a/tool": TOOL });
+  const tree = await scanInventory(dir);
+  const row = (sev: string): string => `<f p="${path.join(dir, "a/SKILL.md")}:1" rule="fixture:first" sev="${sev}"/>`;
+  const run = async (code: number, stdout: string): Promise<string> => {
+    const bin = await scriptedRipwire({ code, stdout });
+    const options = { ...opts([], { vendored: path.join(bin, "ripwire") }), tree, advice: "ADVICE" };
+    return e
+      .run(() => scan(dir, { ...options, review: { commit: "a".repeat(40), fingerprint: undefined } }))
+      .then(
+        () => assert.fail("accepted"),
+        (error: Error) => error.message,
+      );
+  };
+  const offered = /\nreviewed scan fingerprint: ([a-f0-9]{64})\n/u;
+  const warn = xml('files="1" findings="1" verdict="warn"', row("warn"));
+  const both = xml('files="1" findings="1" verdict="critical"', row("critical"));
+  const messages = [await run(0, ""), await run(1, warn), await run(2, both)];
+  assert.equal(new Set(messages.map((message) => offered.exec(message)?.[1])).size, 3);
+  assert.ok(messages.every((message) => offered.test(message)));
+  assert.match(messages[1]!, /^refused: margrave found CRITICAL findings\n/u);
+  assert.match(messages[2]!, /^refused: ripwire found CRITICAL findings \(exit 2\)\n/u);
+  for (const [code, stdout] of [
+    [1, warn.replace("</skillscan>", "")],
+    [1, warn.replace('verdict="warn"', 'verdict="clean"')],
+    [2, both.replace("</skillscan>", "")],
+  ] as const) {
+    const message = await run(code, stdout);
+    assert.doesNotMatch(message, offered);
+    assert.ok(message.endsWith("\nADVICE"), message);
+  }
+  assert.doesNotMatch(await run(3, ""), /ADVICE|--allow-unsafe/u);
 });

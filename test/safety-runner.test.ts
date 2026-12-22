@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { PINNED_RIPWIRE, VENDORED_RIPWIRE, esc } from "../src/safety-runner.ts";
-import { completeCriticalReport, parsePreparationReport, parseScanXml, runRipwire } from "../src/safety-runner.ts";
+import { completeReport, parsePreparationReport, parseScanXml, runRipwire } from "../src/safety-runner.ts";
 
 import { MargraveError } from "../src/store.ts";
 import {
@@ -99,10 +99,10 @@ test("esc shows control characters and DEL as \\xNN and leaves other text alone"
 test("reviewed exceptions require a complete critical report", () => {
   const row = '<f p="/r/a.md:1" rule="R" sev="critical"/>';
   const valid = xml('findings="1" verdict="critical"', row);
-  assert.equal(completeCriticalReport(`<!--scanner schema-->\n${valid}`, 1), true);
-  assert.equal(completeCriticalReport(` \n<!-- first -->\n<!-- second --> \n${valid.replace("><f", "> \n <f")} \n`, 1), true);
-  assert.equal(completeCriticalReport(valid.replace("</skillscan>", " \n</skillscan>"), 1), true);
-  assert.equal(completeCriticalReport(valid.replace('sev="critical"', 'sev="warn"'), 1), true);
+  assert.equal(completeReport(`<!--scanner schema-->\n${valid}`, 1, "critical"), true);
+  assert.equal(completeReport(` \n<!-- first -->\n<!-- second --> \n${valid.replace("><f", "> \n <f")} \n`, 1, "critical"), true);
+  assert.equal(completeReport(valid.replace("</skillscan>", " \n</skillscan>"), 1, "critical"), true);
+  assert.equal(completeReport(valid.replace('sev="critical"', 'sev="warn"'), 1, "critical"), true);
   for (const bad of [
     "",
     `<!--\u0001-->${valid}`,
@@ -128,8 +128,8 @@ test("reviewed exceptions require a complete critical report", () => {
     xml('findings="1" verdict="critical"', row.replace("/r/a.md", "/r/a&unknown;.md")),
     valid.replace("</skillscan>", ""),
   ])
-    assert.equal(completeCriticalReport(bad, 1), false, bad);
-  assert.equal(completeCriticalReport(valid, 2), false);
+    assert.equal(completeReport(bad, 1, "critical"), false, bad);
+  assert.equal(completeReport(valid, 2, "critical"), false);
 });
 
 test("preparation reports require the complete stock XML, file counts and matching exit status", () => {

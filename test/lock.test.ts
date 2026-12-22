@@ -2104,7 +2104,8 @@ test("lock restore refuses staged edits before, during, and after the scan", asy
   for (const [listing, message] of [
     [1, /staged skills differ from the lock/u],
     [2, /staged skills changed during scan/u],
-    [4, /installed source differs from the lock/u],
+    [3, /staged skills changed during scan/u],
+    [5, /installed source differs from the lock/u],
   ] as const) {
     process.env["MARGRAVE_HOME"] = await tmp("mg-home-");
     let scans = 0;
@@ -2113,7 +2114,7 @@ test("lock restore refuses staged edits before, during, and after the scan", asy
     mock.method(fsp, "readdir", (async (dir: string, ...args: unknown[]) => {
       if (dir.includes(`${path.sep}staging${path.sep}`) && dir.endsWith(`${path.sep}${id}`)) {
         scans++;
-        // The staged root is hashed, then listed by the scan, then hashed after ripwire and once more at the end.
+        // The staged root is hashed, listed by the scan, listed by margrave's own checks, then hashed after both and once more at the end.
         if (!fired && scans === listing) {
           fired = true;
           await writeFile(path.join(dir, "skills", "react-perf", "SKILL.md"), "changed\n");
