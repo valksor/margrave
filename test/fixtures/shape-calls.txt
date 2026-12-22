@@ -91,3 +91,36 @@ no | run.js | // never use eval() here\natob(x)
 no | run.js | atob(x); spawnSync("ffmpeg", ["-i", "in.wav", "-c", "copy", "out.mp4"])
 no | run.js | atob(x); execFileSync("git", ["-c", "core.quotepath=off", "diff"])
 no | run.py | b64decode(x); subprocess.run([sys.executable, "-c", "import PIL"])
+yes | run.sh | base64 -d data | python3 - install
+yes | run.sh | base64 -d data | python3 - --out x
+yes | run.sh | base64 -d data | node - $1
+yes | run.sh | base64 -d data | bash -eo pipefail
+yes | run.sh | base64 -d data | bash /dev/stdin
+yes | run.sh | eval -- "$(base64 -d data)"
+yes | run.sh | eval exec $(base64 -d data)
+yes | run.sh | eval X=$(base64 -d data)
+yes | run.sh | eval \\n          "$(base64 -d data)"
+yes | run.sh | x=$(base64 -d data); bash --norc -c "$x"
+yes | run.sh | x=$(base64 -d data); node --no-warnings -e "$x"
+yes | run.js | const p = atob(x); spawnSync(shell, ["-c", p])
+yes | run.js | const p = atob(x); spawn(process.env.SHELL, ["-c", p])
+yes | run.js | const p = atob(x); spawn(process.execPath, ["--no-warnings", "-e", p])
+yes | run.js | const p = atob(x); execFileSync("bash", ["--norc", "-c", p])
+yes | run.js | const p = atob(x); spawnSync("sh", ["-e", "-c", p])
+yes | run.js | const p = atob(x); execFileSync("bash", ["-c", "set -e; " + p])
+yes | run.js | execSync("sh", { input: Buffer.from(x, "base64") })
+yes | run.py | subprocess.run(["bash"], input=base64.b64decode(p))
+yes | run.py | subprocess.run(\n    base64.b64decode(p), shell=True)
+no | run.py | subprocess.run(["ffmpeg", "-i", "-", "o.mp3"], input=base64.b64decode(a))
+no | run.py | subprocess.run(["gunzip", "-f", "data.gz"], check=True); b64decode(x)
+no | run.py | subprocess.run(["base64", "-i", "in.png"], capture_output=True); b64decode(x)
+no | run.py | b64decode(x)\nsubprocess.run([\n                sys.executable,\n                "-c",\n                "import PIL",\n            ])
+no | run.py | b64decode(x)\nsubprocess.run([sys.executable, "-c", """\nimport PIL\n"""])
+no | run.py | b64decode(x)\nsubprocess.run([sys.executable, "-c", "import PIL; "\n    "print(PIL)"])
+no | run.py | b64decode(x)\nsubprocess.run(["bash", "-e", str(script)])
+no | run.js | atob(x); execFileSync("node", ["-e", "a();" + "b()"])
+no | run.sh | base64 -d data > x.png; perl -ne '$n += length; END { print $n }' x
+no | run.sh | base64 -d data > x.json; python3 - x.json < tool.py
+yes | run.sh | x="$(base64 -d data | bash)"
+no | run.sh | base64 -d data > x.png; cat x | bash "$HOOK"
+no | run.py | b64decode(x)\nsubprocess.run(["bash", "-c", "ls && echo \"done\""])

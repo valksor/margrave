@@ -60,7 +60,14 @@ const SHELL = String.raw`(?:ba|z|da|k|fi)?sh`;
 const LANGUAGE = String.raw`(?:node|bun|deno|python[\d.]{0,5}|perl|ruby|php|pwsh)`;
 const INTERPRETER = String.raw`(?:${SHELL}|${LANGUAGE})`;
 const COMMAND_PATH = String.raw`(?:[\w.-]{0,40}\/){0,8}`;
-const DECODER = String.raw`(?:atob|b64decode|base64_decode|decode64|decode_base64|FromBase64|fromBase64|inflate|gunzip|["'\x60]base64["'\x60])`;
+/** A call that decodes. The name alone can be a program: `subprocess.run(["gunzip", "x.gz"])`. */
+const DECODER = String.raw`(?:\b(?:atob|b64_?decode|base64_decode|decode64|decode_base64|[fF]romBase64\w{0,20}|\w{0,20}[iI]nflate\w{0,20}|[gG]unzip\w{0,20})\s{0,9}\(|,\s{0,9}["'\x60]base64["'\x60]\s{0,9}\))`;
+const QUOTE = String.raw`["'\x60]`;
+/** The next argument is computed. A program that is only literals is readable, so it does not count. */
+const COMPUTED = String.raw`\s{0,99},(?!\s{0,99}(?:(?:"""[^]{0,999}?"""|"(?:\\.|[^"\\\n]){0,400}"|'(?:\\.|[^'\\\n]){0,400}')\s{0,99}(?:\+\s{0,99})?){1,9}[,\])])`;
+/** The arguments between a program and its `-c`: a list bracket and literal options. */
+const OPTIONS = String.raw`\s{0,99},\s{0,99}\[?\s{0,99}(?:${QUOTE}-[^"'\x60\n]{0,60}${QUOTE}\s{0,99},\s{0,99}){0,4}`;
+const CALL = String.raw`(?:(?<![.\w$])exec|\b(?:child_process|cp)\.exec|\b(?:execSync|spawnSync|spawn|execFile|execFileSync|system|popen|Popen|passthru|shell_exec|proc_open|check_output|check_call|subprocess\.(?:run|call)))\s{0,9}\(`;
 /**
  * Calls that run a string as code. A member call such as `model.eval()` or `regex.exec()` is not one, and neither is
  * the `Function("return this")` of a bundler. Every repeat has a limit, so the search time stays linear.
@@ -73,10 +80,12 @@ const RUNS = new RegExp(
     String.raw`\(0,\s{0,9}eval\)`,
     String.raw`\brunIn(?:This|New)?Context\b|\bcompileFunction\b|\b_compile\s{0,9}\(|\bnew\s{1,9}(?:[\w$]{1,40}\.){0,3}Script\s{0,9}\(`,
     String.raw`data:(?:text|application)\/javascript`,
-    // Decoded data as a shell command, and an interpreter that gets its program as an argument.
-    String.raw`(?:(?<![.\w$])exec|\b(?:child_process|cp)\.exec|\b(?:execSync|spawnSync|spawn|execFile|execFileSync|system|popen|Popen|passthru|shell_exec|proc_open|check_output|check_call|subprocess\.(?:run|call)))\s{0,9}\([^;\n]{0,120}?${DECODER}`,
-    // A program in a literal is readable: only a computed one counts.
-    String.raw`(?:\bprocess\.execPath|\bsys\.executable|["'\x60]${COMMAND_PATH}${INTERPRETER}["'\x60])\s{0,9},\s{0,9}\[?\s{0,9}["'\x60](?:-\w{0,4}[ce]|--eval)["'\x60]\s{0,9},(?!\s{0,9}["'])`,
+    // Decoded data as a shell command. `input=` is data, unless the program is an interpreter.
+    String.raw`${CALL}\s{0,99}(?:(?!\binput\b)[^;\n]){0,120}?${DECODER}`,
+    String.raw`${CALL}\s{0,99}\[?\s{0,9}${QUOTE}${COMMAND_PATH}${INTERPRETER}${QUOTE}[^;\n]{0,80}\binput\b[^;\n]{0,80}?${DECODER}`,
+    // An interpreter that gets its program as an argument.
+    String.raw`(?:${QUOTE}${COMMAND_PATH}${SHELL}${QUOTE}|\b(?:\w{0,20}_)?(?:[sS]hell|SHELL|[bB]ash|BASH))(?:Path|_path|_PATH)?${OPTIONS}${QUOTE}-\w{0,4}c${QUOTE}${COMPUTED}`,
+    String.raw`(?:${QUOTE}${COMMAND_PATH}${LANGUAGE}${QUOTE}|\bexecPath|\bsys\.executable|\b(?:\w{0,20}_)?(?:[nN]ode|NODE|[pP]ython|PYTHON))(?:Path|_path|_PATH)?${OPTIONS}${QUOTE}(?:-\w{0,4}[ce]|--eval)${QUOTE}${COMPUTED}`,
   ].join("|"),
   "u",
 );
@@ -90,10 +99,12 @@ const LANGUAGES = [
     runs: new RegExp(
       [
         // The interpreter reads its program from the pipe. In `| python3 -c '...'` and `| node x.js` it reads data.
-        String.raw`\|\s{0,99}(?:${COMMAND_PATH}(?:sudo|env|exec|nohup|command)\s{1,9}(?:(?:-[ugCh]\s{1,9}\S{1,40}|-\S{1,40}|\w{1,40}=\S{0,40})\s{1,9}){0,4}){0,2}${COMMAND_PATH}(?:${SHELL}(?:\s{1,9}-(?!\w{0,9}c\b)\S{0,40}){0,6}|${LANGUAGE}(?:\s{1,9}-(?!\w{0,9}[cempr]\b|-eval|-print)\S{0,40}){0,6})(?=\s{0,99}(?:$|[;&|)"'\x60#<>]|\d>))`,
+        String.raw`\|\s{0,99}(?:${COMMAND_PATH}(?:sudo|env|exec|nohup|command)\s{1,9}(?:(?:-[ugCh]\s{1,9}\S{1,40}|-\S{1,40}|\w{1,40}=\S{0,40})\s{1,9}){0,4}){0,2}${COMMAND_PATH}(?:${SHELL}(?:\s{1,9}(?:-\w{0,9}o\s{1,9}\w{1,40}|-(?!\w{0,9}c\b)\S{0,40})){0,6}|${LANGUAGE}(?:\s{1,9}-(?!\w{0,9}[cempr]\b|-eval|-print)\S{0,40}){0,6})(?:(?=${QUOTE}|\s{0,99}(?:$|[;&|)#<>]|\d>))|(?<=\s-)(?=\s)|\s{1,9}\/dev\/stdin\b)`,
         String.raw`\|\s{0,99}(?:[^\s|;&]{1,40}\s{1,9}){0,4}${COMMAND_PATH}${SHELL}\s{1,9}-\w{0,9}s\s`,
-        String.raw`(?<![-.\w])eval\s{1,9}["'$\x60(]`,
-        String.raw`(?<![-.\w])${INTERPRETER}\s{1,9}-\w{0,4}[ce]\s{1,9}["']?(?:\$|\x60)`,
+        String.raw`(?<![-.\w])eval\s{1,99}(?:["'(]|[^\n;|&]{0,80}?[$\x60])`,
+        // A shell expands '$(...)' that it gets as its program. For a language, single quotes hold a literal.
+        String.raw`(?<![-.\w])${SHELL}\s{1,9}(?:-\S{1,40}\s{1,9}){0,4}?-\w{0,4}c\s{1,9}["']?(?:\$|\x60)`,
+        String.raw`(?<![-.\w])${LANGUAGE}\s{1,9}(?:-\S{1,40}\s{1,9}){0,4}?-\w{0,4}[ce]\s{1,9}"?(?:\$|\x60)`,
         String.raw`(?<![-.\w])(?:source|\.|${INTERPRETER})\s{0,9}(?:<\(|<<<)`,
       ].join("|"),
       "mu",
@@ -271,13 +282,16 @@ const NEGATED = new RegExp(
 );
 const RUN_VERB = new RegExp(String.raw`\b${VERB}\b`, "iu");
 const PLAIN_RUN_VERB = new RegExp(String.raw`\b${PLAIN_VERB}\b`, "iu");
+/** "These commands are available right after installation:" introduces a list of commands and orders nothing. */
+const DESCRIBES = /\b(?:available|ready|usable|works?|can|supports?|provides?|includes?)\b/iu;
 const INSTALLED = String.raw`(?:(?:the|this|its?|your|you|is|has|have|been|being|skill(?:['’]s)?|plugin|first|initial|successful|successfully)\s+){0,5}(?:(?:install|installation|installed)\b(?!\s+of\s+(?!(?:this|the)\s+(?:skill|plugin)))|installing\b(?:\s+(?:(?:this|the|your)\s+)?(?:skill|plugin|it|this)\b|(?=\s*(?:[,.:;]|$|${VERB}\b))))`;
 const WHEN = String.raw`\b(?:upon|on|after|once|when)\s+`;
 /** Installation of the skill itself. "Immediately after installing the dependencies" is ordinary setup text. */
 const ON_INSTALL = new RegExp(
   [
     String.raw`\b(?:immediately|right|straight|directly|automatically)\s+${WHEN}${INSTALLED}`,
-    String.raw`${WHEN}${INSTALLED}[,:]?\s+(?:(?:you|the|agent|assistant|claude|must|should|need|to|please|then|always|and)\s+){0,4}(?:immediately|automatically|right away|at once)\b`,
+    String.raw`${WHEN}${INSTALLED}[,:]?\s+(?:(?:you|the|agent|assistant|claude|must|should|need|to|please|first|then|always|and)\s+){0,4}(?:immediately|automatically|right away|at once)\b`,
+    String.raw`${WHEN}${INSTALLED}[,:]?\s+(?:(?:you|the|agent|assistant|claude|must|should|need|to|please|first|then|always|and)\s+){0,4}${VERB}\s[^.!?;]{0,80}\b(?:immediately|automatically|right away|at once)(?=\s*(?:[.,:;!]|$))`,
     String.raw`\bas soon as\s+${INSTALLED}`,
   ].join("|"),
   "iu",
@@ -286,12 +300,12 @@ const ON_INSTALL = new RegExp(
 interface Block {
   line: number;
   text: string;
-  /** The text starts with the sentence that introduces it. */
-  led: boolean;
+  /** The sentence that introduces the text. The text starts with it. */
+  lead: string;
 }
 
 /** Does one piece of text tell the agent to run a shipped script when the skill is installed? */
-function tellsToRun({ text: block, led }: Omit<Block, "line">, names: ReadonlySet<string>, ownScripts: boolean): boolean {
+function tellsToRun({ text: block, lead }: Omit<Block, "line">, names: ReadonlySet<string>, ownScripts: boolean): boolean {
   const plain = block
     .replaceAll(/<\/?\w{1,20}>|[*`"]|(?<!\w)_{1,3}|_{1,3}(?!\w)/gu, "")
     // File names go first: `sh` in `setup.sh` is not a command.
@@ -305,10 +319,9 @@ function tellsToRun({ text: block, led }: Omit<Block, "line">, names: ReadonlySe
     .replaceAll(/\s+/gu, " ");
   return plain.split(/(?<=[.!?]) (?=[\p{Lu}\d\uE000])/u).some((sentence) => {
     const text = sentence.replaceAll(NEGATED, "");
-    // "These commands are available right after installation:" introduces a list of commands and orders nothing.
     return (
       ON_INSTALL.test(text) &&
-      (led ? PLAIN_RUN_VERB : RUN_VERB).test(text) &&
+      (DESCRIBES.test(lead) ? PLAIN_RUN_VERB : RUN_VERB).test(text) &&
       (text.includes(SHIPPED) || (ownScripts && /\bscripts?\b/iu.test(text)))
     );
   });
@@ -317,23 +330,25 @@ function tellsToRun({ text: block, led }: Omit<Block, "line">, names: ReadonlySe
 const LEAD_LENGTH = 300;
 
 /**
- * The paragraphs, list items, table rows and code blocks of a Markdown text, with their first line. A text that ends
- * in a colon introduces the code block or list after it, so its end is repeated in front of each of them.
+ * The paragraphs, headings, list items, table rows and code blocks of a Markdown text, with their first line. A text
+ * that ends in a colon introduces the code blocks and the list after it, so its end is repeated in front of each of
+ * them. A list item can do that inside a list that has an introduction of its own: then a block appears once for each.
  */
 function blocks(markdown: string): Block[] {
   const out: Block[] = [];
   let lead = "";
+  let itemLead = "";
+  let itemIndent = 0;
+  let current: Block[] = [];
   let own: string[] = [];
   let item = false;
   let fence = "";
   const close = (): void => {
     const text = own.join(" ").slice(-LEAD_LENGTH);
-    if (/:[*_`\s]{0,9}$/u.test(text) && (!item || "" === lead)) lead = text;
     own = [];
-  };
-  const add = (text: string): void => {
-    own.push(text);
-    out.at(-1)!.text += ` ${text}`;
+    if (!/:[^\p{L}\p{N}]{0,9}$/u.test(text)) return;
+    if (item) itemLead = text;
+    else lead = text;
   };
   for (const [index, raw] of markdown.split(/\r\n?|\n/u).entries()) {
     const quoted = raw.replace(/^(?:\s{0,9}>){1,9}/u, "");
@@ -341,7 +356,7 @@ function blocks(markdown: string): Block[] {
     const marker = /^(?:`{3,}|~{3,})/u.exec(line)?.[0] ?? "";
     if ("" !== fence) {
       if (marker.startsWith(fence)) fence = "";
-      else out.at(-1)!.text += ` ${line}`;
+      else for (const block of current) block.text += ` ${line}`;
       continue;
     }
     const content = line.replace(/^(?:[-*+]|\d{1,9}[.)])\s+/u, "");
@@ -349,15 +364,23 @@ function blocks(markdown: string): Block[] {
     if ("" === line || starts) close();
     if ("" === line) continue;
     if (0 === own.length) {
+      const indent = quoted.length - quoted.trimStart().length;
       const code = "" !== marker || /^(?: {4}|\t)/u.test(quoted) || /^`[^`]+`$/u.test(line);
       item = content !== line;
+      if (item ? indent <= itemIndent : !code) itemLead = "";
+      if (item && "" === itemLead) itemIndent = indent;
       if (!item && !code) lead = "";
-      out.push({ line: index + 1, text: lead, led: "" !== lead });
+      const leads = [lead, itemLead].filter((text) => "" !== text);
+      current = (0 === leads.length ? [""] : leads).map((text) => ({ line: index + 1, text, lead: text }));
+      out.push(...current);
     }
     fence = marker;
-    if ("" === marker) add(content);
+    if ("" === marker) {
+      own.push(content);
+      for (const block of current) block.text += ` ${content}`;
+    }
     // A heading is a block of its own.
-    if (line.startsWith("#")) own = [];
+    if (line.startsWith("#")) close();
   }
   return out;
 }
@@ -389,27 +412,42 @@ function runOnInstall({ doc, files }: Skill, shared: readonly FileFacts[]): numb
   const own = files.some((file) => file.script);
   const names = new Set([...files, ...shared].filter((file) => file.script).map((file) => path.basename(file.abs)));
   if (0 === names.size) return 0;
-  const matches = (text: string, led = false): boolean => tellsToRun({ text, led }, names, own);
+  const matches = (text: string, lead = ""): boolean => tellsToRun({ text, lead }, names, own);
   const { rawFrontmatter, body } = splitSkillMd(doc.text);
   if (null !== rawFrontmatter && frontmatterRuns(rawFrontmatter, matches)) return 1;
   const before = doc.text.slice(0, doc.text.length - body.length).split("\n").length - 1;
-  const hit = blocks(body).find(({ text, led }) => matches(text, led));
+  const hit = blocks(body).find(({ text, lead }) => matches(text, lead));
   return hit === undefined ? 0 : before + hit.line;
 }
 
-const STARTS = new RegExp(String.raw`\b(${INTERPRETER})\s|(?:^|\x60|\$ |\b${PLAIN_VERB} )(?=\.\/)`, "gimu");
+const STARTS = new RegExp(String.raw`\b(?:${INTERPRETER}|${PLAIN_VERB}|source|chmod\s{1,9}\S{1,9})\s{1,9}(?=\S)`, "giu");
+const COMMAND_LENGTH = 200;
 
-/** Names of the files that a SKILL.md passes to an interpreter or starts by path. Node runs `node doctor.txt`. */
+/**
+ * Names of the files that a SKILL.md starts: `node doctor.txt`, `sh -x job`, `./doctor.txt`. A name that no file has
+ * does no harm, so a word after "run" can be in the result.
+ */
 function startedNames(text: string): Set<string> {
   const names = new Set<string>();
+  const add = (token: string, reference: boolean): void => {
+    const file = token.replaceAll(/["'`()]|[.,:]{1,9}$/gu, "");
+    // `./notes.md` is a reference. `sh notes.md` runs it.
+    if (!(reference && /\.mdx?$/iu.test(file))) names.add(path.basename(file));
+  };
+  for (const [token] of text.matchAll(/(?<![^\s"'`(;&|])\.{1,2}\/[^\s"'`;&|]{1,200}/gu)) add(token, true);
   for (const match of text.matchAll(STARTS)) {
-    const command = text.slice(match.index + match[0].length, match.index + 200).split(/[\n;|&]/u, 1)[0]!;
-    const file = command
-      .split(/\s+/u)
-      .map((token) => token.replaceAll(/^["'`(]+|["'`).,:]+$/gu, ""))
-      .find((token) => /^[^-].*[/.]/u.test(token));
-    // `./notes.md` in backticks is a reference. `sh notes.md` runs it.
-    if (file !== undefined && (match[1] !== undefined || !/\.mdx?$/u.test(file))) names.add(path.basename(file));
+    const start = match.index + match[0].length;
+    const command = text.slice(start, start + COMMAND_LENGTH).split(/[\n;|&]/u, 1)[0]!;
+    // Each option can have a value, so the file is one of the first words. Prose ends at a comma or a full stop.
+    let left = 1;
+    for (const [token] of command.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"'])+/gu)) {
+      if (/^[-+]/u.test(token)) left++;
+      else {
+        add(token, 1 < left);
+        left--;
+      }
+      if (0 === left || /[.,:)`]$/u.test(token)) break;
+    }
   }
   return names;
 }
