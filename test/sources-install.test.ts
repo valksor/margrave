@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import fsp, { mkdir, readFile, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
@@ -211,7 +212,7 @@ test("sources install direct propagates strict local errors and rejects empty an
     const empty = path.join(root, "empty");
     await mkdir(empty);
     await assert.rejects(installSource(empty, null, quiet), {
-      message: `no valid skills (SKILL.md with name and description) found in ${await realpath(empty)}`,
+      message: `no valid skills (SKILL.md with name and description) found in ${realpathSync(empty)}`,
     });
     const source = path.join(root, "skill");
     await mkdir(source);

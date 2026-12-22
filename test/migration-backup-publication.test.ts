@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import fs, { chmod, cp, lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
@@ -69,7 +70,7 @@ for (const [field, value] of [
     manifest[field] = value;
     await writeFile(manifestPath, `${JSON.stringify(manifest)}\n`);
     await assert.rejects(backupMigrationStore(2, []), {
-      message: `cannot back up the Margrave store at ${await realpath(store)}: invalid backup: ${backup}`,
+      message: `cannot back up the Margrave store at ${realpathSync(store)}: invalid backup: ${backup}`,
     });
     if (other !== backup) assert.ok((await lstat(path.join(other, "store.tar"))).isFile());
   });
@@ -147,7 +148,7 @@ for (const [field, value] of [
     manifest[field] = value;
     await writeFile(manifestPath, `${JSON.stringify(manifest)}\n`);
     await assert.rejects(writeMigrationRecord(backup), {
-      message: `cannot verify the interrupted Margrave upgrade at ${await realpath(store)}. Restore a complete backup. See Upgrading in the README.`,
+      message: `cannot verify the interrupted Margrave upgrade at ${realpathSync(store)}. Restore a complete backup. See Upgrading in the README.`,
     });
     assert.deepEqual(await readFile(sourcePath), original);
   });
@@ -160,7 +161,7 @@ test("migration backup publication direct refuses a missing or unverified backup
   await writeFile(path.join(backup, "store.tar"), "corrupt");
   for (const candidate of [path.join(parent, "missing"), backup]) {
     await assert.rejects(writeMigrationRecord(candidate), {
-      message: `cannot verify the interrupted Margrave upgrade at ${await realpath(store)}. Restore a complete backup. See Upgrading in the README.`,
+      message: `cannot verify the interrupted Margrave upgrade at ${realpathSync(store)}. Restore a complete backup. See Upgrading in the README.`,
     });
     assert.deepEqual(await readFile(path.join(store, "sources.json")), original);
   }
@@ -222,7 +223,7 @@ for (const name of ["index.db", "sources.json", "catalog-published"]) {
     if ("catalog-published" !== name) await rm(file);
     await mkdir(file);
     await assert.rejects(backupMigrationStore(2, []), {
-      message: `cannot back up the Margrave store at ${await realpath(store)}: not a regular file: ${file}`,
+      message: `cannot back up the Margrave store at ${realpathSync(store)}: not a regular file: ${file}`,
     });
   });
 }
@@ -243,7 +244,7 @@ test("migration backup publication direct rejects a special file during snapshot
   syncBuiltinESMExports();
   try {
     await assert.rejects(backupMigrationStore(2, [git]), {
-      message: `cannot back up the Margrave store at ${await realpath(store)}: unsupported file type: ${fifo}`,
+      message: `cannot back up the Margrave store at ${realpathSync(store)}: unsupported file type: ${fifo}`,
     });
     assert.deepEqual(calls, [[fifo]]);
   } finally {
@@ -315,8 +316,9 @@ test("migration backup publication direct archives only registered Git inventory
 test("migration backup publication direct rejects an invalid Git record", async (t) => {
   const { store } = await fixture(t);
   const git = { ...gitSourceRecord("managed"), ref: "invalid" };
+  // Not `await realpath`: a rejection while the test awaits its own message is reported as unhandled.
   await assert.rejects(backupMigrationStore(2, [git]), {
-    message: `cannot back up the Margrave store at ${await realpath(store)}: invalid source record`,
+    message: `cannot back up the Margrave store at ${realpathSync(store)}: invalid source record`,
   });
 });
 
@@ -512,7 +514,7 @@ for (const [fault, expected, events] of [
       parent,
       async () => {
         await assert.rejects(backupMigrationStore(2, []), {
-          message: `cannot back up the Margrave store at ${await realpath(store)}: ${expected}`,
+          message: `cannot back up the Margrave store at ${realpathSync(store)}: ${expected}`,
         });
       },
       fault,
