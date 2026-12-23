@@ -2,6 +2,22 @@
 
 Every release of margrave, newest first. Each entry links the commit that added its changelog fragment, and names an outside contributor when that can be shown safely. The release workflow writes it from the fragments the release shipped; changes that no release has shipped yet are in `changelog/` and not here.
 
+## 0.9.0 - 2026-12-23
+
+### Security
+
+- [`40cd632`](https://github.com/valksor/margrave/commit/40cd632a1ced749ed87159a9e67601c11227b763) - `install`, `update`, `lock restore`, and `prepare` now also refuse a Git skill that has a bundled `node_modules` folder, a compiled program, an encoded payload that a script runs, or an instruction to run a script on installation. Local directories get a warning for the first two. Run `margrave update` to check installed Git sources.
+- [`41c0229`](https://github.com/valksor/margrave/commit/41c02295aeab73ad68e7891b16a1d0c03f2f543c) - A Git source installed from a subpath now stores only that subpath. A skill that uses shared files elsewhere in its repository must be installed from a path that contains them. Run `margrave update` to apply this to installed sources.
+
+### Improvements
+
+- [`2d2336f`](https://github.com/valksor/margrave/commit/2d2336fc0c372c7ab7cec0f1391a2814086d184a) - `install`, `update`, and `lock restore` now print how many script files the scanner did not check for network use and how many folders it skipped, also when the scan is clean.
+- [`34e4598`](https://github.com/valksor/margrave/commit/34e459811518ba5c019d33b3c96630312cf31c6a) - Public skill suggestions no longer show an install count or recommend a higher one, because anyone can inflate it. `margrave find --json` and the MCP `find_skills` result no longer contain `installs`.
+
+### Chores
+
+- [`b43f9f6`](https://github.com/valksor/margrave/commit/b43f9f68143f319bf225ff84df9e84244ca9fe14) - A single pnpm bump command, run from the shared bump package, updates every dependency and moves the pinned overrides to the newest release past the release-age window.
+
 ## 0.8.2 - 2026-12-19
 
 ### Improvements
