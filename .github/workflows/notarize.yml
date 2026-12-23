@@ -101,7 +101,7 @@ jobs:
           INFO_STATUS=$(plutil -extract status raw -o - "$INFO" 2>/dev/null) || INFO_STATUS=""
           case "$INFO_STATUS" in
             "In Progress")
-              echo "::error::Apple is still processing submission $SUBMISSION_ID after the wait timeout. v$VERSION stays a pre-release. Re-run the failed jobs of this run within 7 days to wait on the same submission."
+              echo "::error::Apple is still processing submission $SUBMISSION_ID after the wait timeout. v$VERSION stays a pre-release. Re-run the failed jobs of this run within 3 days of the build to wait on the same submission."
               ;;
             Invalid | Rejected)
               echo "::error::Apple rejected submission $SUBMISSION_ID (status $INFO_STATUS). v$VERSION stays a pre-release; the latest release and Homebrew are not affected. Log follows."
@@ -111,7 +111,7 @@ jobs:
               echo "notarytool info output follows."
               cat "$INFO"
               echo
-              echo "::error::notarytool info returned no status for submission $SUBMISSION_ID. This is a key or API error, not a timeout. Check the three Apple API key secrets of the release-signing environment and Apple's system status, then re-run the failed jobs of this run. v$VERSION stays a pre-release."
+              echo "::error::notarytool info returned no status for submission $SUBMISSION_ID. This is a key or API error, not a timeout. Check the three Apple API key secrets of the release-signing environment and Apple's system status, then re-run the failed jobs of this run within 3 days of the build. v$VERSION stays a pre-release."
               ;;
             *)
               echo "::error::Unexpected status '$INFO_STATUS' for submission $SUBMISSION_ID. v$VERSION stays a pre-release."

@@ -830,7 +830,8 @@ jobs:
         with:
           name: notary-submission
           path: ${{ runner.temp }}/notary/
-          retention-days: 7
+          # The repository maximum. Matches the re-run limit in notarize.yml and CONTRIBUTING.md.
+          retention-days: 3
           if-no-files-found: error
 
   attest:
