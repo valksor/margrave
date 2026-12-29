@@ -94,7 +94,7 @@ async function startServer(
       ...(options.preload ? ["--import", options.preload] : []),
       ...(mockHandler ? ["--import", "./test/serve-mock-preload.ts"] : []),
       "--import",
-      "./test/no-vendored-ripwire.ts",
+      NO_VENDORED_PRELOAD,
       "src/cli.ts",
       "serve",
       "--port",

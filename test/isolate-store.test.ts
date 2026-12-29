@@ -35,10 +35,14 @@ test("test preload isolates the default store and replacement child environments
       const explicitChild = execFileSync(process.execPath, ["--input-type=module", "-e", childProbe], { env: { ...explicit }, encoding: "utf8" });
       console.log(JSON.stringify({ privateHome, initial, fallback, replacement, child: JSON.parse(child), explicit, explicitChild: JSON.parse(explicitChild) }));
     `;
-    const output = execFileSync(process.execPath, ["--import", "./test/isolate-store.ts", "--input-type=module", "-e", probe], {
-      env: { ...process.env, HOME: canary, USERPROFILE: canary, MARGRAVE_HOME: store, __STRYKER_ACTIVE_MUTANT__: "fixture-mutant" },
-      encoding: "utf8",
-    });
+    const output = execFileSync(
+      process.execPath,
+      ["--import", import.meta.resolve("./isolate-store.ts"), "--input-type=module", "-e", probe],
+      {
+        env: { ...process.env, HOME: canary, USERPROFILE: canary, MARGRAVE_HOME: store, __STRYKER_ACTIVE_MUTANT__: "fixture-mutant" },
+        encoding: "utf8",
+      },
+    );
     const result = JSON.parse(output) as {
       privateHome: string;
       initial: { os: string; store: string; env: string };
