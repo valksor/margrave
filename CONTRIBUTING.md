@@ -51,7 +51,7 @@ A pre-push hook checks every commit being pushed, reading each from the commit a
 
 CI runs the audit of production dependencies, lint, format check, typecheck, tests, knip, and the ripwire scan of the files agents read on every push and pull request. Run them locally before you open a pull request.
 
-CI also runs actionlint. To update its pin in `.github/scripts/lint-workflows.sh`, download the Linux x86-64 archive for the new release and verify its [signed build attestation](https://cli.github.com/manual/gh_attestation_verify) before extraction. Use `gh attestation verify` with `--repo rhysd/actionlint`, `--signer-workflow rhysd/actionlint/.github/workflows/release.yaml`, `--source-ref refs/tags/v<version>`, `--source-digest <reviewed-commit>`, `--deny-self-hosted-runners` and `--format json`. Update the version and the SHA-256 from the verified statement's subject for that archive together.
+CI also runs actionlint. To update its pins in `.github/scripts/lint-workflows.sh`, download the Linux x86-64 and ARM64 archives for the new release. Verify each [signed build attestation](https://cli.github.com/manual/gh_attestation_verify) before extraction. Use `gh attestation verify` with `--repo rhysd/actionlint`, `--signer-workflow rhysd/actionlint/.github/workflows/release.yaml`, `--source-ref refs/tags/v<version>`, `--source-digest <reviewed-commit>`, `--deny-self-hosted-runners` and `--format json`. Update the version and both SHA-256 digests from the verified statements together.
 
 For a local test run without coverage, use a temporary Node compile cache to speed up CLI child processes.
 

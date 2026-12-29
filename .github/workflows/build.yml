@@ -119,18 +119,18 @@ jobs:
   # every production dependency. It needs no Node and no node_modules.
   bundle:
     name: bundle (${{ matrix.plat }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     needs: [version-bump]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - runner: ubuntu-latest
             plat: linux-x64
-          - os: ubuntu-24.04-arm
+          - runner: self-data
             plat: linux-arm64
-          - os: macos-latest
+          - runner: macos-arm
             plat: macos-arm64
     env:
       PLAT: ${{ matrix.plat }}
