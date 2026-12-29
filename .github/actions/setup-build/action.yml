@@ -1,5 +1,5 @@
 name: Setup Build Environment
-description: Repeated setup shared by the test, bundle, and release jobs. Activates pnpm (pinned by the packageManager field), sets up Node from .nvmrc with a pnpm cache, optionally pulls the bumped package.json artifact, and installs dependencies.
+description: Repeated setup shared by the test, bundle, and release jobs. Sets up Node from .nvmrc, activates pnpm (pinned by the packageManager field) with a store cache, optionally pulls the bumped package.json artifact, and installs dependencies.
 
 inputs:
   download-bumped:
@@ -14,12 +14,14 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
+    # The pnpm bootstrap invokes npm from PATH.
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       with:
         node-version-file: .nvmrc
-        cache: "pnpm"
+
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        cache: "true"
 
     - if: inputs.download-bumped == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
